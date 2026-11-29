@@ -451,6 +451,54 @@ test("a page the visitor started leaving but never left (a download, a mail link
   expect(pageErrors).toEqual([]);
 });
 
+test("the only visitor, gone while Lex edits and then back, sees that edit and the ones after it", async ({ page: lex, browser, baseURL, context }) => {
+  test.setTimeout(120_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  lex.on("pageerror", (error) => pageErrors.push(error.message));
+  await openEditor(lex, baseURL);
+  await editorMounted(lex);
+  const lexHeading = lex.frameLocator(".native-preview-frame").locator(".hero h1");
+  const link = await makeLink(lex);
+  await lex.keyboard.press("Escape");
+
+  const customer = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const visitor = await customer.newPage();
+  visitor.on("pageerror", (error) => pageErrors.push(error.message));
+  // The visitor's room socket, through a route the test cuts as a network would, and keeps cut while `offline`.
+  const sockets: { close(options?: { code?: number }): Promise<void> }[] = [];
+  let offline = false;
+  await visitor.routeWebSocket(/\/live(\?|$)/, (socket) => {
+    if (offline) { void socket.close({ code: 4000 }); return; }
+    socket.connectToServer();
+    sockets.push(socket);
+  });
+  await visitor.goto(link);
+  await expect(previewHeading(visitor)).toHaveText(heading, { timeout: 20_000 });
+  await lex.locator(".repository-menu__trigger").click();
+  await expect(previewLabel(lex)).toHaveText("1 watching", { timeout: 20_000 });
+
+  // The visitor drops out, so nobody is in, and Lex edits meanwhile.
+  offline = true;
+  await sockets.at(-1)!.close({ code: 4000 });
+  await expect(previewLabel(lex)).toHaveText("Waiting for customer", { timeout: 20_000 });
+  await lex.keyboard.press("Escape");
+  await clickOnText(lexHeading);
+  await expect(lexHeading).toHaveAttribute("contenteditable", /.+/);
+  await lex.keyboard.press("End");
+  await lex.keyboard.type(" away");
+  await expect(lexHeading).toHaveText(`${heading} away`);
+
+  // Back in: the edit made while away shows, and so does the next one.
+  offline = false;
+  await expect(previewHeading(visitor)).toHaveText(`${heading} away`, { timeout: 30_000 });
+  await lex.keyboard.type(" back");
+  await expect(previewHeading(visitor)).toHaveText(`${heading} away back`, { timeout: 20_000 });
+  await lex.keyboard.press("Escape");
+
+  await customer.close();
+  expect(pageErrors).toEqual([]);
+});
+
 test("a file the visitor's page asks for while its connection drops is asked for again once it is back", async ({ page: lex, browser, baseURL, context }) => {
   test.setTimeout(120_000);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
