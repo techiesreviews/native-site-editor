@@ -126,9 +126,12 @@ test("a file visitors were sent that changed makes a new version; the branch's c
   held["index.html"] = "<h1>Fresh bread daily</h1>";
   await room.look();
   assert.equal(room.sent.some((message) => message.t === "changed"), false);
+  // A visitor comes in: the files are looked at once, and the edit made while nobody was in is told.
   room.options.onMembers?.(new Map([["c".repeat(32), "guest"]]));
+  await until(() => room.sent.length === 3, "the change made while nobody was in");
+  assert.equal(room.sent[2].t, "changed");
   await room.get("/");
-  await until(() => room.sent.length === 3, "the answer asked again");
+  await until(() => room.sent.length === 4, "the answer asked again");
   const count = room.sent.length;
   held["styles/site.css"] = css;
   await room.look();
@@ -143,6 +146,48 @@ test("a file visitors were sent that changed makes a new version; the branch's c
   held["index.html"] = "<h1>Something else</h1>";
   await room.look();
   assert.equal(room.sent.at(-1), changed);
+});
+
+test("a lone visitor back after a dropped socket keeps its version when nothing changed, and is told of a change made while away", async () => {
+  const held: Record<string, string> = { "index.html": "<h1>Fresh bread</h1>" };
+  const room = await serving(() => siteFiles(held));
+  const guest = new Map([["c".repeat(32), "guest" as const]]);
+  const hello = async () => {
+    room.sent.length = 0;
+    await room.say({ t: "hi" });
+    await until(() => room.sent.some((message) => message.t === "hello"), "the hello");
+    return room.sent.find((message): message is Extract<HostMessage, { t: "hello" }> => message.t === "hello")!;
+  };
+  room.options.onMembers?.(guest);
+  await room.get("/");
+  await until(() => room.sent.length === 1, "the answer");
+  const first = (room.sent[0] as Extract<HostMessage, { t: "file" }>).version;
+  // Lex's own socket back, the visitor still in: the room's welcome changes nothing.
+  room.options.onMembers?.(guest);
+  await settle();
+  assert.equal(room.sent.length, 1);
+  // Gone and back with nothing changed: the same version, so its page is left as it is.
+  room.options.onMembers?.(new Map());
+  room.options.onMembers?.(guest);
+  await settle();
+  assert.equal(room.sent.some((message) => message.t === "changed"), false);
+  assert.equal((await hello()).version, first);
+  // Gone, the page edited, and back: a new version, told at once and in the hello, so the page draws again.
+  room.options.onMembers?.(new Map());
+  held["index.html"] = "<h1>Fresh bread daily</h1>";
+  room.sent.length = 0;
+  room.options.onMembers?.(guest);
+  await until(() => room.sent.some((message) => message.t === "changed"), "the change told");
+  const changed = room.sent.find((message): message is Extract<HostMessage, { t: "changed" }> => message.t === "changed")!;
+  assert.notEqual(changed.version, first);
+  assert.equal((await hello()).version, changed.version);
+  // The file asked for again at the new version is watched again.
+  await room.get("/");
+  held["index.html"] = "<h1>Fresh bread every day</h1>";
+  room.sent.length = 0;
+  await room.look();
+  await until(() => room.sent.some((message) => message.t === "changed"), "the next change told");
+  room.served.close();
 });
 
 test("a site in a folder of its address is answered with and without the folder, and its moves stay in it", async () => {

@@ -112,6 +112,8 @@
 }
 .top-bar-menu__title {
   display: flex;
+  /* A name too long for the row takes its own lines, and the page name goes under it instead of being cut. */
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3xs);
   min-block-size: var(--size-control);
