@@ -195,6 +195,45 @@ for (const width of [390, 320]) test(`on a phone the bar keeps the Inbox button,
   await expect(inboxButton(page)).toBeFocused();
 });
 
+test.describe("phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("the Inbox's fields show words of 16 px or more, so a phone does not zoom in on them", async ({ page, baseURL }) => {
+    await startBlankSite(page, baseURL);
+    await openInbox(page);
+    await nameRow(page).click();
+    await expect(inbox(page).getByLabel("Site name")).toBeFocused();
+    const fields = inbox(page).locator("input, textarea");
+    expect(await fields.count()).toBeGreaterThan(0);
+    for (const field of await fields.all())
+      expect(await field.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
+  });
+
+  // 195 and 160: the 390 and 320 phones at 200% zoom. A one-word project name as long as a sentence wraps in the
+  // Menu's heading instead of pushing the sheet wider than the screen.
+  const long = "NorthwindInternationalHoldingsCustomerSupportPortal";
+  for (const width of [390, 320, 195, 160]) test(`a long project name wraps in the Menu's heading, and every row stays on screen (${width})`, async ({ page, baseURL }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await startBlankSite(page, baseURL, long);
+    await page.getByRole("banner").getByRole("button", { name: "Menu", exact: true }).tap();
+    const sheet = page.getByRole("dialog", { name: "Menu", exact: true });
+    await expect(sheet).toBeVisible();
+    const heading = sheet.locator(".top-bar-menu__title");
+    await expect(heading).toContainText(long);
+    expect(await sheet.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    // The bar under the sheet needs about 290 px of its own; at 200% zoom only the sheet is checked.
+    if (width >= 320) expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    for (const shown of [heading, ...await sheet.getByRole("button").all()]) {
+      if (!(await shown.isVisible())) continue;
+      const box = (await shown.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width + 0.5);
+    }
+    await sheet.getByRole("button", { name: "Pages", exact: true }).tap();
+    await expect(sheet).toBeHidden();
+  });
+});
+
 test("an ordinary repository lists no setup rows", async ({ page, baseURL }) => {
   await page.goto(`${baseURL}/#repo=501&branch=main&file=index.html`);
   await expect(page.locator("#status")).toContainText("Up to date with main", { timeout: 30_000 });

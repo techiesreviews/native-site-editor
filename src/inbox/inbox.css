@@ -164,8 +164,8 @@
 /* Fix all with AI and Accept all, over the list. */
 .inbox__all { display: flex; padding: 0 var(--space-xs) var(--space-xs); }
 @media (hover: none), (pointer: coarse), (width <= 768px) {
-  /* 16 px (1rem) words in a field on touch, so the phone does not zoom in. */
-  .inbox__field { min-block-size: var(--size-touch); font-size: max(1rem, var(--type-base)); }
+  /* 16 px words in a field on touch, so the phone does not zoom in. */
+  .inbox__field { min-block-size: var(--size-touch); font-size: max(var(--type-field-touch), var(--type-base)); }
 }
 .inbox__item:focus-visible, .inbox__act:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 

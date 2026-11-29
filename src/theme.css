@@ -226,6 +226,8 @@
   --type-small: 12px;
   /* Rows, menu items, buttons, inputs. */
   --type-base: 13px;
+  /* Words in a field on touch: under 16px, a phone zooms in on the field. In px, as the root's 1rem is 14px. */
+  --type-field-touch: 16px;
   /* Panel and dialog titles. */
   --type-title: 15px;
   /* A page's own heading: the wizard's steps, Start your site. */
