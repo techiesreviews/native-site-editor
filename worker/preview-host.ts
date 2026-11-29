@@ -170,7 +170,8 @@ export function previewServiceWorker(scope: ServiceWorkerScope) {
       for (const [id, until] of silent) if (until <= Date.now()) silent.delete(id);
       silent.set(page.id, Date.now() + SILENT_MS);
     }
-    // Without a `#` part (a frame drawn again where the visitor jumped to a section), as a fetch's address has none.
+    // Without a `#` part (a frame drawn again where the visitor jumped to a section): compared with the request's
+    // address without one too, whether or not the browser keeps it there.
     const loading = Array.isArray(said?.loading) ? said.loading.filter((href): href is string => typeof href === "string").map((href) => href.split("#")[0]) : [];
     return { page, ready: said?.ready === true, open: said ? said.open === true || said.ready === true : true, leaving: said?.leaving === true, loading };
   }));
@@ -191,7 +192,8 @@ export function previewServiceWorker(scope: ServiceWorkerScope) {
     const pages = pagesOf(await scope.clients.matchAll({ type: "window", includeUncontrolled: true }), base);
     if (!pages.length) return plain(503, "Open the preview link again.");
     const owner = frame ? owners.get(frame) : undefined;
-    const holds = (state: Awaited<ReturnType<typeof states>>[number]) => owner ? state.page.id === owner : state.loading.includes(request.url);
+    const address = request.url.split("#")[0];
+    const holds = (state: Awaited<ReturnType<typeof states>>[number]) => owner ? state.page.id === owner : state.loading.includes(address);
     const rank = (state: Awaited<ReturnType<typeof states>>[number]) =>
       (state.ready ? 8 : 0) + (state.open ? 4 : 0) + (holds(state) ? 2 : 0) + (state.leaving ? 1 : 0);
     const page = pages.length === 1 ? pages[0] : (await states(pages)).reduce((best, next) => rank(next) > rank(best) ? next : best).page;
