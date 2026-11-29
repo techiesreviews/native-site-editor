@@ -187,9 +187,20 @@ async function run(base: string, token: string, rawKey: string) {
     next.classList.add("is-loading");
     next.addEventListener("load", () => {
       if (drawing !== next) return;
+      // The visitor went to another page while it loaded: it is drawn again there instead.
+      const now = place(frame);
+      if (now && now.href !== at.href) {
+        next.remove();
+        drawing = undefined;
+        drawAgain = false;
+        redraw();
+        return;
+      }
+      // Where the visitor has scrolled to by now.
+      const { x, y } = now ?? at;
       // Scrolled while hidden (so it never shows its top), then again once shown, and once more as pictures still
       // loading finish and move the page, unless the visitor scrolled meanwhile.
-      const restore = () => { try { next.contentWindow?.scrollTo(at.x, at.y); } catch { /* Not the site's page. */ } };
+      const restore = () => { try { next.contentWindow?.scrollTo(x, y); } catch { /* Not the site's page. */ } };
       restore();
       frame?.remove();
       frame = next;

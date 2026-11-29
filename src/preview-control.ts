@@ -94,8 +94,9 @@ export function createPreviewControl(ports: PreviewSharePorts) {
   const drop = (id: string) => { held.delete(id); writeKept((links) => { delete links[id]; }); };
 
   const stopServing = () => { run++; const open = serving; serving = undefined; open?.close(); };
-  /** Serves `link` for workspace `id` until another opens, it is turned off, or the Worker refuses it. */
-  const startServing = (id: string, repo: string, link: KeptLink) => {
+  /** Serves `link` for workspace `id` until another opens, it is turned off, or the Worker refuses it. Resolves whether
+   * this serving is still the current one once it is ready: not stopped, replaced or closed on the way. */
+  const startServing = (id: string, repo: string, link: KeptLink): Promise<boolean> => {
     stopServing();
     const mine = run;
     return (async () => {
@@ -114,14 +115,17 @@ export function createPreviewControl(ports: PreviewSharePorts) {
         },
         closed: (why) => {
           if (mine !== run) return;
+          // Closed, even before it was ready: a start still waiting for it must not say the link is on.
+          run++;
           serving = undefined;
           // Turned off, ended or someone else's: this browser forgets it. Anything else ends with this tab's room.
           if (why === 400 || why === 403 || why === 410) { drop(id); if (shown === id) set({ on: false }); }
         },
       });
-      if (mine !== run) { opened.close(); return; }
+      if (mine !== run) { opened.close(); return false; }
       serving = opened;
-    })().catch(() => undefined);
+      return true;
+    })().catch(() => false);
   };
 
   /** The link of the site shown is served, and another site's is not. */
@@ -160,9 +164,17 @@ export function createPreviewControl(ports: PreviewSharePorts) {
         held.set(id, link);
         writeKept((links) => { links[id] = link; });
         // The link shows (and is copied) once this tab serves it, so whoever opens it at once finds it running.
-        await startServing(id, at.repo, link);
+        const current = await startServing(id, at.repo, link);
         // Another project opened meanwhile: its own state stands (the link is kept for when this one shows again).
         if (shown !== id) return undefined;
+        // Stopped, refused, closed or served again by a newer sync meanwhile: what that left stands, and only a link it
+        // left on is reported.
+        if (!current) {
+          // (Set by the calls that came first while this one waited, not the `starting` set above.)
+          const left = state as PreviewState;
+          if (!left.on) { set({ on: false }); return undefined; }
+          return left.link;
+        }
         set({ on: true, link: link.link, ends: link.ends, watching: 0 });
         return link.link;
       } catch (error) {

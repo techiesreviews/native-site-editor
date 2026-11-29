@@ -294,6 +294,71 @@ test("a second visitor opening the link leaves the first one's page as it is", a
   expect(pageErrors).toEqual([]);
 });
 
+test("a page drawn again after an edit keeps where the visitor went and scrolled while it loaded", async ({ page: lex, browser, baseURL, context }) => {
+  test.setTimeout(120_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  lex.on("pageerror", (error) => pageErrors.push(error.message));
+  await openEditor(lex, baseURL);
+  await editorMounted(lex);
+  const link = await makeLink(lex);
+  await lex.keyboard.press("Escape");
+
+  // A small window, so the About page scrolls.
+  const customer = await browser.newContext({ viewport: { width: 360, height: 320 } });
+  const visitor = await customer.newPage();
+  visitor.on("pageerror", (error) => pageErrors.push(error.message));
+  // The link's page holds back the home page's own file while `held` is set, until the test lets it go: the page drawn
+  // again after an edit (always the page shown when the edit arrived) then waits behind the visible one.
+  await visitor.addInitScript(() => {
+    if (window.top !== window) return;
+    const hold = window as Window & { held?: (() => void)[] };
+    const container = navigator.serviceWorker;
+    const add = container.addEventListener.bind(container);
+    container.addEventListener = (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) => {
+      if (type !== "message" || typeof listener !== "function") return add(type, listener, options);
+      return add(type, (event: Event) => {
+        const data = (event as MessageEvent).data as { type?: string; path?: string } | null;
+        if (hold.held && data?.type === "preview-get" && data.path === "/") hold.held.push(() => listener(event));
+        else listener(event);
+      }, options);
+    };
+  });
+  await visitor.goto(link);
+  await expect(previewHeading(visitor)).toHaveText(heading, { timeout: 20_000 });
+
+  await visitor.evaluate(() => { (window as Window & { held?: (() => void)[] }).held = []; });
+  const lexHeading = lex.frameLocator(".native-preview-frame").locator(".hero h1");
+  await clickOnText(lexHeading);
+  await expect(lexHeading).toHaveAttribute("contenteditable", /.+/);
+  await lex.keyboard.press("End");
+  await lex.keyboard.type("!");
+  await lex.keyboard.press("Escape");
+  await expect.poll(() => visitor.evaluate(() => (window as Window & { held?: unknown[] }).held!.length), { timeout: 20_000 }).toBeGreaterThan(0);
+  await expect(visitor.locator(".preview-visit__frame.is-loading")).toHaveCount(1);
+
+  // Meanwhile the visitor goes to About and scrolls down it.
+  const shown = visitor.locator(".preview-visit__frame:not(.is-loading)");
+  await shown.evaluate((frame: HTMLIFrameElement) => { frame.contentWindow!.location.href = new URL("about/", frame.contentWindow!.location.href).href; });
+  await expect.poll(() => shown.evaluate((frame: HTMLIFrameElement) => frame.contentWindow!.location.pathname), { timeout: 20_000 }).toMatch(/\/site\/about\/$/);
+  await expect(visitor.frameLocator(".preview-visit__frame:not(.is-loading)").locator("body")).toBeVisible();
+  const scrolled = await shown.evaluate((frame: HTMLIFrameElement) => {
+    const view = frame.contentWindow!;
+    view.scrollTo(0, Math.floor((view.document.documentElement.scrollHeight - view.innerHeight) / 2));
+    return view.scrollY;
+  });
+  expect(scrolled).toBeGreaterThan(50);
+
+  // The held home page loads: the visitor stays on About, where they scrolled, now drawn with the edit.
+  await visitor.evaluate(() => { const hold = window as Window & { held?: (() => void)[] }; const held = hold.held!; hold.held = undefined; for (const go of held) go(); });
+  await expect(visitor.locator(".preview-visit__frame.is-loading")).toHaveCount(0, { timeout: 20_000 });
+  await expect(visitor.locator(".preview-visit__frame")).toHaveCount(1);
+  await expect.poll(() => shown.evaluate((frame: HTMLIFrameElement) => frame.contentWindow!.location.pathname)).toMatch(/\/site\/about\/$/);
+  await expect.poll(() => shown.evaluate((frame: HTMLIFrameElement) => frame.contentWindow!.scrollY)).toBe(scrolled);
+
+  await customer.close();
+  expect(pageErrors).toEqual([]);
+});
+
 test("a file the visitor's page asks for while its connection drops is asked for again once it is back", async ({ page: lex, browser, baseURL, context }) => {
   test.setTimeout(120_000);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
