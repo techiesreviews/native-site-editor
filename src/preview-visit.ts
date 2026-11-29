@@ -170,7 +170,13 @@ async function run(base: string, token: string, rawKey: string) {
   /** The frame on show: its title becomes the page's, and the visitor leaving its page is noticed as it starts. */
   function follow(shown: HTMLIFrameElement) {
     const leave = () => { leaving.set(shown, Date.now()); };
-    const watch = () => { try { shown.contentWindow?.addEventListener("beforeunload", leave); } catch { /* Not the site's page. */ } };
+    // Each page is watched from the moment it replaces the last (a click there before its pictures load counts too), and
+    // again once it has loaded.
+    const next = () => { setTimeout(watch, 0); };
+    const watch = () => {
+      try { const view = shown.contentWindow; view?.addEventListener("beforeunload", leave); view?.addEventListener("pagehide", next); }
+      catch { /* Not the site's page. */ }
+    };
     watch();
     shown.addEventListener("load", () => { leaving.delete(shown); titled(shown); watch(); });
   }
