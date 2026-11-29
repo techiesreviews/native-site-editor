@@ -103,12 +103,15 @@ test("the preview Worker: every answer says noindex and sets no cookie; the room
 });
 
 /** The served service worker on a fake scope: the windows it can reach, and what each fetch was answered with. */
-type PageWindow = { url: string; id?: string; answer?: (path: string) => unknown; state?: { ready?: boolean; open?: boolean; leaving?: boolean } };
+/** `silent`: the page never says how it is (a tab the browser froze, a page from before that check). */
+type PageWindow = { url: string; id?: string; answer?: (path: string) => unknown; state?: { ready?: boolean; open?: boolean; leaving?: boolean; loading?: string[] }; silent?: boolean };
 async function serviceWorker(windows: PageWindow[], clients: Record<string, string> = {}) {
   const { get } = host();
   const source = await (await get("/preview-sw.js")).text();
   const listeners: Record<string, (event: never) => void> = {};
   const asked: { url: string; path: string; id?: string }[] = [];
+  // The pages asked how they are, by id, in order.
+  const checked: string[] = [];
   const scope = {
     location: { origin },
     clients: {
@@ -118,7 +121,11 @@ async function serviceWorker(windows: PageWindow[], clients: Record<string, stri
         id: window.id ?? window.url, url: window.url,
         postMessage(message: { type: string; path: string }, [port]: MessagePort[]) {
           // A page in its room with a tab of Lex's to ask, unless the test says otherwise.
-          if (message.type === "preview-state") { port.postMessage(window.state ?? { ready: true, open: true }); return; }
+          if (message.type === "preview-state") {
+            checked.push(window.id ?? window.url);
+            if (!window.silent) port.postMessage(window.state ?? { ready: true, open: true });
+            return;
+          }
           asked.push({ url: window.url, path: message.path, ...(window.id ? { id: window.id } : {}) });
           port.postMessage(window.answer?.(message.path) ?? { status: 200, type: "text/plain", body: new TextEncoder().encode(`file ${message.path}`).buffer });
         },
@@ -140,7 +147,7 @@ async function serviceWorker(windows: PageWindow[], clients: Record<string, stri
     listeners.fetch({ request, clientId: options.clientId ?? "", resultingClientId: options.resultingClientId ?? "", respondWith: (answer: Promise<Response>) => { answered = answer; } } as never);
     return answered;
   };
-  return { fetchAs, asked };
+  return { fetchAs, asked, checked };
 }
 
 test("with the link open in two tabs, files come from the one that can answer, and a frame's files from the page that loaded it", async () => {
@@ -167,6 +174,29 @@ test("with the link open in two tabs, files come from the one that can answer, a
   await frames.fetchAs(`${origin}/styles/site.css`, { clientId: "frame" });
   await frames.fetchAs(`${origin}${base}/site/logo.svg`, { clientId: "frame" });
   assert.deepEqual(frames.asked.map((ask) => [ask.id, ask.path]), [["second", "/about/"], ["second", "/styles/site.css"], ["second", "/logo.svg"]]);
+});
+
+test("with the link open in two tabs, a new frame's page comes from the tab whose frame is loading it", async () => {
+  const page = `${origin}${base}/`;
+  const about = `${origin}${base}/site/about/`;
+  // Both connected and neither leaving: the second tab's new frame (a first page, or a page drawn again) is its own.
+  const tabs = await serviceWorker([{ url: page, id: "first" }, { url: page, id: "second", state: { ready: true, open: true, loading: [about] } }]);
+  await tabs.fetchAs(about, { mode: "navigate", destination: "iframe", resultingClientId: "new" });
+  await tabs.fetchAs(`${origin}${base}/site/logo.svg`, { clientId: "new" });
+  assert.deepEqual(tabs.asked.map((ask) => [ask.id, ask.path]), [["second", "/about/"], ["second", "/logo.svg"]]);
+});
+
+test("with the link open in two tabs, a tab that does not say how it is is not asked again on every file", async () => {
+  const page = `${origin}${base}/`;
+  const { fetchAs, asked, checked } = await serviceWorker([{ url: page, id: "frozen", silent: true }, { url: page, id: "live" }]);
+  const started = Date.now();
+  await fetchAs(`${origin}${base}/site/`);
+  await fetchAs(`${origin}${base}/site/logo.svg`);
+  await fetchAs(`${origin}${base}/site/styles/site.css`);
+  // One wait for the frozen tab's answer, not one per file.
+  assert.ok(Date.now() - started < 1_900, `took ${Date.now() - started} ms`);
+  assert.deepEqual(checked, ["frozen", "live", "live", "live"]);
+  assert.deepEqual(asked.map((ask) => ask.id), ["live", "live", "live"]);
 });
 
 test("a link in a site page that sends no referrer stays in the site in the frame; a typed address does not", async () => {

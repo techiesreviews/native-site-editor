@@ -146,16 +146,26 @@ async function run(base: string, token: string, rawKey: string) {
     if (!port) return;
     // With the link open in more than one tab, the service worker asks each how it is and takes files from one that
     // can answer: in its room with a tab of Lex's to ask, and the one whose frame is on the way to the page asked for.
-    if (data?.type === "preview-state") { port.postMessage({ ready: Boolean(room && serving), open: Boolean(room), leaving: Boolean(frame && isLeaving(frame)) }); return; }
+    // `loading`: the addresses of this page's frames still loading their first page, so a new frame's page comes from
+    // the tab that holds it.
+    if (data?.type === "preview-state") {
+      const loading = [frame, drawing].filter((made) => made !== undefined && unloaded.has(made)).map((made) => made!.src);
+      port.postMessage({ ready: Boolean(room && serving), open: Boolean(room), leaving: Boolean(frame && isLeaving(frame)), loading });
+      return;
+    }
     if (data?.type !== "preview-get" || typeof data.path !== "string") return;
     void get(data.path).then((answer) => port.postMessage(answer));
   });
   navigator.serviceWorker.startMessages();
 
+  // Frames made here that have not loaded their first page yet.
+  const unloaded = new WeakSet<HTMLIFrameElement>();
   const makeFrame = (href: string) => {
     const made = element("iframe", "preview-visit__frame");
     made.title = "Site preview";
     made.src = href;
+    unloaded.add(made);
+    made.addEventListener("load", () => unloaded.delete(made), { once: true });
     return made;
   };
   /** The site's frame, at `href`. */
