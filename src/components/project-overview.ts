@@ -61,6 +61,10 @@ export function createProjectOverview(options: {
     const query = search.value.trim().toLowerCase();
     const filtered = projects.filter(p => `${p.repo.name} ${p.repo.full_name}`.toLowerCase().includes(query));
     root.classList.toggle("project-overview--empty", !projects.length && phase === "ready");
+    // The project button the keyboard is on (its open or options button), found again once the cards are drawn anew.
+    const focused = document.activeElement instanceof HTMLElement && results.contains(document.activeElement) ? document.activeElement : undefined;
+    const focusedProject = focused?.closest<HTMLElement>("[data-project]")?.dataset.project;
+    const focusedAction = focused?.dataset.open !== undefined ? "[data-open]" : focused?.classList.contains("project-card__more") ? ".project-card__more" : undefined;
     results.replaceChildren();
     if (phase === "error") results.append(button("Reload repositories", () => options.reload(), "button secondary"));
     if (!projects.length) {
@@ -87,6 +91,7 @@ export function createProjectOverview(options: {
         { label: "Open on GitHub", run: () => { window.open(`https://github.com/${project.repo.full_name}`, "_blank", "noopener"); } },
         { label: "Remove from list", danger: true, section: "", run: () => options.remove(project) },
       ]) });
+      card.dataset.project = String(project.repo.id);
       if (mode === "featured") results.append(card);
       else cards.append(card);
     });
@@ -94,6 +99,7 @@ export function createProjectOverview(options: {
       if (!query && view === "list") results.append(node("p", "muted", "Other sites"));
       results.append(cards);
     }
+    if (focusedProject && focusedAction) results.querySelector<HTMLElement>(`[data-project="${focusedProject}"] ${focusedAction}`)?.focus();
   }
   return {
     root,

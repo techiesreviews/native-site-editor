@@ -3,7 +3,7 @@
 // unsaved changes included, and a new version once a file visitors were sent changed.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createPreviewControl as createPreviewShare, PreviewRefused } from "../src/preview-control";
+import { createPreviewControl as createPreviewShare, PreviewRefused, type PreviewState } from "../src/preview-control";
 import { servePreview, type ServePorts } from "../src/preview-serve";
 import { sessionWire } from "../src/live-wire";
 import type { SiteFiles } from "../src/site-download";
@@ -461,6 +461,73 @@ test("a start whose room refuses this tab before serving is ready leaves the lin
   assert.deepEqual([preview.state(), serves[0].open], [{ on: false }, false]);
   assert.deepEqual(Object.keys(JSON.parse(kept.get("native-site-editor:preview-links")!)), []);
   assert.deepEqual(offs, [token]);
+});
+
+/** A room that is never ready, over the real serving code: whether it was closed. */
+function roomNeverReady() {
+  const room = { opened: false, closed: false, options: undefined as LiveRoomOptions | undefined };
+  const serve = (ports: ServePorts) => servePreview({
+    ...ports, every: () => () => undefined,
+    open: (given: LiveRoomOptions) => {
+      Object.assign(room, { opened: true, options: given });
+      return {
+        send: async () => true, close: () => { room.closed = true; }, ready: () => new Promise<void>(() => undefined),
+        setPresence: () => undefined, peers: () => new Map(),
+      } satisfies LiveRoom;
+    },
+  });
+  return { room, serve };
+}
+/** Turns of the event loop that mocked timers leave alone. */
+async function turnsUntil(check: () => boolean, what: string) {
+  for (let turn = 0; !check(); turn++) {
+    if (turn > 200) assert.fail(`never happened: ${what}`);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+}
+
+test("a start whose room is still not open after 10 s never reports or copies the link, and says it could not be made", async (t) => {
+  const kept = storage();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { room, serve } = roomNeverReady();
+  const offs: string[] = [];
+  const preview = createPreviewShare({
+    workspace: () => ({ repo: "lex/bakery", branch: "main", site: "bakery", host: "lex" }), enabled: () => true, files: async () => undefined, start: () => "/",
+    mint: async () => ({ token, host: "f".repeat(64), link: `https://previews.example/s/bakery-${token}/`, ends: Date.now() + 86_400_000 }),
+    off: async (_repo, link) => { offs.push(link.token); },
+    serve,
+  });
+  const states: PreviewState[] = [];
+  preview.watch((state) => states.push(state));
+  const started = preview.start();
+  let settled = false;
+  void started.then(() => { settled = true; }, () => { settled = true; });
+  await turnsUntil(() => room.opened, "the room opened");
+  t.mock.timers.tick(9_999);
+  await turnsUntil(() => true, "a turn");
+  assert.deepEqual([settled, preview.state()], [false, { on: false, starting: true }]);
+  // Past the wait, still not open: not a link anyone can use yet, so it is not given (nor copied) and the row says so.
+  t.mock.timers.tick(1);
+  await assert.rejects(started, refusedWith(504));
+  assert.equal(states.some((state) => state.on), false, "the link never showed as on (never \"Waiting for customer\")");
+  assert.deepEqual([preview.state(), room.closed, offs], [{ on: false }, true, [token]]);
+  assert.deepEqual(Object.keys(JSON.parse(kept.get("native-site-editor:preview-links")!)), []);
+});
+
+test("serving whose room is not open after 10 s says it reconnects until the room is back", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { room, serve } = roomNeverReady();
+  const drops: boolean[] = [];
+  let served: { close(): void; late?: boolean } | undefined;
+  void serve({ address: "/api/live/preview?token=x", key: {} as CryptoKey, files: async () => undefined, start: () => "/", closed: () => undefined, dropped: (down) => drops.push(down) })
+    .then((value) => { served = value; });
+  await turnsUntil(() => room.opened, "the room opened");
+  t.mock.timers.tick(10_000);
+  await turnsUntil(() => served !== undefined, "serving back after the wait");
+  assert.deepEqual([served?.late, drops], [true, [true]]);
+  room.options!.onKey!();
+  assert.deepEqual(drops, [true, false]);
+  served!.close();
 });
 
 test("a start overtaken by a newer serving whose own room then fails reports the newer serving's link, not a failure", async () => {

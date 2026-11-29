@@ -71,7 +71,7 @@ export interface PreviewSharePorts {
   /** Seams for tests. */
   mint?: typeof mintLink;
   off?: typeof turnOff;
-  serve?: (ports: import("./preview-serve").ServePorts) => Promise<{ close(): void }>;
+  serve?: (ports: import("./preview-serve").ServePorts) => Promise<{ close(): void; late?: boolean }>;
 }
 
 /** Share preview for the site shown: the menu's state, and serving its link while the editor shows the site. */
@@ -97,10 +97,11 @@ export function createPreviewControl(ports: PreviewSharePorts) {
 
   const stopServing = () => { run++; const open = serving; serving = undefined; open?.close(); };
   /** Serves `link` for workspace `id` until another opens, it is turned off, or the Worker refuses it. Resolves "ready"
-   * once it is ready and still the current one, "replaced" when a stop or another serving took over on the way, or the
+   * once it is ready and still the current one, "late" when its room is still not open after the serving's wait (it
+   * keeps trying, shown as reconnecting), "replaced" when a stop or another serving took over on the way, or the
    * status it failed with: the room's refusal (its HTTP status or close code), or 502 when the room closed without one
    * or could not be opened. */
-  const startServing = (id: string, repo: string, link: KeptLink): Promise<"ready" | "replaced" | number> => {
+  const startServing = (id: string, repo: string, link: KeptLink): Promise<"ready" | "late" | "replaced" | number> => {
     stopServing();
     const mine = run;
     let failed: number | undefined;
@@ -130,7 +131,7 @@ export function createPreviewControl(ports: PreviewSharePorts) {
       });
       if (mine !== run) { opened.close(); return failed ?? "replaced"; }
       serving = opened;
-      return "ready" as const;
+      return opened.late ? "late" as const : "ready" as const;
     })().catch(() => (mine === run ? 502 : failed ?? "replaced"));
   };
 
@@ -182,13 +183,16 @@ export function createPreviewControl(ports: PreviewSharePorts) {
           // the `starting` set above, which may still stand).
           const left = state as PreviewState;
           if (left.on) return left.stopping ? undefined : left.link;
+          // A room still not open after the wait: this tab stops trying, so a link nobody can open yet is never given
+          // out, and the row says it could not be made (504, a connection problem).
+          if (served === "late") stopServing();
           // A room closed before it was ready: the link nobody was given is not kept for a later sync to show, and the
           // server is told it is off now (a try only: with the link dropped from this browser, it cannot be turned off later).
           if (kept(id)?.token === link.token) { drop(id); void off(at.repo, link).catch(() => undefined); }
           set({ on: false });
           // The room could not be opened or refused the link: the menu's row says so from the status alone (signed
           // out, or try again); the message is not shown.
-          if (served !== "replaced") throw new PreviewRefused("The preview link could not be served.", served);
+          if (served !== "replaced") throw new PreviewRefused("The preview link could not be served.", served === "late" ? 504 : served);
           return undefined;
         }
         set({ on: true, link: link.link, ends: link.ends, watching: 0 });

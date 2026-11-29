@@ -166,6 +166,9 @@ test("the service worker turns the page's answers into responses: moves stay in 
   const { fetchAs } = await serviceWorker([{ url: page, answer: (path) => path === "/about" ? { status: 301, location: "/about/" } : path === "/gone" ? { status: 404 } : { status: 200, type: "text/html; charset=utf-8", body: new TextEncoder().encode("<p>hi</p>").buffer } }]);
   const moved = await fetchAs(`${origin}${base}/site/about`);
   assert.deepEqual([moved?.status, moved?.headers.get("Location")], [301, `${base}/site/about/`]);
+  // A folder move keeps the address's query, as a static host does (the language a visitor chose stays chosen).
+  const query = await fetchAs(`${origin}${base}/site/about?lang=nl`);
+  assert.deepEqual([query?.status, query?.headers.get("Location")], [301, `${base}/site/about/?lang=nl`]);
   const gone = await fetchAs(`${origin}${base}/site/gone`);
   assert.deepEqual([gone?.status, await gone?.text()], [404, "Not found."]);
   const head = await fetchAs(`${origin}${base}/site/`, { method: "HEAD" });
