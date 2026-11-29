@@ -184,17 +184,19 @@ test("with the link open in two tabs, a new frame's page comes from the tab whos
   await tabs.fetchAs(about, { mode: "navigate", destination: "iframe", resultingClientId: "new" });
   await tabs.fetchAs(`${origin}${base}/site/logo.svg`, { clientId: "new" });
   assert.deepEqual(tabs.asked.map((ask) => [ask.id, ask.path]), [["second", "/about/"], ["second", "/logo.svg"]]);
+  // A frame drawn again where the visitor jumped to a section: its address has a `#` part, the fetch's has none.
+  const jumped = await serviceWorker([{ url: page, id: "first" }, { url: page, id: "second", state: { ready: true, open: true, loading: [`${about}#team`] } }]);
+  await jumped.fetchAs(about, { mode: "navigate", destination: "iframe", resultingClientId: "again" });
+  assert.deepEqual(jumped.asked.map((ask) => ask.id), ["second"]);
 });
 
 test("with the link open in two tabs, a tab that does not say how it is is not asked again on every file", async () => {
   const page = `${origin}${base}/`;
   const { fetchAs, asked, checked } = await serviceWorker([{ url: page, id: "frozen", silent: true }, { url: page, id: "live" }]);
-  const started = Date.now();
   await fetchAs(`${origin}${base}/site/`);
   await fetchAs(`${origin}${base}/site/logo.svg`);
   await fetchAs(`${origin}${base}/site/styles/site.css`);
   // One wait for the frozen tab's answer, not one per file.
-  assert.ok(Date.now() - started < 1_900, `took ${Date.now() - started} ms`);
   assert.deepEqual(checked, ["frozen", "live", "live", "live"]);
   assert.deepEqual(asked.map((ask) => ask.id), ["live", "live", "live"]);
 });

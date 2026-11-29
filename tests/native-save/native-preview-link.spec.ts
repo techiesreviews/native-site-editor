@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Locator, type Page, type Request } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Request } from "@playwright/test";
 import { openProjectMenu } from "./phone-menu";
 import { openEditor } from "../support/scenarios";
 import { clickOnText } from "./click-text";
@@ -27,6 +27,25 @@ async function makeLink(page: Page) {
   await expect(previewLabel(page)).toHaveText("Link copied");
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(/^http:\/\/localhost:\d+\/s\/[\w-]+\/#k=[\w-]{43}$/);
   return page.evaluate(() => navigator.clipboard.readText());
+}
+type SaidState = { ready: boolean; open: boolean; leaving: boolean; loading: string[] };
+/** What each link page in `customers` answers when the real service worker asks how it is (src/preview-visit.ts):
+ * undefined for a page that does not answer within 2 s. */
+async function pageStates(customers: BrowserContext) {
+  const worker = customers.serviceWorkers()[0] ?? await customers.waitForEvent("serviceworker");
+  return await worker.evaluate(async () => {
+    type Client = { url: string; postMessage(message: unknown, transfer: unknown[]): void };
+    // eslint-disable-next-line no-restricted-syntax -- this runs in the real service worker, whose scope the DOM types only know as a window
+    const scope = self as unknown as { clients: { matchAll(options: object): Promise<Client[]> } };
+    const pages = (await scope.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((client) => /^\/s\/[^/]+\/$/.test(new URL(client.url).pathname));
+    // fixed-wait: a page that never answers is reported as undefined after 2 s, so the test fails instead of hanging.
+    return Promise.all(pages.map((page) => new Promise<unknown>((resolve) => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = (event) => resolve(event.data);
+      setTimeout(() => resolve(undefined), 2_000);
+      page.postMessage({ type: "preview-state" }, [channel.port2]);
+    })));
+  }) as (SaidState | undefined)[];
 }
 
 test("a visitor sees Lex's edits live; closing his editor shows not running; turning it off refuses the link", async ({ page: lex, browser, baseURL, context }) => {
@@ -318,6 +337,10 @@ test("with the link open in a tab that is not running, a second tab's page and f
   // A file asked for now comes from the second tab, which can ask Lex's tab: a missing file is a 404, not a refusal.
   const site = here.frames().find((frame) => frame.url().includes("/site/"))!;
   expect(await site.evaluate(async () => (await fetch("/asked-after-the-hello.txt")).status)).toBe(404);
+  // What the two pages themselves tell the service worker: the first is out of its room, the second can answer, and
+  // neither has a frame still loading.
+  const said = (await pageStates(customers)).sort((a, b) => Number(a?.ready) - Number(b?.ready));
+  expect(said).toEqual([{ ready: false, open: false, leaving: false, loading: [] }, { ready: true, open: true, leaving: false, loading: [] }]);
 
   await customers.close();
   expect(pageErrors).toEqual([]);
@@ -423,6 +446,10 @@ test("a page drawn again after an edit keeps where the visitor went and scrolled
   await lexEdits(lex);
   await expect.poll(() => asked("/"), { timeout: 20_000 }).toBe(true);
   await expect(visitor.locator(".preview-visit__frame.is-loading")).toHaveCount(1);
+  // The page tells the service worker the address of the frame still loading (so a second tab could not take it),
+  // and not the one on show.
+  const loading = await visitor.locator(".preview-visit__frame.is-loading").evaluate((frame: HTMLIFrameElement) => frame.src);
+  expect((await pageStates(customer)).map((state) => state?.loading)).toEqual([[loading]]);
 
   // Meanwhile the visitor goes to About and scrolls down it.
   await shown.evaluate((frame: HTMLIFrameElement) => { frame.contentWindow!.location.href = new URL("about/", frame.contentWindow!.location.href).href; });
