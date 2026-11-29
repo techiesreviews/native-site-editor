@@ -477,6 +477,17 @@ test("the only visitor, gone while Lex edits and then back, sees that edit and t
   await lex.locator(".repository-menu__trigger").click();
   await expect(previewLabel(lex)).toHaveText("1 watching", { timeout: 20_000 });
 
+  // Gone and back with nothing edited: the visitor's page is left as it is, not drawn again (a mark on it stays).
+  await previewHeading(visitor).evaluate((element) => element.setAttribute("data-kept", ""));
+  offline = true;
+  await sockets.at(-1)!.close({ code: 4000 });
+  await expect(previewLabel(lex)).toHaveText("Waiting for customer", { timeout: 20_000 });
+  offline = false;
+  await expect(previewLabel(lex)).toHaveText("1 watching", { timeout: 30_000 });
+  // Past the most the host waits before its hello (src/preview-serve.ts ENTER_MS), so a redraw would have come.
+  await visitor.waitForTimeout(2_000);
+  await expect(previewHeading(visitor)).toHaveAttribute("data-kept", "");
+
   // The visitor drops out, so nobody is in, and Lex edits meanwhile.
   offline = true;
   await sockets.at(-1)!.close({ code: 4000 });

@@ -190,6 +190,44 @@ test("a lone visitor back after a dropped socket keeps its version when nothing 
   room.served.close();
 });
 
+test("a first visitor in is said hello to even when the look at a file sent before never ends, and that look changes nothing later", async () => {
+  const pdf = { sha: "1".repeat(40), bytes: Uint8Array.of(37, 80, 68, 70) };
+  let hold: ((sha: string) => void) | undefined;
+  const files = siteFiles({ "index.html": "<h1>Fresh bread</h1>" }, { "menu.pdf": pdf });
+  const site: SiteFiles = { ...files, blob: (path) => path === "menu.pdf" && holding ? new Promise((resolve) => { hold = resolve; }) : files.blob(path) };
+  let holding = false;
+  const room = await serving(() => site);
+  const guest = new Map([["c".repeat(32), "guest" as const]]);
+  room.options.onMembers?.(guest);
+  await room.get("/menu.pdf");
+  await until(() => room.sent.length === 1, "the answer");
+  const first = (room.sent[0] as Extract<HostMessage, { t: "file" }>).version;
+  // Gone, and back while the menu's lookup hangs: the hello still comes, at a new version, so the page draws afresh.
+  room.options.onMembers?.(new Map());
+  holding = true;
+  room.sent.length = 0;
+  room.options.onMembers?.(guest);
+  await room.say({ t: "hi" });
+  await until(() => room.sent.some((message) => message.t === "hello"), "the hello");
+  const hello = room.sent.find((message): message is Extract<HostMessage, { t: "hello" }> => message.t === "hello")!;
+  assert.notEqual(hello.version, first);
+  // The page opens at that version.
+  holding = false;
+  room.sent.length = 0;
+  await room.get("/");
+  await until(() => room.sent.length === 1, "the home page");
+  assert.deepEqual([room.sent[0].t, (room.sent[0] as Extract<HostMessage, { t: "file" }>).status, (room.sent[0] as Extract<HostMessage, { t: "file" }>).version], ["file", 200, hello.version]);
+  // The hung lookup ending, with a changed menu, makes no version of its own.
+  hold?.("2".repeat(40));
+  await settle();
+  assert.equal(room.sent.some((message) => message.t === "changed"), false);
+  room.sent.length = 0;
+  await room.say({ t: "hi" });
+  await until(() => room.sent.some((message) => message.t === "hello"), "the second hello");
+  assert.equal((room.sent.find((message) => message.t === "hello") as Extract<HostMessage, { t: "hello" }>).version, hello.version);
+  room.served.close();
+});
+
 test("a site in a folder of its address is answered with and without the folder, and its moves stay in it", async () => {
   const site = siteFiles({
     ".editor/config.json": '{ "site": { "url": "https://user.github.io/my-site/" } }',
