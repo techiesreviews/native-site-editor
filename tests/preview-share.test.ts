@@ -315,26 +315,35 @@ function heldStart({ failing = false } = {}) {
   const bakery = { repo: "lex/bakery", branch: "main", site: "bakery", host: "lex" };
   let shown: typeof bakery | undefined = bakery;
   const serves: { ports: import("../src/preview-serve").ServePorts; open: boolean }[] = [];
-  // The links the server was told to turn off.
+  // The links the server was told to turn off, and how many it made.
   const offs: string[] = [];
+  let mints = 0;
   let release!: () => void, turnedOff!: () => void;
-  const held = new Promise<void>((resolve) => { release = resolve; });
+  // The servings that wait until let go, by their number (the first always does).
+  const gates = new Map<number, Promise<void>>([[1, new Promise<void>((resolve) => { release = resolve; })]]);
+  // The links made that wait until let go, by their number.
+  const mintGates = new Map<number, Promise<void>>();
   const offHeld = new Promise<void>((resolve) => { turnedOff = resolve; });
   let holdOff = false;
   const preview = createPreviewShare({
     workspace: () => shown, enabled: () => true, files: async () => undefined, start: () => "/",
-    mint: async () => ({ token, host: "f".repeat(64), link: `https://previews.example/s/bakery-${token}/`, ends: Date.now() + 86_400_000 }),
+    mint: async () => { mints++; await mintGates.get(mints); return { token, host: "f".repeat(64), link: `https://previews.example/s/bakery-${token}/`, ends: Date.now() + 86_400_000 }; },
     off: async (_repo, link) => { offs.push(link.token); if (holdOff) await offHeld; },
     serve: async (ports) => {
       const entry = { ports, open: true };
       serves.push(entry);
-      if (serves.length === 1) await held;
+      await gates.get(serves.length);
       if (failing) throw new Error("The room could not be opened.");
       return { close: () => { entry.open = false; } };
     },
   });
   return {
     preview, serves, offs, kept, release, turnedOff,
+    mints: () => mints,
+    /** Holds serving number `n` until the returned call lets it go. */
+    holdServing: (n: number) => { let go!: () => void; gates.set(n, new Promise<void>((resolve) => { go = resolve; })); return go; },
+    /** Holds the making of link number `n` until the returned call lets it go. */
+    holdMint: (n: number) => { let go!: () => void; mintGates.set(n, new Promise<void>((resolve) => { go = resolve; })); return go; },
     holdOff: () => { holdOff = true; },
     show: (other?: string) => { shown = other ? { ...bakery, repo: `lex/${other}`, site: other } : bakery; preview.sync(); },
   };
@@ -353,6 +362,51 @@ test("a start still serving when the project changes and comes back, then is tur
   release();
   assert.equal(await started, undefined);
   assert.deepEqual([preview.state(), serves.map((serve) => serve.open)], [{ on: false }, [false, false]]);
+});
+
+test("a start overtaken by a newer start after a stop leaves the newer one's making of the link alone", async () => {
+  const { preview, serves, offs, mints, release, show, holdServing } = heldStart();
+  const started = preview.start();
+  await until(() => serves.length === 1, "the first serving");
+  show("other");
+  show();
+  await until(() => serves.length === 2, "the kept link served again");
+  await preview.stop();
+  const releaseNewer = holdServing(3);
+  const newer = preview.start();
+  await until(() => serves.length === 3, "the newer start's serving");
+  release();
+  assert.equal(await started, undefined);
+  // The newer start is still making its link: another Share preview waits for it rather than making a third.
+  assert.deepEqual(preview.state(), { on: false, starting: true });
+  assert.equal(await preview.start(), undefined);
+  assert.equal(mints(), 2);
+  releaseNewer();
+  const link = await newer;
+  assert.match(link ?? "", new RegExp(`^https://previews\\.example/s/bakery-${token}/#k=`));
+  const now = preview.state();
+  assert.deepEqual([now.on, now.on && now.link], [true, link]);
+  // Only the stop turned a link off.
+  assert.deepEqual(offs, [token]);
+});
+
+test("a start whose link is made after the project changed and a newer start began leaves the newer one alone", async () => {
+  const { preview, mints, show, holdMint, release } = heldStart();
+  const releaseFirst = holdMint(1), releaseSecond = holdMint(2);
+  const started = preview.start();
+  await until(() => mints() === 1, "the first link asked for");
+  show("other");
+  show();
+  const newer = preview.start();
+  await until(() => mints() === 2, "the newer link asked for");
+  releaseFirst();
+  assert.equal(await started, undefined);
+  assert.deepEqual(preview.state(), { on: false, starting: true });
+  // The newer link comes and its serving (the first one made) opens: that start reports it.
+  releaseSecond();
+  release();
+  assert.equal(await newer, (preview.state() as { link?: string }).link);
+  assert.deepEqual([preview.state().on, mints()], [true, 2]);
 });
 
 test("a start whose link is refused before serving is ready leaves the link off and forgotten", async () => {
