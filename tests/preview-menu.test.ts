@@ -312,23 +312,42 @@ test("both links feed one tile dot: green beats orange beats grey, and it goes o
   assert.deepEqual(marks, ["wait", "on", "wait", "wait", "busy", undefined]);
 }));
 
-test("a link whose room cannot be opened turns the row red with the try-again wording, over the real control", () => inBrowser(async page => {
-  await page.evaluate(() => {
-    const scope = globalThis as Scope & { row?: HTMLElement };
-    const port = scope.createPreviewShare({
-      workspace: () => ({ repo: "lex/bakery", branch: "main", site: "bakery", host: "lex" }), enabled: () => true, files: async () => undefined, start: () => "/",
-      mint: async () => ({ token: "t", host: "h", link: "https://previews.example/s/bakery/", ends: Date.now() + 86_400_000 }),
-      off: async () => undefined,
+/** The real control's row, drawn alone, with a serving that fails: by throwing ("throws") or by the room refusing a
+ * signed-out tab before it is ready ("signed out"). */
+const failingRow = (page: Page, how: "throws" | "signed out") => page.evaluate((how) => {
+  const scope = globalThis as Scope;
+  // http://editor.test is not a secure context, so it has no crypto.subtle: the room key is made here instead, and the
+  // serving below is what fails.
+  Object.defineProperty(crypto, "subtle", { configurable: true, value: { importKey: async () => ({}) } });
+  const port = scope.createPreviewShare({
+    workspace: () => ({ repo: "lex/bakery", branch: "main", site: "bakery", host: "lex" }), enabled: () => true, files: async () => undefined, start: () => "/",
+    mint: async () => ({ token: "t", host: "h", link: "https://previews.example/s/bakery/", ends: Date.now() + 86_400_000 }),
+    off: async () => undefined,
+    serve: async (ports) => {
       // The serving part (or the room) did not load.
-      serve: async () => { throw new Error("Failed to fetch dynamically imported module"); },
-    });
-    const root = scope.row = document.createElement("div");
-    document.body.append(root);
-    return port.draw("action", root);
+      if (how === "throws") throw new Error("Failed to fetch dynamically imported module");
+      ports.closed(401);
+      return { close: () => undefined };
+    },
   });
+  const root = document.createElement("div");
+  document.body.append(root);
+  return port.draw("action", root);
+}, how);
+
+test("a link whose room cannot be opened turns the row red with the try-again wording, over the real control", () => inBrowser(async page => {
+  await failingRow(page, "throws");
   await main(page).click();
   await page.waitForFunction(() => document.querySelector<HTMLElement>(".link-row")?.dataset.dot === "bad");
   assert.deepEqual(await shown(page), { label: "Couldn't make a link · try again", dot: "bad", disabled: false, copy: false });
+  assert.deepEqual(await page.evaluate(() => (globalThis as Scope).preview.copies), [], "nothing copied");
+}));
+
+test("a link whose room refuses a signed-out tab before it is ready asks to sign in, over the real control", () => inBrowser(async page => {
+  await failingRow(page, "signed out");
+  await main(page).click();
+  await page.waitForFunction(() => document.querySelector<HTMLElement>(".link-row")?.dataset.dot === "bad");
+  assert.deepEqual(await shown(page), { label: "Sign in to share", dot: "bad", disabled: false, copy: false });
   assert.deepEqual(await page.evaluate(() => (globalThis as Scope).preview.copies), [], "nothing copied");
 }));
 
