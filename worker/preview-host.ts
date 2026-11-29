@@ -155,7 +155,8 @@ export function previewServiceWorker(scope: ServiceWorkerScope) {
       page.postMessage({ type: "preview-get", path }, [channel.port2]);
     });
     if (!answer) return plain(504, "The editor did not answer in time.");
-    if (answer.status === 301 && answer.location) return new Response(null, { status: 301, headers: { Location: `${base}/site${answer.location}` } });
+    // A move keeps the address's query, as a static host does (`/about?lang=nl` moves to `/about/?lang=nl`).
+    if (answer.status === 301 && answer.location) return new Response(null, { status: 301, headers: { Location: `${base}/site${answer.location}${new URL(request.url).search}` } });
     if (!answer.body && answer.status !== 200) return plain(answer.status, answer.status === 404 ? "Not found." : "This preview could not show that file.");
     const headers: Record<string, string> = { "Content-Type": answer.type ?? "application/octet-stream", "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Accept-Ranges": "bytes" };
     let body = answer.body ?? new ArrayBuffer(0), status = answer.status;

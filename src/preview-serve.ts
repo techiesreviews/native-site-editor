@@ -130,7 +130,8 @@ export async function servePreview(ports: ServePorts) {
   // path, with the visitors waiting for each.
   const answered = new Map<string, string>();
   const working = new Map<string, Set<string>>();
-  let visitors = 0, looking = false, closed = false;
+  // `keyed`: this tab holds the room key, so visitors can be answered.
+  let visitors = 0, looking = false, closed = false, keyed = false;
 
   const wire = sessionWire<VisitorMessage>(() => room, (message, from) => {
     if (from.access !== "guest" || closed) return;
@@ -191,12 +192,19 @@ export async function servePreview(ports: ServePorts) {
       if (!closed) ports.visitors?.(visitors);
     },
     onDropped: () => ports.dropped?.(true),
-    onKey: () => { if (!closed) ports.dropped?.(false); },
+    onKey: () => { keyed = true; if (!closed) ports.dropped?.(false); },
     onClosed: (why) => { end(); ports.closed(why); },
   });
-  // Back once this tab is in the room (or after 10 s): a link handed out now is running when it is opened.
+  // Back once this tab is in the room, so a link handed out now is running when it is opened; or after 10 s, `late`:
+  // not in yet. The room keeps trying, and counts as reconnecting until its key comes (`onKey` says it is back).
   let waited: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([room.ready().catch(() => undefined), new Promise((resolve) => { waited = setTimeout(resolve, 10_000); })]);
+  const open = await Promise.race([
+    room.ready().then(() => true, () => false),
+    new Promise<boolean>((resolve) => { waited = setTimeout(() => resolve(false), 10_000); }),
+  ]);
   clearTimeout(waited);
-  return { close: end };
+  // A key that came after the wait ended, before this line, counts as in.
+  const late = !open && !keyed && !closed;
+  if (late) ports.dropped?.(true);
+  return { close: end, late };
 }

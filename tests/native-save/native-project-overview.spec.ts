@@ -22,6 +22,37 @@ test('Continue editing has a 44 px target on portrait and landscape touch screen
   } finally { await context.close(); }
 });
 
+test('a repository-list reply keeps keyboard focus on the cached project button it was on @smoke', async ({ page, baseURL }) => {
+  // A first visit keeps the projects in this browser.
+  await page.goto(`${baseURL}/`);
+  await expect(page.locator('.project-overview [data-open="501"]')).toBeVisible();
+  let release = () => {}, asked = false;
+  await page.route(/\/api\/repositories(\?|$)/, async route => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const response = await route.fetch();
+    const held = new Promise<void>(resolve => { release = resolve; });
+    asked = true;
+    await held;
+    await route.fulfill({ response });
+  });
+  for (const [name, button] of [
+    ['open', page.locator('.project-overview [data-open="501"]')],
+    ['options', page.getByRole('button', { name: 'Options for native-demo', exact: true })],
+  ] as const) {
+    asked = false;
+    await page.reload();
+    await expect.poll(() => asked).toBe(true);
+    // The cached card, focused from the keyboard's side while GitHub's reply is held.
+    await button.focus();
+    await expect(button, `${name} focused on the cached card`).toBeFocused();
+    await button.evaluate(element => { element.dataset.cached = ''; });
+    release();
+    // Drawn again from the reply: the same project's same button keeps the focus.
+    await expect(page.locator('.project-overview [data-cached]')).toHaveCount(0);
+    await expect(button, `${name} still focused after the refresh`).toBeFocused();
+  }
+});
+
 test('Remove from list hides only the card and keeps the repository available @smoke', async ({ page, baseURL }) => {
   const writes: string[] = [];
   page.on('request', request => { if (request.method() !== 'GET') writes.push(request.url()); });
