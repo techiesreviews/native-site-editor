@@ -1365,18 +1365,18 @@ its number unused.
 
 ### F-phone-03 Phone top bar, its Menu and the explorer
 - Try: On a phone tap the site and page name to open Pages; tap Menu and use its rows (Pages, Add a block, Page structure, Code, Screen size, History, Share a preview link, Site settings, Switch site).
-- Good: One 44 px row (the site and page name, Undo, Publish, Menu) and nothing else above the page: no block rail or canvas bar rows. The Menu is a bottom sheet over a dimmed page; a tap outside, Escape or the grabber closes it; each row does what its control does on a wide screen, Screen size shows the pressed size and stays open. The explorer never covers Publish (Lex's phone layout of 2026-11-11, U4, S4).
+- Good: One 44 px row (the site and page name, Undo, Publish, Menu) and nothing else above the page: no block rail or canvas bar rows. The Menu is a bottom sheet over a dimmed page; a tap outside, Escape or the grabber closes it; each row does what its control does on a wide screen, Screen size shows the pressed size and stays open. A long project name wraps in the Menu's heading, and at 320 and 390 px and 200% zoom the sheet never runs past the screen. The explorer never covers Publish (Lex's phone layout of 2026-11-11, U4, U5, S4).
 - Files: `src/workspace-mount.ts`, `src/style.css`, `src/screens/*.css`, `src/components/top-bar-phone.ts`, `src/components/top-bar-phone.css`, `src/components/top-bar-menu-rules.ts`
 - Phone: yes
-- Spec: `tests/native-save/native-top-bar.spec.ts`, `tests/native-save/native-explorer-size.spec.ts`
+- Spec: `tests/native-save/native-top-bar.spec.ts`, `tests/native-save/native-explorer-size.spec.ts`, `tests/native-save/native-setup-checklist.spec.ts`
 - Steps: none yet (the try also runs at 1280, where there is no phone top bar)
 
 ### F-phone-04 Touch without sticky hover
 - Try: Tap rows, tiles and menu items on a touch screen.
-- Good: Nothing stays lit after a tap; every target is 44 px (U6).
+- Good: Nothing stays lit after a tap; every target is 44 px; the Inbox's fields show words of 16 px or more, so the phone does not zoom in (U6).
 - Files: `src/theme.css`, `src/components/row-action-overlay.css`
 - Phone: yes
-- Spec: `tests/native-save/native-media-touch-contrast.spec.ts`
+- Spec: `tests/native-save/native-media-touch-contrast.spec.ts`, `tests/native-save/native-setup-checklist.spec.ts`
 - Steps: none yet (needs a touch screen; tries use a mouse)
 
 ### F-phone-05 Phone on its side
