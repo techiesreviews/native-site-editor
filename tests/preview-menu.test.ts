@@ -351,6 +351,33 @@ test("a link whose room refuses a signed-out tab before it is ready asks to sign
   assert.deepEqual(await page.evaluate(() => (globalThis as Scope).preview.copies), [], "nothing copied");
 }));
 
+test("a link refused for one project after another opened leaves that project's row as it was, over the real control", () => inBrowser(async page => {
+  await page.evaluate(() => {
+    const scope = globalThis as Scope & { refuse?: () => void; showB?: () => void };
+    let shown = { repo: "lex/bakery", branch: "main", site: "bakery", host: "lex" };
+    const port = scope.createPreviewShare({
+      workspace: () => shown, enabled: () => true, files: async () => undefined, start: () => "/",
+      // Project A's link is held until refused.
+      mint: () => new Promise((_resolve, reject) => { scope.refuse = () => reject(new Error("The preview link could not be made.")); }),
+      off: async () => undefined,
+      serve: async () => ({ close: () => undefined }),
+    });
+    scope.showB = () => { shown = { repo: "lex/florist", branch: "main", site: "florist", host: "lex" }; port.sync(); };
+    const root = document.createElement("div");
+    document.body.append(root);
+    return port.draw("action", root);
+  });
+  await main(page).click();
+  assert.deepEqual(await shown(page), { label: "Making a link…", dot: "busy", disabled: true, copy: false });
+  await page.evaluate(() => (globalThis as Scope & { showB(): void }).showB());
+  assert.deepEqual(await shown(page), { label: "Preview link", dot: "idle", disabled: false, copy: false });
+  await page.evaluate(() => (globalThis as Scope & { refuse(): void }).refuse());
+  // A's refusal has landed (the page's tasks and promise turns have run): B's row still shows its own state.
+  await page.clock.runFor(100);
+  await page.evaluate(async () => { for (let turn = 0; turn < 10; turn++) await Promise.resolve(); });
+  assert.deepEqual(await shown(page), { label: "Preview link", dot: "idle", disabled: false, copy: false });
+}));
+
 test("a link this browser keeps marks the project tile once the rest loads after the first paint, before the menu opens", () => inBrowser(async page => {
   await page.evaluate(() => {
     const scope = globalThis as Scope & { shared?: HTMLElement };

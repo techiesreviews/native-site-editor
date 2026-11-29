@@ -22,6 +22,17 @@ test('Continue editing has a 44 px target on portrait and landscape touch screen
   } finally { await context.close(); }
 });
 
+test('the project search shows words of 16 px or more on a 390 px touch screen, so the phone does not zoom in @smoke', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${baseURL}/`);
+    const search = page.getByRole('searchbox', { name: 'Search projects', exact: true });
+    await expect(search).toBeVisible();
+    expect(await search.evaluate(input => parseFloat(getComputedStyle(input).fontSize))).toBeGreaterThanOrEqual(16);
+  } finally { await context.close(); }
+});
+
 test('a repository-list reply keeps keyboard focus on the cached project button it was on @smoke', async ({ page, baseURL }) => {
   // A first visit keeps the projects in this browser.
   await page.goto(`${baseURL}/`);

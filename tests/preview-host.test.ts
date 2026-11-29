@@ -103,19 +103,23 @@ test("the preview Worker: every answer says noindex and sets no cookie; the room
 });
 
 /** The served service worker on a fake scope: the windows it can reach, and what each fetch was answered with. */
-async function serviceWorker(windows: { url: string; answer?: (path: string) => unknown }[], clients: Record<string, string> = {}) {
+type PageWindow = { url: string; id?: string; answer?: (path: string) => unknown; state?: { ready?: boolean; open?: boolean; leaving?: boolean } };
+async function serviceWorker(windows: PageWindow[], clients: Record<string, string> = {}) {
   const { get } = host();
   const source = await (await get("/preview-sw.js")).text();
   const listeners: Record<string, (event: never) => void> = {};
-  const asked: { url: string; path: string }[] = [];
+  const asked: { url: string; path: string; id?: string }[] = [];
   const scope = {
     location: { origin },
     clients: {
       get: async (id: string) => clients[id] ? { url: clients[id] } : undefined,
-      matchAll: async () => windows.map((window) => ({
-        url: window.url,
-        postMessage(message: { path: string }, [port]: MessagePort[]) {
-          asked.push({ url: window.url, path: message.path });
+      // The link pages, and the site pages in their frames (which are window clients too).
+      matchAll: async () => [...windows, ...Object.entries(clients).map(([id, url]) => ({ id, url }))].map((window: PageWindow) => ({
+        id: window.id ?? window.url, url: window.url,
+        postMessage(message: { type: string; path: string }, [port]: MessagePort[]) {
+          // A page in its room with a tab of Lex's to ask, unless the test says otherwise.
+          if (message.type === "preview-state") { port.postMessage(window.state ?? { ready: true, open: true }); return; }
+          asked.push({ url: window.url, path: message.path, ...(window.id ? { id: window.id } : {}) });
           port.postMessage(window.answer?.(message.path) ?? { status: 200, type: "text/plain", body: new TextEncoder().encode(`file ${message.path}`).buffer });
         },
       })),
@@ -125,15 +129,61 @@ async function serviceWorker(windows: { url: string; answer?: (path: string) => 
     addEventListener: (type: string, listener: (event: never) => void) => { listeners[type] = listener; },
   };
   new Function("self", source)(scope);
-  const fetchAs = async (url: string, options: { clientId?: string; mode?: string; referrer?: string; method?: string; range?: string } = {}) => {
+  type FetchOptions = { clientId?: string; resultingClientId?: string; mode?: string; destination?: string; referrer?: string; method?: string; range?: string };
+  const fetchAs = async (url: string, options: FetchOptions = {}) => {
     let answered: Promise<Response> | undefined;
     // The fields of a fetch event's request the worker reads.
-    const request = { url, method: options.method ?? "GET", mode: options.mode ?? "cors", referrer: options.referrer ?? "", headers: new Headers(options.range ? { Range: options.range } : {}) };
-    listeners.fetch({ request, clientId: options.clientId ?? "", respondWith: (answer: Promise<Response>) => { answered = answer; } } as never);
+    const request = {
+      url, method: options.method ?? "GET", mode: options.mode ?? "cors", destination: options.destination ?? "", referrer: options.referrer ?? "",
+      headers: new Headers(options.range ? { Range: options.range } : {}),
+    };
+    listeners.fetch({ request, clientId: options.clientId ?? "", resultingClientId: options.resultingClientId ?? "", respondWith: (answer: Promise<Response>) => { answered = answer; } } as never);
     return answered;
   };
   return { fetchAs, asked };
 }
+
+test("with the link open in two tabs, files come from the one that can answer, and a frame's files from the page that loaded it", async () => {
+  const page = `${origin}${base}/`;
+  // One tab out of its room (offline), one connected: the connected one is asked, not the first.
+  const offline = await serviceWorker([{ url: page, id: "away", state: { open: false } }, { url: page, id: "here" }]);
+  assert.equal(await (await offline.fetchAs(`${origin}${base}/site/about/`))?.text(), "file /about/");
+  assert.deepEqual(offline.asked.map((ask) => ask.id), ["here"]);
+  // One tab in its room with no tab of Lex's to ask yet (still joining): the one that has one is asked.
+  const joining = await serviceWorker([{ url: page, id: "joining", state: { open: true } }, { url: page, id: "here" }]);
+  await joining.fetchAs(`${origin}${base}/site/`);
+  assert.deepEqual(joining.asked.map((ask) => ask.id), ["here"]);
+  // Only tabs still joining: one is asked all the same (it waits for Lex's tab, as a lone tab does).
+  const waiting = await serviceWorker([{ url: page, id: "closed", state: { open: false } }, { url: page, id: "joining", state: { open: true } }]);
+  await waiting.fetchAs(`${origin}${base}/site/`);
+  assert.deepEqual(waiting.asked.map((ask) => ask.id), ["joining"]);
+  // Both connected: a link clicked in the second tab's frame loads from that tab, and so do that page's files, even
+  // while the first tab's frame is leaving its page too.
+  const first: PageWindow = { url: page, id: "first" }, second: PageWindow = { url: page, id: "second", state: { ready: true, leaving: true } };
+  const frames = await serviceWorker([first, second], { frame: `${origin}${base}/site/about/` });
+  await frames.fetchAs(`${origin}${base}/site/about/`, { mode: "navigate", destination: "iframe", resultingClientId: "frame" });
+  first.state = { ready: true, leaving: true };
+  second.state = { ready: true };
+  await frames.fetchAs(`${origin}/styles/site.css`, { clientId: "frame" });
+  await frames.fetchAs(`${origin}${base}/site/logo.svg`, { clientId: "frame" });
+  assert.deepEqual(frames.asked.map((ask) => [ask.id, ask.path]), [["second", "/about/"], ["second", "/styles/site.css"], ["second", "/logo.svg"]]);
+});
+
+test("a link in a site page that sends no referrer stays in the site in the frame; a typed address does not", async () => {
+  const page = `${origin}${base}/`;
+  const { fetchAs } = await serviceWorker([{ url: page }], { frame: `${origin}${base}/site/about/` });
+  const moved = await fetchAs(`${origin}/contact/?x=1`, { mode: "navigate", destination: "iframe" });
+  assert.deepEqual([moved?.status, moved?.headers.get("Location")], [302, `${base}/site/contact/?x=1`]);
+  // A whole-tab load of a root-relative address, with no referrer, is the visitor's own: it goes to the network.
+  assert.equal(await fetchAs(`${origin}/contact/`, { mode: "navigate", destination: "document" }), undefined);
+  // Two links' sites in frames: the one whose page says its frame is leaving.
+  const other = `/s/other-${"d".repeat(72)}`;
+  const two = await serviceWorker([{ url: page, state: { ready: true, open: true } }, { url: `${origin}${other}/`, state: { ready: true, leaving: true } }], {
+    frame: `${origin}${base}/site/about/`, otherFrame: `${origin}${other}/site/`,
+  });
+  const into = await two.fetchAs(`${origin}/contact/`, { mode: "navigate", destination: "iframe" });
+  assert.deepEqual([into?.status, into?.headers.get("Location")], [302, `${other}/site/contact/`]);
+});
 
 test("the service worker answers a link's site paths, root-relative files of its pages and links out of them; nothing else", async () => {
   const page = `${origin}${base}/`;

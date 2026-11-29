@@ -118,13 +118,15 @@ async function route(request: Request, env: PreviewHostEnv, url: URL): Promise<R
 }
 
 /** What the service worker reaches (a narrow view of ServiceWorkerGlobalScope). */
-interface WindowClient { url: string; postMessage(message: unknown, transfer: unknown[]): void }
+interface WindowClient { id: string; url: string; postMessage(message: unknown, transfer: unknown[]): void }
 interface ServiceWorkerScope {
   location: { origin: string };
   clients: { get(id: string): Promise<{ url: string } | undefined>; matchAll(options: object): Promise<WindowClient[]>; claim(): Promise<void> };
   skipWaiting(): Promise<void>;
   addEventListener(type: "install" | "activate", listener: (event: { waitUntil(work: Promise<unknown>): void }) => void): void;
-  addEventListener(type: "fetch", listener: (event: { request: Request & { mode?: string; referrer?: string }; clientId: string; respondWith(answer: Promise<Response>): void }) => void): void;
+  addEventListener(type: "fetch", listener: (event: {
+    request: Request & { mode?: string; referrer?: string; destination?: string }; clientId: string; resultingClientId?: string; respondWith(answer: Promise<Response>): void;
+  }) => void): void;
 }
 
 /**
@@ -137,23 +139,49 @@ interface ServiceWorkerScope {
 export function previewServiceWorker(scope: ServiceWorkerScope) {
   const SITE = /^(\/s\/(?:[a-z0-9-]{1,40}-)?[a-f\d]{72})\/site(\/.*)$/;
   const WAIT_MS = 20_000;
+  /** How long a link's page has to say how it is (a page from before this check never answers). */
+  const STATE_MS = 1_000;
   const plain = (status: number, text: string) => new Response(text, { status, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
   const site = (href: string | undefined) => {
     if (!href) return undefined;
     try { const url = new URL(href); return url.origin === scope.location.origin ? SITE.exec(url.pathname) ?? undefined : undefined; } catch { return undefined; }
   };
-  /** Asks the link's page for `path` and makes its answer a response. */
-  async function serve(base: string, path: string, request: Request): Promise<Response> {
-    const windows = await scope.clients.matchAll({ type: "window", includeUncontrolled: true });
-    const page = windows.find((client) => new URL(client.url).pathname === `${base}/`);
-    if (!page) return plain(503, "Open the preview link again.");
-    const answer = await new Promise<{ status: number; type?: string; body?: ArrayBuffer; location?: string } | undefined>((resolve) => {
-      const channel = new MessageChannel();
-      const settle = (value: unknown) => { clearTimeout(timer); channel.port1.close(); resolve(value as { status: number } | undefined); };
-      const timer = setTimeout(() => settle(undefined), WAIT_MS);
-      channel.port1.onmessage = (event: { data: unknown }) => settle(event.data);
-      page.postMessage({ type: "preview-get", path }, [channel.port2]);
-    });
+  /** Posts `message` to a page with a reply port; the reply, or undefined after `wait` ms. */
+  const ask = <T>(page: WindowClient, message: object, wait: number) => new Promise<T | undefined>((resolve) => {
+    const channel = new MessageChannel();
+    const settle = (value: unknown) => { clearTimeout(timer); channel.port1.close(); resolve(value as T | undefined); };
+    const timer = setTimeout(() => settle(undefined), wait);
+    channel.port1.onmessage = (event: { data: unknown }) => settle(event.data);
+    page.postMessage(message, [channel.port2]);
+  });
+  type PageState = { ready?: boolean; open?: boolean; leaving?: boolean };
+  /** How each page says it is: in its room with a tab of Lex's to ask (`ready`), in its room (`open`), and whether the
+   * visitor is leaving the page in its frame. A page that does not say counts as open. */
+  const states = (pages: WindowClient[]) => Promise.all(pages.map(async (page) => {
+    const said = await ask<PageState>(page, { type: "preview-state" }, STATE_MS);
+    return { page, ready: said?.ready === true, open: said ? said.open === true || said.ready === true : true, leaving: said?.leaving === true };
+  }));
+  const pagesOf = (windows: WindowClient[], base: string) => windows.filter((client) => new URL(client.url).pathname === `${base}/`);
+  // The link's page that answered for each frame (by the frame's client id), so the rest of its files come from the same
+  // page. Lost when the browser stops this worker: the next request then picks by the pages' state alone.
+  const owners = new Map<string, string>();
+  const own = (frame: string, page: string) => {
+    owners.delete(frame);
+    owners.set(frame, page);
+    if (owners.size > 500) owners.delete(owners.keys().next().value!);
+  };
+  /** Asks the link's page that owns `frame` for `path` and makes its answer a response. With the link open in more than
+   * one tab, a page in its room with a tab of Lex's to ask comes first, then the frame's own page, then the page whose
+   * frame is leaving (a link clicked in it); a page out of its room is asked only when no other is there. */
+  async function serve(base: string, path: string, request: Request, frame: string | undefined): Promise<Response> {
+    const pages = pagesOf(await scope.clients.matchAll({ type: "window", includeUncontrolled: true }), base);
+    if (!pages.length) return plain(503, "Open the preview link again.");
+    const owner = frame ? owners.get(frame) : undefined;
+    const rank = (state: Awaited<ReturnType<typeof states>>[number]) =>
+      (state.ready ? 8 : 0) + (state.open ? 4 : 0) + (state.page.id === owner ? 2 : 0) + (state.leaving ? 1 : 0);
+    const page = pages.length === 1 ? pages[0] : (await states(pages)).reduce((best, next) => rank(next) > rank(best) ? next : best).page;
+    if (frame) own(frame, page.id);
+    const answer = await ask<{ status: number; type?: string; body?: ArrayBuffer; location?: string }>(page, { type: "preview-get", path }, WAIT_MS);
     if (!answer) return plain(504, "The editor did not answer in time.");
     // A move keeps the address's query, as a static host does (`/about?lang=nl` moves to `/about/?lang=nl`).
     if (answer.status === 301 && answer.location) return new Response(null, { status: 301, headers: { Location: `${base}/site${answer.location}${new URL(request.url).search}` } });
@@ -179,20 +207,36 @@ export function previewServiceWorker(scope: ServiceWorkerScope) {
     const request = event.request;
     const url = new URL(request.url);
     if (url.origin !== scope.location.origin || (request.method !== "GET" && request.method !== "HEAD")) return;
-    const own = SITE.exec(url.pathname);
-    if (own) { event.respondWith(serve(own[1], own[2], request)); return; }
+    const inSite = SITE.exec(url.pathname);
+    // A page's own load is answered for the frame it makes; a file for the frame (or page) asking.
+    if (inSite) { event.respondWith(serve(inSite[1], inSite[2], request, request.mode === "navigate" ? event.resultingClientId || undefined : event.clientId || undefined)); return; }
     // A link out of a site page to a root-relative address stays in that site.
+    const moved = (base: string) => new Response(null, { status: 302, headers: { Location: `${base}/site${url.pathname}${url.search}` } });
     if (request.mode === "navigate") {
       const from = site(request.referrer);
-      if (from) event.respondWith(Promise.resolve(new Response(null, { status: 302, headers: { Location: `${from[1]}/site${url.pathname}${url.search}` } })));
+      if (from) { event.respondWith(Promise.resolve(moved(from[1]))); return; }
+      // A link that sends no referrer: a frame's page load can only come from a site page here (the link's page has
+      // no other frame), so it stays in the site whose page is in a frame.
+      if (request.destination !== "iframe" && request.destination !== "frame") return;
+      event.respondWith(framedSite().then((base) => base ? moved(base) : fetch(request)));
       return;
     }
     if (!event.clientId) return;
     event.respondWith(scope.clients.get(event.clientId).then((client) => {
       const from = site(client?.url);
-      return from ? serve(from[1], url.pathname, request) : fetch(request);
+      return from ? serve(from[1], url.pathname, request, event.clientId) : fetch(request);
     }));
   });
+  /** The link whose site page is in a frame now: the only one, or with several links open, the one whose page says
+   * the visitor is leaving the page in its frame. */
+  async function framedSite() {
+    const windows = await scope.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const bases = [...new Set(windows.map((client) => site(client.url)?.[1]).filter((base): base is string => base !== undefined))];
+    if (bases.length <= 1) return bases[0];
+    const leaving = new Set<string>();
+    for (const base of bases) if ((await states(pagesOf(windows, base))).some((state) => state.leaving)) leaving.add(base);
+    return leaving.size === 1 ? [...leaving][0] : undefined;
+  }
 }
 
 // The bundler may wrap functions inside it with `__name` (wrangler keeps names): the served file defines it.
