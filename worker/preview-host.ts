@@ -154,12 +154,24 @@ export function previewServiceWorker(scope: ServiceWorkerScope) {
     channel.port1.onmessage = (event: { data: unknown }) => settle(event.data);
     page.postMessage(message, [channel.port2]);
   });
-  type PageState = { ready?: boolean; open?: boolean; leaving?: boolean };
-  /** How each page says it is: in its room with a tab of Lex's to ask (`ready`), in its room (`open`), and whether the
-   * visitor is leaving the page in its frame. A page that does not say counts as open. */
+  type PageState = { ready?: boolean; open?: boolean; leaving?: boolean; loading?: unknown };
+  // Pages that did not say how they are (a tab the browser froze in the background, a page from before this check), by
+  // client id, until when they are not asked again: the visitor's live tab is then not slowed on every file.
+  const SILENT_MS = 10_000;
+  const silent = new Map<string, number>();
+  /** How each page says it is: in its room with a tab of Lex's to ask (`ready`), in its room (`open`), whether the
+   * visitor is leaving the page in its frame, and the addresses of its frames still loading their first page. A page
+   * that does not say counts as open. */
   const states = (pages: WindowClient[]) => Promise.all(pages.map(async (page) => {
-    const said = await ask<PageState>(page, { type: "preview-state" }, STATE_MS);
-    return { page, ready: said?.ready === true, open: said ? said.open === true || said.ready === true : true, leaving: said?.leaving === true };
+    const quiet = (silent.get(page.id) ?? 0) > Date.now();
+    const said = quiet ? undefined : await ask<PageState>(page, { type: "preview-state" }, STATE_MS);
+    if (said) silent.delete(page.id);
+    else if (!quiet) {
+      for (const [id, until] of silent) if (until <= Date.now()) silent.delete(id);
+      silent.set(page.id, Date.now() + SILENT_MS);
+    }
+    const loading = Array.isArray(said?.loading) ? said.loading.filter((href): href is string => typeof href === "string") : [];
+    return { page, ready: said?.ready === true, open: said ? said.open === true || said.ready === true : true, leaving: said?.leaving === true, loading };
   }));
   const pagesOf = (windows: WindowClient[], base: string) => windows.filter((client) => new URL(client.url).pathname === `${base}/`);
   // The link's page that answered for each frame (by the frame's client id), so the rest of its files come from the same
@@ -171,14 +183,16 @@ export function previewServiceWorker(scope: ServiceWorkerScope) {
     if (owners.size > 500) owners.delete(owners.keys().next().value!);
   };
   /** Asks the link's page that owns `frame` for `path` and makes its answer a response. With the link open in more than
-   * one tab, a page in its room with a tab of Lex's to ask comes first, then the frame's own page, then the page whose
-   * frame is leaving (a link clicked in it); a page out of its room is asked only when no other is there. */
+   * one tab, a page in its room with a tab of Lex's to ask comes first, then the frame's own page (the one it answered
+   * before, or for a new frame, the page whose frame is loading that address), then the page whose frame is leaving (a
+   * link clicked in it); a page out of its room is asked only when no other is there. */
   async function serve(base: string, path: string, request: Request, frame: string | undefined): Promise<Response> {
     const pages = pagesOf(await scope.clients.matchAll({ type: "window", includeUncontrolled: true }), base);
     if (!pages.length) return plain(503, "Open the preview link again.");
     const owner = frame ? owners.get(frame) : undefined;
+    const holds = (state: Awaited<ReturnType<typeof states>>[number]) => owner ? state.page.id === owner : state.loading.includes(request.url);
     const rank = (state: Awaited<ReturnType<typeof states>>[number]) =>
-      (state.ready ? 8 : 0) + (state.open ? 4 : 0) + (state.page.id === owner ? 2 : 0) + (state.leaving ? 1 : 0);
+      (state.ready ? 8 : 0) + (state.open ? 4 : 0) + (holds(state) ? 2 : 0) + (state.leaving ? 1 : 0);
     const page = pages.length === 1 ? pages[0] : (await states(pages)).reduce((best, next) => rank(next) > rank(best) ? next : best).page;
     if (frame) own(frame, page.id);
     const answer = await ask<{ status: number; type?: string; body?: ArrayBuffer; location?: string }>(page, { type: "preview-get", path }, WAIT_MS);
@@ -233,8 +247,8 @@ export function previewServiceWorker(scope: ServiceWorkerScope) {
     const windows = await scope.clients.matchAll({ type: "window", includeUncontrolled: true });
     const bases = [...new Set(windows.map((client) => site(client.url)?.[1]).filter((base): base is string => base !== undefined))];
     if (bases.length <= 1) return bases[0];
-    const leaving = new Set<string>();
-    for (const base of bases) if ((await states(pagesOf(windows, base))).some((state) => state.leaving)) leaving.add(base);
+    const said = await Promise.all(bases.map(async (base) => ({ base, leaving: (await states(pagesOf(windows, base))).some((state) => state.leaving) })));
+    const leaving = new Set(said.filter((each) => each.leaving).map((each) => each.base));
     return leaving.size === 1 ? [...leaving][0] : undefined;
   }
 }

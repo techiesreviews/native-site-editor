@@ -294,6 +294,68 @@ test("a second visitor opening the link leaves the first one's page as it is", a
   expect(pageErrors).toEqual([]);
 });
 
+test("with the link open in a tab that is not running, a second tab's page and files come from the second tab", async ({ page: lex, browser, baseURL, context }) => {
+  test.setTimeout(120_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  lex.on("pageerror", (error) => pageErrors.push(error.message));
+  await openEditor(lex, baseURL);
+  await editorMounted(lex);
+  const link = await makeLink(lex);
+  await lex.keyboard.press("Escape");
+
+  const customers = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  // The first tab is told the preview is not running (as when its connection failed), so it is out of its room.
+  const away = await customers.newPage();
+  away.on("pageerror", (error) => pageErrors.push(error.message));
+  await away.route((url) => url.pathname.endsWith("/live"), (route) => route.fulfill({ status: 409 }));
+  await away.goto(link);
+  await expect(away.getByRole("heading", { name: "Not running" })).toBeVisible({ timeout: 20_000 });
+
+  const here = await customers.newPage();
+  here.on("pageerror", (error) => pageErrors.push(error.message));
+  await here.goto(link);
+  await expect(previewHeading(here)).toHaveText(heading, { timeout: 20_000 });
+  // A file asked for now comes from the second tab, which can ask Lex's tab: a missing file is a 404, not a refusal.
+  const site = here.frames().find((frame) => frame.url().includes("/site/"))!;
+  expect(await site.evaluate(async () => (await fetch("/asked-after-the-hello.txt")).status)).toBe(404);
+
+  await customers.close();
+  expect(pageErrors).toEqual([]);
+});
+
+test("a link in the site that sends no referrer opens its page in the preview, not outside it", async ({ page: lex, browser, baseURL, context }) => {
+  test.setTimeout(120_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  lex.on("pageerror", (error) => pageErrors.push(error.message));
+  await openEditor(lex, baseURL);
+  await editorMounted(lex);
+  const link = await makeLink(lex);
+  await lex.keyboard.press("Escape");
+
+  const customer = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const visitor = await customer.newPage();
+  visitor.on("pageerror", (error) => pageErrors.push(error.message));
+  await visitor.goto(link);
+  await expect(previewHeading(visitor)).toHaveText(heading, { timeout: 20_000 });
+  const frame = () => visitor.frames().find((each) => each.url().includes("/site/"))!;
+  await frame().evaluate(() => {
+    const out = document.createElement("a");
+    out.href = "/about/";
+    out.referrerPolicy = "no-referrer";
+    out.id = "no-referrer";
+    out.textContent = "About, without a referrer";
+    out.style.cssText = "position: fixed; inset: 0 auto auto 0; z-index: 2147483647; background: white; padding: 8px";
+    document.body.append(out);
+  });
+  const site = visitor.frameLocator(".preview-visit__frame:not(.is-loading)");
+  await site.locator("#no-referrer").click();
+  await expect(site.locator("h1")).toHaveText("About this project", { timeout: 20_000 });
+  expect(new URL(frame().url()).pathname).toMatch(/\/site\/about\/$/);
+
+  await customer.close();
+  expect(pageErrors).toEqual([]);
+});
+
 type Holding = Window & { hold?: Set<string>; held?: { path: string; go: () => void }[] };
 /** A visitor in a small window (so the About page scrolls) whose link page holds back the files named in `hold` until
  * the test lets them go: a page drawn again after an edit then waits behind the visible one. */
