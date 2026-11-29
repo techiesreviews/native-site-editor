@@ -421,6 +421,8 @@
 /* On a phone (theme.css's --size-tap switch) the 44 px icons keep their place: each reaches through its heading's
    padding and the panel's to the edge, and the heading is one 44 px line. */
 @media (hover: none), (pointer: coarse), (width <= 768px) {
+  /* 16 px words in the search field on touch (here and in the project overview), so the phone does not zoom in. */
+  .repository-menu__search { font-size: var(--type-field-touch); }
   .repository-menu__heading-button {
     margin: calc(-1 * var(--space-2xs)) calc(-1 * (var(--space-xs) + var(--panel-padding))) calc(-1 * var(--space-2xs)) 0;
   }

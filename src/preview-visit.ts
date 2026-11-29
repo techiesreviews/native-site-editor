@@ -143,7 +143,11 @@ async function run(base: string, token: string, rawKey: string) {
   navigator.serviceWorker.addEventListener("message", (event) => {
     const data = event.data as { type?: unknown; path?: unknown } | null;
     const port = event.ports[0];
-    if (data?.type !== "preview-get" || typeof data.path !== "string" || !port) return;
+    if (!port) return;
+    // With the link open in more than one tab, the service worker asks each how it is and takes files from one that
+    // can answer: in its room with a tab of Lex's to ask, and the one whose frame is on the way to the page asked for.
+    if (data?.type === "preview-state") { port.postMessage({ ready: Boolean(room && serving), open: Boolean(room), leaving: Boolean(frame && isLeaving(frame)) }); return; }
+    if (data?.type !== "preview-get" || typeof data.path !== "string") return;
     void get(data.path).then((answer) => port.postMessage(answer));
   });
   navigator.serviceWorker.startMessages();

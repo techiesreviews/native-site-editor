@@ -200,6 +200,9 @@ export function createPreviewControl(ports: PreviewSharePorts) {
         return link.link;
       } catch (error) {
         if (mine === run) set({ on: false });
+        // Another project opened (or a newer start began) while its link was being made: the menu's row shows that
+        // project's state, never this start's failure.
+        if (shown !== id || me !== starts) return undefined;
         throw error;
       }
     },
