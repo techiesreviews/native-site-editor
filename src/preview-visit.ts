@@ -163,22 +163,23 @@ async function run(base: string, token: string, rawKey: string) {
   const titled = (from: HTMLIFrameElement | undefined) => {
     try { const title = from?.contentDocument?.title; if (title) document.title = title; } catch { /* Not the site's page. */ }
   };
-  // When the visitor started leaving the page in a frame on show (a link or a form), until the next page has loaded. A
-  // leaving that never loads (a mail link, a download) stops counting after LEAVE_MS.
+  // When the visitor started leaving the page in a frame on show (a link or a form), until that page has gone (a page
+  // still loading its pictures may load after the click that leaves it). A leaving that never goes (a mail link, a
+  // download) stops counting after LEAVE_MS.
   const leaving = new WeakMap<HTMLIFrameElement, number>();
   const isLeaving = (shown: HTMLIFrameElement) => (leaving.get(shown) ?? -Infinity) > Date.now() - LEAVE_MS;
   /** The frame on show: its title becomes the page's, and the visitor leaving its page is noticed as it starts. */
   function follow(shown: HTMLIFrameElement) {
     const leave = () => { leaving.set(shown, Date.now()); };
-    // Each page is watched from the moment it replaces the last (a click there before its pictures load counts too), and
-    // again once it has loaded.
-    const next = () => { setTimeout(watch, 0); };
+    // The page left has gone: the next one is watched from the moment it replaces it (a click there before its pictures
+    // load counts too), and again once it has loaded.
+    const gone = () => { leaving.delete(shown); setTimeout(watch, 0); };
     const watch = () => {
-      try { const view = shown.contentWindow; view?.addEventListener("beforeunload", leave); view?.addEventListener("pagehide", next); }
+      try { const view = shown.contentWindow; view?.addEventListener("beforeunload", leave); view?.addEventListener("pagehide", gone); }
       catch { /* Not the site's page. */ }
     };
     watch();
-    shown.addEventListener("load", () => { leaving.delete(shown); titled(shown); watch(); });
+    shown.addEventListener("load", () => { titled(shown); watch(); });
   }
   /** Where the visitor is in the frame now, when it shows a page of this link. */
   const place = (from: HTMLIFrameElement | undefined) => {
