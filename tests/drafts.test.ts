@@ -216,7 +216,7 @@ test("load moves localStorage drafts into the database, then removes them; the n
 test("a failing database keeps drafts in localStorage", async () => {
   const disk = storage();
   new DraftStore(disk).save(draft);
-  const store = new DraftStore(disk, { ...memoryDrafts(), async write() { throw new Error("blocked"); } });
+  const store = new DraftStore(disk, { ...memoryDrafts(), async write() { throw new Error("blocked"); }, async update() { throw new Error("blocked"); } });
   await store.load("lex", loadRecovery);
   assert.equal(store.get(draft, draft.path)?.content, "draft");
   store.save({ ...draft, content: "later" });
@@ -500,10 +500,12 @@ for (const failAt of ["read", "key", "length"] as const) test(`a legacy ${failAt
   await again.load("lex", loadRecovery);
   assert.equal(again.get(other, other.path)?.content, "later");
 });
-for (const failAt of ["get", "write", "load"] as const) test(`database ${failAt} failure keeps legacy bytes and later edits local`, async () => {
+for (const failAt of ["update", "write", "load"] as const) test(`database ${failAt} failure keeps legacy bytes and later edits local`, async () => {
   const disk = storage(), db = memoryDrafts();
   new DraftStore(disk).save(draft);
-  const store = new DraftStore(disk, { ...db, async [failAt]() { throw new Error("Database unavailable"); } });
+  const fail = async () => { throw new Error("Database unavailable"); };
+  // A database that refuses writes refuses every read-write transaction: the move's update too.
+  const store = new DraftStore(disk, { ...db, [failAt]: fail, ...failAt === "write" && { update: fail } });
   await store.load("lex", loadRecovery);
   assert.equal(store.get(draft, draft.path)?.content, draft.content);
   assert.equal(store.save({ ...draft, content: "later" }), true);
@@ -645,6 +647,7 @@ test("another tab's discard holds across every await of this tab's load", async 
     const two = new DraftStore(disk, {
       get: race.port("get", name => db.get(name)), pair: race.port("pair", (name, other) => db.pair(name, other)),
       load: race.port("load", from => db.load(from)), write: race.port("write", changes => db.write(changes)),
+      update: race.port("update", (keys, decide) => db.update(keys, decide)),
     });
     // A BroadcastChannel delivers in a later task, never inside the sender's.
     one.announce = keys => void setTimeout(() => void two.refresh(keys));
@@ -663,9 +666,12 @@ test("another tab's discard holds across every await of this tab's load", async 
   assert.ok(count >= 3);
 });
 /**
- * Another tab discards the draft while this tab moves its legacy copy: the
- * move writes the copy back to the database, beside the discard's record,
- * and removes the last localStorage copy. Later starts find no legacy draft.
+ * Another tab discards the draft just before this tab moves its legacy copy:
+ * the move reads the discard record in its own transaction and leaves the copy
+ * out, and removes the last localStorage copy. Later starts find no legacy
+ * draft. The copy is then written back beside the record, as the move of an
+ * editor that compared and wrote in separate transactions could leave it: the
+ * database holds a discarded copy.
  */
 async function discardedDuringMove() {
   const disk = storage(), db = memoryDrafts(), key = draftKey(draft, draft.path);
@@ -675,19 +681,19 @@ async function discardedDuringMove() {
   const one = new DraftStore(disk, db);
   await one.load("lex", () => Promise.reject(new Error("Failed to fetch dynamically imported module")));
   let discarded = false;
-  const two = new DraftStore(disk, { ...db, async get(name) {
-    const record = await db.get(name);
-    if (name === key && !discarded) {
+  const two = new DraftStore(disk, { ...db, async update(keys, decide) {
+    if (keys.includes(key) && !discarded) {
       discarded = true;
       one.remove(draft, draft.path);
       await one.flush();
     }
-    return record;
+    return db.update(keys, decide);
   } });
   await two.load("lex", loadRecovery);
   assert.equal(two.get(draft, draft.path), undefined);
   assert.equal(disk.getItem(key), null);
-  assert.deepEqual([...db.map.keys()].sort(), [discardRecordKey(key), key]);
+  assert.deepEqual([...db.map.keys()], [discardRecordKey(key)]);
+  await db.write([[key, draft]]);
   return { disk, db, key };
 }
 test("a draft discarded while another tab moved its legacy copy stays absent on every later start", async () => {
@@ -713,6 +719,7 @@ test("a discard holds across every await of another tab's move of the legacy cop
     const two = new DraftStore(disk, {
       get: race.port("get", name => db.get(name)), pair: race.port("pair", (name, other) => db.pair(name, other)),
       load: race.port("load", from => db.load(from)), write: race.port("write", changes => db.write(changes)),
+      update: race.port("update", (keys, decide) => db.update(keys, decide)),
     });
     // A BroadcastChannel delivers in a later task, never inside the sender's.
     one.announce = keys => void setTimeout(() => void two.refresh(keys));
@@ -731,7 +738,33 @@ test("a discard holds across every await of another tab's move of the legacy cop
       assert.deepEqual(again.list(draft), [], `reload ${reload}`);
     }
   });
-  assert.ok(count >= 5);
+  // The discard records, the move's one transaction, the drafts and the discard records again.
+  assert.ok(count >= 4);
+});
+test("a newer draft another tab saves during any await of a healthy legacy copy's move survives reload", async () => {
+  const newer = { ...draft, content: "another tab's newer text", updatedAt: 9 };
+  const count = await forEachAwait(race => {
+    const disk = storage(), db = memoryDrafts(), key = draftKey(draft, draft.path);
+    disk.setItem(key, JSON.stringify(draft));
+    // The saving tab could not fetch the recovery code, so the legacy copy stays for this tab to move.
+    const one = new DraftStore(disk, db);
+    const two = new DraftStore(disk, {
+      get: race.port("get", name => db.get(name)), pair: race.port("pair", (name, other) => db.pair(name, other)),
+      load: race.port("load", from => db.load(from)), write: race.port("write", changes => db.write(changes)),
+      update: race.port("update", (keys, decide) => db.update(keys, decide)),
+    });
+    const done = one.load("lex", failedImport).then(() => two.load("lex", loadRecovery));
+    return { done, disk, db, key, one };
+  }, async run => {
+    run.one.save(newer);
+    await run.one.flush();
+  }, async run => {
+    assert.equal(run.db.map.get(run.key)?.content, newer.content);
+    const again = new DraftStore(run.disk, run.db);
+    await again.load("lex", loadRecovery);
+    assert.equal(again.get(draft, draft.path)?.content, newer.content);
+  });
+  assert.ok(count >= 2);
 });
 test("a discard, and a moved copy written back after it, hold across every await of a load without the recovery code", async () => {
   const count = await forEachAwait(race => {
@@ -742,6 +775,7 @@ test("a discard, and a moved copy written back after it, hold across every await
     const two = new DraftStore(disk, {
       get: race.port("get", name => db.get(name)), pair: race.port("pair", (name, other) => db.pair(name, other)),
       load: race.port("load", from => db.load(from)), write: race.port("write", changes => db.write(changes)),
+      update: race.port("update", (keys, decide) => db.update(keys, decide)),
     });
     one.announce = keys => void setTimeout(() => void two.refresh(keys));
     const done = stored.then(() => one.load("lex", failedImport)).then(() => two.load("lex", failedImport));
@@ -832,6 +866,7 @@ test("a save and discard in another tab hold across every await of this tab's lo
     const two = new DraftStore(disk, {
       get: race.port("get", name => db.get(name)), pair: race.port("pair", (name, other) => db.pair(name, other)),
       load: race.port("load", from => db.load(from)), write: race.port("write", changes => db.write(changes)),
+      update: race.port("update", (keys, decide) => db.update(keys, decide)),
     });
     const done = stored.then(() => one.load("lex", failedImport)).then(() => two.load("lex", loadRecovery));
     return { done, disk, db, key, one, two };
@@ -860,6 +895,7 @@ test("a discard in a tab that finished its recovery holds across every await of 
     const two = new DraftStore(disk, {
       get: race.port("get", name => db.get(name)), pair: race.port("pair", (name, other) => db.pair(name, other)),
       load: race.port("load", from => db.load(from)), write: race.port("write", changes => db.write(changes)),
+      update: race.port("update", (keys, decide) => db.update(keys, decide)),
     });
     return { done: two.load("lex", loadRecovery), disk, db, key, one };
   }, async run => {
@@ -906,6 +942,7 @@ for (const code of ["without", "with"] as const) test(`a refresh never shows the
     const two = new DraftStore(disk, {
       get: race.port("get", name => db.get(name)), pair: race.port("pair", (name, other) => db.pair(name, other)),
       load: race.port("load", from => db.load(from)), write: race.port("write", changes => db.write(changes)),
+      update: race.port("update", (keys, decide) => db.update(keys, decide)),
     });
     const done = stored.then(() => one.load("lex", failedImport)).then(() => two.load("lex", code === "with" ? loadRecovery : failedImport))
       .then(() => two.refresh([key]));
@@ -1069,6 +1106,7 @@ for (const phase of ["migration", "flush"] as const) test(`legacy cleanup preser
       ...db,
       get: phase === "migration" ? race.port("get", name => db.get(name)) : name => db.get(name),
       load: phase === "migration" ? race.port("load", from => db.load(from)) : from => db.load(from),
+      update: phase === "migration" ? race.port("update", (keys, decide) => db.update(keys, decide)) : (keys, decide) => db.update(keys, decide),
       write: race.port("write", changes => db.write(changes)),
     });
     const done = store.load("lex", loadRecovery).then(async () => {
@@ -1114,6 +1152,7 @@ test("another tab cleaning up the same legacy copy is not incomplete recovery", 
     const store = new DraftStore(disk, {
       get: race.port("get", name => db.get(name)), pair: race.port("pair", (name, other) => db.pair(name, other)),
       load: race.port("load", from => db.load(from)), write: race.port("write", changes => db.write(changes)),
+      update: race.port("update", (keys, decide) => db.update(keys, decide)),
     });
     return { done: store.load("lex", loadRecovery), disk, db, key, store };
   }, async run => {
