@@ -220,6 +220,13 @@ test.describe("phone", () => {
     await expect(sheet).toBeVisible();
     const heading = sheet.locator(".top-bar-menu__title");
     await expect(heading).toContainText(long);
+    // Wrapped, not cut: the name takes more than one line, and the page name shows whole.
+    const name = heading.locator(".top-bar-menu__name");
+    expect(await name.evaluate((element) => element.getBoundingClientRect().height > parseFloat(getComputedStyle(element).lineHeight))).toBe(true);
+    const pageName = heading.locator(".top-bar-menu__page");
+    expect(await pageName.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    // Screen size is there, its buttons in the check below.
+    await expect(sheet.getByRole("group", { name: "Screen size" })).toBeVisible();
     expect(await sheet.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
     // The bar under the sheet needs about 290 px of its own; at 200% zoom only the sheet is checked.
     if (width >= 320) expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);

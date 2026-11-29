@@ -131,11 +131,14 @@ export async function servePreview(ports: ServePorts) {
   const answered = new Map<string, string>();
   const working = new Map<string, Set<string>>();
   // `keyed`: this tab holds the room key, so visitors can be answered.
-  let visitors = 0, looking = false, closed = false, keyed = false;
+  let visitors = 0, closed = false, keyed = false;
+  // The look at the files under way, and the one a first visitor in waits for before being said hello to.
+  let looking: Promise<void> | undefined, entering: Promise<void> | undefined;
+  const hello = () => { if (!closed) wire.send({ t: "hello", host: me, version, start: ports.start() } satisfies HostMessage); };
 
   const wire = sessionWire<VisitorMessage>(() => room, (message, from) => {
     if (from.access !== "guest" || closed) return;
-    if (message.t === "hi") wire.send({ t: "hello", host: me, version, start: ports.start() } satisfies HostMessage);
+    if (message.t === "hi") { if (entering) void entering.then(hello); else hello(); }
     // Only asks for this tab (another tab of Lex's may serve the same link), from a visitor that names itself.
     else if (message.t === "get" && message.host === me && typeof message.me === "string" && /^[a-f\d]{8,32}$/.test(message.me) &&
       typeof message.path === "string" && message.path.length <= 2048) answer(message.path, message.me);
@@ -158,21 +161,22 @@ export async function servePreview(ports: ServePorts) {
       wire.send({ t: "file", version: at, path, to: [...askers], ...found?.answer ?? { status: 502 } } satisfies HostMessage);
     })();
   }
-  /** Any file answered changed: a new version, and visitors draw again. */
-  async function lookAgain() {
-    if (looking || closed || !visitors || !answered.size) return;
-    looking = true;
-    try {
-      const site = await ports.files();
-      for (const [path, made] of answered) {
-        if ((await look(site, path, false)).made === made) continue;
-        if (closed) return;
-        version = `${me}:${++count}`;
-        answered.clear();
-        wire.send({ t: "changed", version } satisfies HostMessage);
-        return;
-      }
-    } finally { looking = false; }
+  /** Any file answered changed: a new version, and visitors draw again. One look at a time; a second ask shares it. */
+  function lookAgain(): Promise<void> {
+    if (closed || !visitors || !answered.size) return Promise.resolve();
+    return looking ??= (async () => {
+      try {
+        const site = await ports.files();
+        for (const [path, made] of answered) {
+          if ((await look(site, path, false)).made === made) continue;
+          if (closed) return;
+          version = `${me}:${++count}`;
+          answered.clear();
+          wire.send({ t: "changed", version } satisfies HostMessage);
+          return;
+        }
+      } finally { looking = undefined; }
+    })();
   }
   const stopLooking = every(() => void lookAgain(), LOOK_MS);
   const end = () => {
@@ -188,11 +192,12 @@ export async function servePreview(ports: ServePorts) {
     onMembers: (members) => {
       const before = visitors;
       visitors = [...members.values()].filter((access) => access === "guest").length;
-      // Nobody in: the next visitor starts afresh. The last one leaving also makes a new version, so a visitor back
-      // after a dropped socket draws again (its hello brings that version) and asks for files anew: edits made while
-      // nobody was in show, and the files it is then sent are watched again.
-      if (!visitors) answered.clear();
-      if (!visitors && before) version = `${me}:${++count}`;
+      // Nobody in, nothing is looked at, but what was answered is kept. The first visitor in (often one back after a
+      // dropped socket) has the files looked at once before its hello: an edit made while nobody was in makes a new
+      // version, told at once and in the hello, so its page draws again; with nothing changed its page is left as it is.
+      if (visitors && !before) {
+        const entered: Promise<void> = entering = lookAgain().catch(() => undefined).finally(() => { if (entering === entered) entering = undefined; });
+      }
       if (!closed) ports.visitors?.(visitors);
     },
     onDropped: () => ports.dropped?.(true),
