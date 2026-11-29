@@ -471,11 +471,35 @@ test("a start overtaken by a newer serving whose own room then fails reports the
   show();
   await until(() => serves.length === 2, "the kept link served again");
   const state = preview.state();
+  assert.equal(state.on, true);
   // The overtaken serving's room is refused: no longer the current one, so it changes nothing.
   serves[0].ports.closed(410);
   release();
   assert.equal(await started, state.on ? state.link : undefined);
   assert.deepEqual(preview.state(), state);
+});
+
+test("a start whose room failed and that a newer start then overtook leaves the failure unsaid and the newer link on", async () => {
+  const { preview, serves, release } = heldStart();
+  const started = preview.start();
+  await until(() => serves.length === 1, "the first serving");
+  serves[0].ports.closed(410);
+  const newer = await preview.start();
+  release();
+  assert.equal(await started, undefined);
+  const now = preview.state();
+  assert.deepEqual([now.on, now.on && now.link], [true, newer]);
+});
+
+test("a start whose room failed after another project opened leaves the failure unsaid and that project's state alone", async () => {
+  const { preview, serves, release, show } = heldStart();
+  const started = preview.start();
+  await until(() => serves.length === 1, "the first serving");
+  serves[0].ports.closed(401);
+  show("other");
+  release();
+  assert.equal(await started, undefined);
+  assert.deepEqual(preview.state(), { on: false });
 });
 
 test("a start still serving when the project changes and comes back reports the link the newer serving holds", async () => {
