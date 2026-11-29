@@ -220,20 +220,24 @@ export function recoverDrafts(
       }
       // Known before anything moves: a copy localStorage gives back, now or later, must not revive a discarded draft.
       await readDiscards(database);
-      const newer: [string, SavedDraft, string][] = [];
-      for (const [key, value, raw] of legacy) {
-        if (discarded(key, value)) continue;
-        // A copy written while the database was unavailable may be the newer one.
-        const kept = validDraft(key, await database.get(key));
-        if (!kept || kept.updatedAt <= value.updatedAt) newer.push([key, value, raw]);
-      }
-      // Only a copy localStorage still holds moves, checked as the write's transaction starts (no
-      // await in between). One that is gone was moved by another tab, and a discard there leaves no
-      // record once no copy is stored: writing it now would bring the discarded draft back. A copy
-      // that cannot be read again stays where it is.
-      const moved = newer.filter(([key, , raw]) => { try { return storage.getItem(key) === raw; } catch { return false; } })
-        .map(([key, value]): [string, SavedDraft] => [key, value]);
-      if (moved.length) await database.write(moved);
+      // Each copy is compared with its file's record and discard record and moved in one transaction,
+      // so a save or discard another tab commits never falls between the comparing and the writing.
+      const unmoved = legacy.filter(([key, value]) => !discarded(key, value));
+      if (unmoved.length) await database.update(unmoved.flatMap(([key]) => [key, discardKey(key)]), (records) => {
+        const moved: [string, SavedDraft][] = [];
+        unmoved.forEach(([key, value, raw], i) => {
+          learn(key, records[2 * i + 1]);
+          if (discarded(key, value)) return;
+          // A copy written while the database was unavailable may be the newer one.
+          const kept = validDraft(key, records[2 * i]);
+          if (kept && kept.updatedAt > value.updatedAt) return;
+          // Only a copy localStorage still holds moves. One that is gone was moved by another tab, and a
+          // discard there leaves no record once no copy is stored: writing it now would bring the
+          // discarded draft back. A copy that cannot be read again stays where it is.
+          try { if (storage.getItem(key) === raw) moved.push([key, value]); } catch {}
+        });
+        return moved;
+      });
       // After the move, so a readable copy of the same file counts as its draft; one at a time, so a
       // second damaged copy of a file sees the draft the first became. The rest keep the notice.
       for (const [key, raw, fields] of damaged)
