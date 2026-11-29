@@ -530,6 +530,41 @@ test("serving whose room is not open after 10 s says it reconnects until the roo
   served!.close();
 });
 
+test("serving whose room key comes just as the wait ends counts as in, never as reconnecting", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { room, serve } = roomNeverReady();
+  const drops: boolean[] = [];
+  let served: { close(): void; late?: boolean } | undefined;
+  void serve({ address: "/api/live/preview?token=x", key: {} as CryptoKey, files: async () => undefined, start: () => "/", closed: () => undefined, dropped: (down) => drops.push(down) })
+    .then((value) => { served = value; });
+  await turnsUntil(() => room.opened, "the room opened");
+  t.mock.timers.tick(10_000);
+  room.options!.onKey!();
+  await turnsUntil(() => served !== undefined, "serving back after the wait");
+  assert.deepEqual([served?.late, drops], [false, [false]]);
+  served!.close();
+});
+
+test("a kept link whose room is still not open after 10 s shows as reconnecting until the room is back", async (t) => {
+  const kept = storage();
+  const workspace = { repo: "lex/bakery", branch: "main", site: "bakery", host: "lex" };
+  const link = `https://previews.example/s/bakery-${token}/#k=${"A".repeat(43)}`;
+  kept.set("native-site-editor:preview-links", JSON.stringify({
+    [JSON.stringify(["lex", "lex/bakery", "main"])]: { token, host: "f".repeat(64), key: "A".repeat(43), ends: Date.now() + 86_400_000, link },
+  }));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { room, serve } = roomNeverReady();
+  const preview = createPreviewShare({ workspace: () => workspace, enabled: () => true, files: async () => undefined, start: () => "/", serve });
+  preview.sync();
+  await turnsUntil(() => room.opened, "the room opened");
+  t.mock.timers.tick(10_000);
+  await turnsUntil(() => (preview.state() as { reconnecting?: true }).reconnecting === true, "the link shown as reconnecting");
+  assert.deepEqual([preview.state().on, room.closed], [true, false]);
+  room.options!.onKey!();
+  const back = preview.state();
+  assert.deepEqual([back.on, back.on && back.link, back.on && back.reconnecting], [true, link, undefined]);
+});
+
 test("a start overtaken by a newer serving whose own room then fails reports the newer serving's link, not a failure", async () => {
   const { preview, serves, release, show } = heldStart();
   const started = preview.start();
