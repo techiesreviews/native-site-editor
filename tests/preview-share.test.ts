@@ -409,13 +409,16 @@ test("a start whose link is made after the project changed and a newer start beg
   assert.deepEqual([preview.state().on, mints()], [true, 2]);
 });
 
-test("a start whose link is refused before serving is ready leaves the link off and forgotten", async () => {
+/** The refusal a start that could not serve its link rejects with, so the menu's row says so. */
+const refusedWith = (status: number) => (error: unknown) => error instanceof PreviewRefused && error.status === status;
+
+test("a start whose link is refused before serving is ready leaves the link off and forgotten, and says it failed", async () => {
   const { preview, serves, kept, release } = heldStart();
   const started = preview.start();
   await until(() => serves.length === 1, "the first serving");
   serves[0].ports.closed(410);
   release();
-  assert.equal(await started, undefined);
+  await assert.rejects(started, refusedWith(410));
   assert.deepEqual([preview.state(), serves[0].open], [{ on: false }, false]);
   assert.deepEqual(Object.keys(JSON.parse(kept.get("native-site-editor:preview-links")!)), []);
 });
@@ -426,7 +429,7 @@ test("a start whose room closes before serving is ready does not say the link is
   await until(() => serves.length === 1, "the first serving");
   serves[0].ports.closed();
   release();
-  assert.equal(await started, undefined);
+  await assert.rejects(started, refusedWith(502));
   assert.deepEqual([preview.state(), serves[0].open], [{ on: false }, false]);
   assert.deepEqual(Object.keys(JSON.parse(kept.get("native-site-editor:preview-links")!)), []);
   // Forgotten here, so turned off on the server too: no link this browser can no longer turn off stays live.
@@ -436,13 +439,26 @@ test("a start whose room closes before serving is ready does not say the link is
   assert.deepEqual([preview.state(), serves.length], [{ on: false }, 1]);
 });
 
-test("a start whose serving fails to open leaves the link off, forgotten and turned off on the server", async () => {
+test("a start whose serving fails to open leaves the link off, forgotten and turned off on the server, and says it failed", async () => {
   const { preview, serves, offs, kept, release } = heldStart({ failing: true });
   const started = preview.start();
   await until(() => serves.length === 1, "the first serving");
   release();
-  assert.equal(await started, undefined);
+  await assert.rejects(started, refusedWith(502));
   assert.deepEqual(preview.state(), { on: false });
+  assert.deepEqual(Object.keys(JSON.parse(kept.get("native-site-editor:preview-links")!)), []);
+  assert.deepEqual(offs, [token]);
+});
+
+test("a start whose room refuses this tab before serving is ready leaves the link off, forgotten and turned off on the server, and says why", async () => {
+  const { preview, serves, offs, kept, release } = heldStart();
+  const started = preview.start();
+  await until(() => serves.length === 1, "the first serving");
+  serves[0].ports.closed(401);
+  release();
+  // 401: signed out, so the menu asks to sign in.
+  await assert.rejects(started, refusedWith(401));
+  assert.deepEqual([preview.state(), serves[0].open], [{ on: false }, false]);
   assert.deepEqual(Object.keys(JSON.parse(kept.get("native-site-editor:preview-links")!)), []);
   assert.deepEqual(offs, [token]);
 });

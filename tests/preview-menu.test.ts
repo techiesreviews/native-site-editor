@@ -312,6 +312,26 @@ test("both links feed one tile dot: green beats orange beats grey, and it goes o
   assert.deepEqual(marks, ["wait", "on", "wait", "wait", "busy", undefined]);
 }));
 
+test("a link whose room cannot be opened turns the row red with the try-again wording, over the real control", () => inBrowser(async page => {
+  await page.evaluate(() => {
+    const scope = globalThis as Scope & { row?: HTMLElement };
+    const port = scope.createPreviewShare({
+      workspace: () => ({ repo: "lex/bakery", branch: "main", site: "bakery", host: "lex" }), enabled: () => true, files: async () => undefined, start: () => "/",
+      mint: async () => ({ token: "t", host: "h", link: "https://previews.example/s/bakery/", ends: Date.now() + 86_400_000 }),
+      off: async () => undefined,
+      // The serving part (or the room) did not load.
+      serve: async () => { throw new Error("Failed to fetch dynamically imported module"); },
+    });
+    const root = scope.row = document.createElement("div");
+    document.body.append(root);
+    return port.draw("action", root);
+  });
+  await main(page).click();
+  await page.waitForFunction(() => document.querySelector<HTMLElement>(".link-row")?.dataset.dot === "bad");
+  assert.deepEqual(await shown(page), { label: "Couldn't make a link · try again", dot: "bad", disabled: false, copy: false });
+  assert.deepEqual(await page.evaluate(() => (globalThis as Scope).preview.copies), [], "nothing copied");
+}));
+
 test("a link this browser keeps marks the project tile once the rest loads after the first paint, before the menu opens", () => inBrowser(async page => {
   await page.evaluate(() => {
     const scope = globalThis as Scope & { shared?: HTMLElement };

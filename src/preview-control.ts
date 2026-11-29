@@ -96,11 +96,13 @@ export function createPreviewControl(ports: PreviewSharePorts) {
   const drop = (id: string) => { held.delete(id); writeKept((links) => { delete links[id]; }); };
 
   const stopServing = () => { run++; const open = serving; serving = undefined; open?.close(); };
-  /** Serves `link` for workspace `id` until another opens, it is turned off, or the Worker refuses it. Resolves whether
-   * this serving is still the current one once it is ready: not stopped, replaced or closed on the way. */
-  const startServing = (id: string, repo: string, link: KeptLink): Promise<boolean> => {
+  /** Serves `link` for workspace `id` until another opens, it is turned off, or the Worker refuses it. Resolves "ready"
+   * once it is ready and still the current one, "replaced" when a stop or another serving took over on the way, or the
+   * HTTP status it failed with: the room's refusal, or 502 when the room closed without one or could not be opened. */
+  const startServing = (id: string, repo: string, link: KeptLink): Promise<"ready" | "replaced" | number> => {
     stopServing();
     const mine = run;
+    let failed: number | undefined;
     return (async () => {
       const raw = Uint8Array.from(atob(link.key.replaceAll("-", "+").replaceAll("_", "/")), (char) => char.charCodeAt(0));
       const key = await crypto.subtle.importKey("raw", raw, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
@@ -118,16 +120,17 @@ export function createPreviewControl(ports: PreviewSharePorts) {
         closed: (why) => {
           if (mine !== run) return;
           // Closed, even before it was ready: a start still waiting for it must not say the link is on.
+          failed = why ?? 502;
           run++;
           serving = undefined;
           // Turned off, ended or someone else's: this browser forgets it. Anything else ends with this tab's room.
           if (why === 400 || why === 403 || why === 410) { drop(id); if (shown === id) set({ on: false }); }
         },
       });
-      if (mine !== run) { opened.close(); return false; }
+      if (mine !== run) { opened.close(); return failed ?? "replaced"; }
       serving = opened;
-      return true;
-    })().catch(() => false);
+      return "ready" as const;
+    })().catch(() => (mine === run ? 502 : failed ?? "replaced"));
   };
 
   /** The link of the site shown is served, and another site's is not. */
@@ -166,12 +169,12 @@ export function createPreviewControl(ports: PreviewSharePorts) {
         held.set(id, link);
         writeKept((links) => { links[id] = link; });
         // The link shows (and is copied) once this tab serves it, so whoever opens it at once finds it running.
-        const current = await startServing(id, at.repo, link);
+        const served = await startServing(id, at.repo, link);
         // Another project opened meanwhile: its own state stands (the link is kept for when this one shows again).
         if (shown !== id) return undefined;
         // Stopped, refused, closed or served again by a newer sync meanwhile: what that left stands, and only a link it
         // left on (and not being turned off) is reported.
-        if (!current) {
+        if (served !== "ready") {
           // A newer start owns the state (it may still be making its link): this one writes nothing.
           if (me !== starts) return undefined;
           // The state now, which another call may have set while this one waited (the cast undoes the narrowing from
@@ -182,6 +185,8 @@ export function createPreviewControl(ports: PreviewSharePorts) {
           // server is told it is off now (a try only: with the link dropped from this browser, it cannot be turned off later).
           if (kept(id)?.token === link.token) { drop(id); void off(at.repo, link).catch(() => undefined); }
           set({ on: false });
+          // The room could not be opened or refused the link: the menu's row says so (signed out, or try again).
+          if (served !== "replaced") throw new PreviewRefused("The preview link could not be served.", served);
           return undefined;
         }
         set({ on: true, link: link.link, ends: link.ends, watching: 0 });
