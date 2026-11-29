@@ -346,6 +346,44 @@ test("with the link open in a tab that is not running, a second tab's page and f
   expect(pageErrors).toEqual([]);
 });
 
+test("with the link open in two running tabs, while one tab's connection is down the other answers for both", async ({ page: lex, browser, baseURL, context }) => {
+  test.setTimeout(120_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  lex.on("pageerror", (error) => pageErrors.push(error.message));
+  await openEditor(lex, baseURL);
+  await editorMounted(lex);
+  const link = await makeLink(lex);
+  await lex.keyboard.press("Escape");
+
+  const customers = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  // The first tab's room socket goes through a route the test cuts as a network would; its reconnect is then held (a
+  // socket that opens but never reaches the room).
+  const away = await customers.newPage();
+  away.on("pageerror", (error) => pageErrors.push(error.message));
+  const sockets: { close(options?: { code?: number }): Promise<void> }[] = [];
+  let hold = false;
+  await away.routeWebSocket(/\/live(\?|$)/, (socket) => { if (!hold) socket.connectToServer(); sockets.push(socket); });
+  await away.goto(link);
+  await expect(previewHeading(away)).toHaveText(heading, { timeout: 20_000 });
+  const here = await customers.newPage();
+  here.on("pageerror", (error) => pageErrors.push(error.message));
+  await here.goto(link);
+  await expect(previewHeading(here)).toHaveText(heading, { timeout: 20_000 });
+
+  hold = true;
+  const cut = sockets.length;
+  await sockets.at(-1)!.close({ code: 4000 });
+  await expect.poll(() => sockets.length, { timeout: 20_000 }).toBeGreaterThan(cut);
+  // The first tab says it cannot ask Lex's tab now, and a file neither tab asked for before comes from the second (a
+  // 404 here, not the 504 of an ask that waited in vain).
+  await expect.poll(async () => (await pageStates(customers)).map((state) => state?.ready).sort()).toEqual([false, true]);
+  const site = here.frames().find((frame) => frame.url().includes("/site/"))!;
+  expect(await site.evaluate(async () => (await fetch("/asked-while-the-other-is-down.txt")).status)).toBe(404);
+
+  await customers.close();
+  expect(pageErrors).toEqual([]);
+});
+
 test("a link in the site that sends no referrer opens its page in the preview, not outside it", async ({ page: lex, browser, baseURL, context }) => {
   test.setTimeout(120_000);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);

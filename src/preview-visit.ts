@@ -77,6 +77,8 @@ async function run(base: string, token: string, rawKey: string) {
   // tab's id from its hello and its relay peer, so its leaving is noticed.
   const me = randomId(8);
   let serving: { host: string; peer: string } | undefined;
+  // The room's socket dropped and is not back yet: the page cannot ask Lex's tab meanwhile.
+  let down = false;
   // The tab it took the site from left with no other of Lex's in: the next of his tabs to join is asked (a reconnect is
   // told to the room as the old socket leaving, then the new one joining).
   let lost = false;
@@ -150,7 +152,7 @@ async function run(base: string, token: string, rawKey: string) {
     // the tab that holds it.
     if (data?.type === "preview-state") {
       const loading = [frame, drawing].filter((made): made is HTMLIFrameElement => made !== undefined && unloaded.has(made)).map((made) => made.src);
-      port.postMessage({ ready: Boolean(room && serving), open: Boolean(room), leaving: Boolean(frame && isLeaving(frame)), loading });
+      port.postMessage({ ready: Boolean(room && serving && !down), open: Boolean(room), leaving: Boolean(frame && isLeaving(frame)), loading });
       return;
     }
     if (data?.type !== "preview-get" || typeof data.path !== "string") return;
@@ -316,7 +318,9 @@ async function run(base: string, token: string, rawKey: string) {
       connect,
       onMessage: (bytes, from) => wire.receive(bytes, from),
       // In, or back after a dropped socket: say so, and Lex's tab answers with where to start.
-      onKey: () => { if (room !== joined) return; looks = 0; serving = undefined; lost = false; send({ t: "hi" }); },
+      onKey: () => { if (room !== joined) return; looks = 0; serving = undefined; lost = false; down = false; send({ t: "hi" }); },
+      // The socket dropped: until it is back, another tab on this link that can ask Lex's is asked for files first.
+      onDropped: () => { if (room === joined) down = true; },
       // The tab it took the site from left: it takes the site from another of Lex's, now or once one joins.
       onMembers: (members) => {
         if (room !== joined || (serving && members.has(serving.peer))) return;
@@ -324,7 +328,7 @@ async function run(base: string, token: string, rawKey: string) {
         if (lost && [...members.values()].includes("editor")) { lost = false; send({ t: "hi" }); }
       },
       onClosed: (why) => {
-        if (room === joined) room = undefined;
+        if (room === joined) { room = undefined; down = false; }
         if (why === 410) { ended = true; clearTimeout(look); over(); return; }
         if (why === 400) { ended = true; note("This preview link is not valid.", "Ask for the link again, and open all of it."); return; }
         notRunning();
