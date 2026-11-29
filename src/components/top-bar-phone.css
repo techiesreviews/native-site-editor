@@ -65,6 +65,8 @@
 }
 .top-bar-menu[open] {
   display: grid;
+  /* One column no wider than the sheet: a long word inside wraps instead of widening it. */
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
 }
 .top-bar-menu::backdrop {
@@ -120,6 +122,11 @@
 .top-bar-menu__title:has(.top-bar-menu__back) {
   padding-inline-start: 0;
 }
+/* A project name of one long word breaks across lines rather than pushing the sheet past the screen. */
+.top-bar-menu__name {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
 .top-bar-menu__back {
   inline-size: var(--size-touch);
   block-size: var(--size-touch);
@@ -136,6 +143,7 @@
 
 .top-bar-menu__rows {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4xs);
 }
 .top-bar-menu__row {
@@ -157,8 +165,13 @@
 .top-bar-menu__row > svg {
   color: var(--muted);
 }
+/* Screen size: on a narrow or zoomed screen its buttons go under the words instead of past the sheet's edge. */
 .top-bar-menu__row--static {
+  flex-wrap: wrap;
   cursor: default;
+}
+.top-bar-menu__row--static > .top-bar-menu__label {
+  flex-basis: auto;
 }
 button.top-bar-menu__row:active {
   background: var(--hover);
@@ -192,6 +205,8 @@ button.top-bar-menu__row:active {
 /* Screen size: the canvas's three breakpoints as one segmented control. */
 .top-bar-menu__segments {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-inline-size: 100%;
   padding: var(--space-4xs);
   border-radius: var(--radius);
   background: var(--surface-subtle);

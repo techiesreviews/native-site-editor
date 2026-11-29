@@ -194,7 +194,7 @@ export function mountTopBarPhone(ports: TopBarPhonePorts) {
       });
       head.append(button);
     }
-    head.append(node("span", "", text));
+    head.append(node("span", "top-bar-menu__name", text));
     return head;
   }
 
