@@ -463,6 +463,21 @@ test("a start whose room refuses this tab before serving is ready leaves the lin
   assert.deepEqual(offs, [token]);
 });
 
+test("a start overtaken by a newer serving whose own room then fails reports the newer serving's link, not a failure", async () => {
+  const { preview, serves, release, show } = heldStart();
+  const started = preview.start();
+  await until(() => serves.length === 1, "the first serving");
+  show("other");
+  show();
+  await until(() => serves.length === 2, "the kept link served again");
+  const state = preview.state();
+  // The overtaken serving's room is refused: no longer the current one, so it changes nothing.
+  serves[0].ports.closed(410);
+  release();
+  assert.equal(await started, state.on ? state.link : undefined);
+  assert.deepEqual(preview.state(), state);
+});
+
 test("a start still serving when the project changes and comes back reports the link the newer serving holds", async () => {
   const { preview, serves, release, show } = heldStart();
   const started = preview.start();

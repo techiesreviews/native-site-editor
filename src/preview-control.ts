@@ -98,7 +98,8 @@ export function createPreviewControl(ports: PreviewSharePorts) {
   const stopServing = () => { run++; const open = serving; serving = undefined; open?.close(); };
   /** Serves `link` for workspace `id` until another opens, it is turned off, or the Worker refuses it. Resolves "ready"
    * once it is ready and still the current one, "replaced" when a stop or another serving took over on the way, or the
-   * HTTP status it failed with: the room's refusal, or 502 when the room closed without one or could not be opened. */
+   * status it failed with: the room's refusal (its HTTP status or close code), or 502 when the room closed without one
+   * or could not be opened. */
   const startServing = (id: string, repo: string, link: KeptLink): Promise<"ready" | "replaced" | number> => {
     stopServing();
     const mine = run;
@@ -185,7 +186,8 @@ export function createPreviewControl(ports: PreviewSharePorts) {
           // server is told it is off now (a try only: with the link dropped from this browser, it cannot be turned off later).
           if (kept(id)?.token === link.token) { drop(id); void off(at.repo, link).catch(() => undefined); }
           set({ on: false });
-          // The room could not be opened or refused the link: the menu's row says so (signed out, or try again).
+          // The room could not be opened or refused the link: the menu's row says so from the status alone (signed
+          // out, or try again); the message is not shown.
           if (served !== "replaced") throw new PreviewRefused("The preview link could not be served.", served);
           return undefined;
         }
