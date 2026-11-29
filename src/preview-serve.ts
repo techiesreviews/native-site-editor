@@ -186,9 +186,13 @@ export async function servePreview(ports: ServePorts) {
     key: ports.key,
     onMessage: (bytes, from) => wire.receive(bytes, from),
     onMembers: (members) => {
+      const before = visitors;
       visitors = [...members.values()].filter((access) => access === "guest").length;
-      // Nobody in: the next visitor starts afresh.
+      // Nobody in: the next visitor starts afresh. The last one leaving also makes a new version, so a visitor back
+      // after a dropped socket draws again (its hello brings that version) and asks for files anew: edits made while
+      // nobody was in show, and the files it is then sent are watched again.
       if (!visitors) answered.clear();
+      if (!visitors && before) version = `${me}:${++count}`;
       if (!closed) ports.visitors?.(visitors);
     },
     onDropped: () => ports.dropped?.(true),
