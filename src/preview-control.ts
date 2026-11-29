@@ -174,8 +174,9 @@ export function createPreviewControl(ports: PreviewSharePorts) {
           // the `starting` set above, which may still stand).
           const left = state as PreviewState;
           if (left.on) return left.stopping ? undefined : left.link;
-          // A room closed before it was ready: the link nobody was given is not kept for a later sync to show.
-          if (kept(id)?.token === link.token) drop(id);
+          // A room closed before it was ready: the link nobody was given is not kept for a later sync to show, and the
+          // server is told it is off (a try only: this browser can no longer turn it off later).
+          if (kept(id)?.token === link.token) { drop(id); void off(at.repo, link).catch(() => undefined); }
           set({ on: false });
           return undefined;
         }

@@ -419,6 +419,38 @@ test("a page drawn again after an edit leaves a page the visitor is still on the
   expect(pageErrors).toEqual([]);
 });
 
+test("a page the visitor started leaving but never left (a download, a mail link) is drawn again after a while", async ({ page: lex, browser, baseURL, context }) => {
+  test.setTimeout(120_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  lex.on("pageerror", (error) => pageErrors.push(error.message));
+  await openEditor(lex, baseURL);
+  await editorMounted(lex);
+  const link = await makeLink(lex);
+  await lex.keyboard.press("Escape");
+  const { customer, visitor } = await holdingVisitor(browser, link);
+  const shown = visitor.locator(".preview-visit__frame:not(.is-loading)");
+  await shown.evaluate((frame: HTMLIFrameElement) => { frame.dataset.old = "1"; });
+  // The page says it is being left, and stays.
+  await shown.evaluate((frame: HTMLIFrameElement) => { frame.contentWindow!.dispatchEvent(new Event("beforeunload")); });
+  const left = Date.now();
+
+  // The edit does not draw the page again while it may still be on its way...
+  await lexEdits(lex);
+  // fixed-wait: nothing on the visitor's page changes while the redraw waits; 3 s is ample for the edit to reach it.
+  await visitor.waitForTimeout(3_000);
+  await expect(visitor.locator(".preview-visit__frame.is-loading")).toHaveCount(0);
+  await expect(visitor.locator(".preview-visit__frame[data-old]")).toHaveCount(1);
+  // ...and once the service worker's own wait (20 s) is over, it does.
+  await expect(visitor.locator(".preview-visit__frame[data-old]")).toHaveCount(0, { timeout: 40_000 });
+  expect(Date.now() - left).toBeGreaterThan(15_000);
+  await expect(visitor.locator(".preview-visit__frame")).toHaveCount(1);
+  await expect(previewHeading(visitor)).toHaveText(`${heading}!`);
+  expect(await framePath(shown)).toMatch(/\/site\/$/);
+
+  await customer.close();
+  expect(pageErrors).toEqual([]);
+});
+
 test("a file the visitor's page asks for while its connection drops is asked for again once it is back", async ({ page: lex, browser, baseURL, context }) => {
   test.setTimeout(120_000);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
