@@ -149,7 +149,7 @@ async function run(base: string, token: string, rawKey: string) {
     // `loading`: the addresses of this page's frames still loading their first page, so a new frame's page comes from
     // the tab that holds it.
     if (data?.type === "preview-state") {
-      const loading = [frame, drawing].filter((made) => made !== undefined && unloaded.has(made)).map((made) => made!.src);
+      const loading = [frame, drawing].filter((made): made is HTMLIFrameElement => made !== undefined && unloaded.has(made)).map((made) => made.src);
       port.postMessage({ ready: Boolean(room && serving), open: Boolean(room), leaving: Boolean(frame && isLeaving(frame)), loading });
       return;
     }

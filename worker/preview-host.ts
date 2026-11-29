@@ -170,7 +170,8 @@ export function previewServiceWorker(scope: ServiceWorkerScope) {
       for (const [id, until] of silent) if (until <= Date.now()) silent.delete(id);
       silent.set(page.id, Date.now() + SILENT_MS);
     }
-    const loading = Array.isArray(said?.loading) ? said.loading.filter((href): href is string => typeof href === "string") : [];
+    // Without a `#` part (a frame drawn again where the visitor jumped to a section), as a fetch's address has none.
+    const loading = Array.isArray(said?.loading) ? said.loading.filter((href): href is string => typeof href === "string").map((href) => href.split("#")[0]) : [];
     return { page, ready: said?.ready === true, open: said ? said.open === true || said.ready === true : true, leaving: said?.leaving === true, loading };
   }));
   const pagesOf = (windows: WindowClient[], base: string) => windows.filter((client) => new URL(client.url).pathname === `${base}/`);
