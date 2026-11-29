@@ -85,6 +85,8 @@ export function createPreviewControl(ports: PreviewSharePorts) {
   let shown: string | undefined;
   let serving: { close(): void } | undefined;
   let run = 0;
+  // Each Share preview's own number: only the newest start may change the state it left.
+  let starts = 0;
   const where = () => { const at = ports.enabled() ? ports.workspace() : undefined; return at?.host ? at : undefined; };
   const idOf = (at: { repo: string; branch: string; host: string }) => JSON.stringify([at.host.toLowerCase(), at.repo.toLowerCase(), at.branch]);
   // The links this tab made or served, as well: a browser that refuses to keep them (storage full, a strict private
@@ -154,13 +156,13 @@ export function createPreviewControl(ports: PreviewSharePorts) {
       if (state.on) return state.link;
       const at = where();
       if (!at || state.starting) return undefined;
-      const id = idOf(at), mine = ++run;
+      const id = idOf(at), mine = ++run, me = ++starts;
       set({ on: false, starting: true });
       try {
         const made = await mint(at.repo, at.branch, at.site);
         const key = b64u(crypto.getRandomValues(new Uint8Array(32)));
         const link: KeptLink = { token: made.token, host: made.host, key, ends: made.ends, link: `${made.link}#k=${key}` };
-        if (mine !== run || shown !== id) { if (shown === id) set({ on: false }); return undefined; }
+        if (mine !== run || shown !== id) { if (shown === id && me === starts) set({ on: false }); return undefined; }
         held.set(id, link);
         writeKept((links) => { links[id] = link; });
         // The link shows (and is copied) once this tab serves it, so whoever opens it at once finds it running.
@@ -170,6 +172,8 @@ export function createPreviewControl(ports: PreviewSharePorts) {
         // Stopped, refused, closed or served again by a newer sync meanwhile: what that left stands, and only a link it
         // left on (and not being turned off) is reported.
         if (!current) {
+          // A newer start owns the state (it may still be making its link): this one writes nothing.
+          if (me !== starts) return undefined;
           // The state now, which another call may have set while this one waited (the cast undoes the narrowing from
           // the `starting` set above, which may still stand).
           const left = state as PreviewState;
