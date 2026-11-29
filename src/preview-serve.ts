@@ -32,6 +32,8 @@ export function previewContentType(path: string) {
 
 /** How often the files visitors were sent are looked at again while someone is in. */
 const LOOK_MS = 600;
+/** How long a first visitor in waits for that look before its hello comes anyway, at a new version. */
+const ENTER_MS = 1_500;
 
 export interface ServePorts {
   /** The room's address: `/api/live/preview?token&repo&host`. */
@@ -132,8 +134,9 @@ export async function servePreview(ports: ServePorts) {
   const working = new Map<string, Set<string>>();
   // `keyed`: this tab holds the room key, so visitors can be answered.
   let visitors = 0, closed = false, keyed = false;
-  // The look at the files under way, and the one a first visitor in waits for before being said hello to.
-  let looking: Promise<void> | undefined, entering: Promise<void> | undefined;
+  // The look at the files under way (`looks` counts them, so one given up on cannot clear a later one), and the wait a
+  // first visitor in has before being said hello to.
+  let looking: Promise<void> | undefined, entering: Promise<void> | undefined, looks = 0;
   const hello = () => { if (!closed) wire.send({ t: "hello", host: me, version, start: ports.start() } satisfies HostMessage); };
 
   const wire = sessionWire<VisitorMessage>(() => room, (message, from) => {
@@ -161,22 +164,44 @@ export async function servePreview(ports: ServePorts) {
       wire.send({ t: "file", version: at, path, to: [...askers], ...found?.answer ?? { status: 502 } } satisfies HostMessage);
     })();
   }
+  /** A new version: what was answered is forgotten, and visitors are told to draw again. */
+  function renew() {
+    version = `${me}:${++count}`;
+    answered.clear();
+    wire.send({ t: "changed", version } satisfies HostMessage);
+  }
   /** Any file answered changed: a new version, and visitors draw again. One look at a time; a second ask shares it. */
   function lookAgain(): Promise<void> {
     if (closed || !visitors || !answered.size) return Promise.resolve();
-    return looking ??= (async () => {
+    if (looking) return looking;
+    const at = version, mine = ++looks;
+    looking = (async () => {
       try {
         const site = await ports.files();
         for (const [path, made] of answered) {
-          if ((await look(site, path, false)).made === made) continue;
-          if (closed) return;
-          version = `${me}:${++count}`;
-          answered.clear();
-          wire.send({ t: "changed", version } satisfies HostMessage);
+          const now = (await look(site, path, false)).made;
+          // Closed, or overtaken by a new version (a first visitor stopped waiting for this look): it changes nothing.
+          if (closed || version !== at) return;
+          if (now === made) continue;
+          renew();
           return;
         }
-      } finally { looking = undefined; }
+      } finally { if (looks === mine) looking = undefined; }
     })();
+    return looking;
+  }
+  /** The first visitor in: the files are looked at once before its hello, for at most ENTER_MS. A look that takes longer
+   * is given up on: a new version, so the page draws afresh instead of waiting, and the next look starts anew. */
+  function enter() {
+    let waited: ReturnType<typeof setTimeout> | undefined;
+    const given = new Promise<void>((resolve) => {
+      waited = setTimeout(() => {
+        if (!closed && looking) { looks++; looking = undefined; renew(); }
+        resolve();
+      }, ENTER_MS);
+    });
+    const entered: Promise<void> = entering = Promise.race([lookAgain().catch(() => undefined), given])
+      .finally(() => { clearTimeout(waited); if (entering === entered) entering = undefined; });
   }
   const stopLooking = every(() => void lookAgain(), LOOK_MS);
   const end = () => {
@@ -195,9 +220,7 @@ export async function servePreview(ports: ServePorts) {
       // Nobody in, nothing is looked at, but what was answered is kept. The first visitor in (often one back after a
       // dropped socket) has the files looked at once before its hello: an edit made while nobody was in makes a new
       // version, told at once and in the hello, so its page draws again; with nothing changed its page is left as it is.
-      if (visitors && !before) {
-        const entered: Promise<void> = entering = lookAgain().catch(() => undefined).finally(() => { if (entering === entered) entering = undefined; });
-      }
+      if (visitors && !before) enter();
       if (!closed) ports.visitors?.(visitors);
     },
     onDropped: () => ports.dropped?.(true),
