@@ -307,6 +307,81 @@ test("the link counts who watches and says while this tab's room reconnects; ano
   assert.deepEqual(preview.state(), { on: false });
 });
 
+/** A control whose first serving waits until released: the project shown can change, and the link be stopped or refused,
+ * while Share preview's own start is still on its way. */
+function heldStart() {
+  const kept = storage();
+  const bakery = { repo: "lex/bakery", branch: "main", site: "bakery", host: "lex" };
+  let shown: typeof bakery | undefined = bakery;
+  const serves: { ports: import("../src/preview-serve").ServePorts; open: boolean }[] = [];
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const preview = createPreviewShare({
+    workspace: () => shown, enabled: () => true, files: async () => undefined, start: () => "/",
+    mint: async () => ({ token, host: "f".repeat(64), link: `https://previews.example/s/bakery-${token}/`, ends: Date.now() + 86_400_000 }),
+    off: async () => undefined,
+    serve: async (ports) => {
+      const entry = { ports, open: true };
+      serves.push(entry);
+      if (serves.length === 1) await held;
+      return { close: () => { entry.open = false; } };
+    },
+  });
+  return {
+    preview, serves, kept, release,
+    show: (other?: string) => { shown = other ? { ...bakery, repo: `lex/${other}`, site: other } : bakery; preview.sync(); },
+  };
+}
+
+test("a start still serving when the project changes and comes back, then is turned off, leaves the link off", async () => {
+  const { preview, serves, release, show } = heldStart();
+  const started = preview.start();
+  await until(() => serves.length === 1, "the first serving");
+  show("other");
+  show();
+  await until(() => serves.length === 2, "the kept link served again");
+  assert.equal(preview.state().on, true);
+  await preview.stop();
+  assert.deepEqual(preview.state(), { on: false });
+  release();
+  assert.equal(await started, undefined);
+  assert.deepEqual([preview.state(), serves.map((serve) => serve.open)], [{ on: false }, [false, false]]);
+});
+
+test("a start whose link is refused before serving is ready leaves the link off and forgotten", async () => {
+  const { preview, serves, kept, release } = heldStart();
+  const started = preview.start();
+  await until(() => serves.length === 1, "the first serving");
+  serves[0].ports.closed(410);
+  release();
+  assert.equal(await started, undefined);
+  assert.deepEqual([preview.state(), serves[0].open], [{ on: false }, false]);
+  assert.deepEqual(Object.keys(JSON.parse(kept.get("native-site-editor:preview-links")!)), []);
+});
+
+test("a start whose room closes before serving is ready does not say the link is on", async () => {
+  const { preview, serves, release } = heldStart();
+  const started = preview.start();
+  await until(() => serves.length === 1, "the first serving");
+  serves[0].ports.closed();
+  release();
+  assert.equal(await started, undefined);
+  assert.deepEqual([preview.state(), serves[0].open], [{ on: false }, false]);
+});
+
+test("a start still serving when the project changes and comes back reports the link the newer serving holds", async () => {
+  const { preview, serves, release, show } = heldStart();
+  const started = preview.start();
+  await until(() => serves.length === 1, "the first serving");
+  show("other");
+  show();
+  await until(() => serves.length === 2, "the kept link served again");
+  const state = preview.state();
+  release();
+  assert.equal(await started, state.on ? state.link : "not on");
+  assert.deepEqual([preview.state(), serves.map((serve) => serve.open)], [state, [false, true]]);
+});
+
 test("serving tells how many visitors are in, and when its room drops and is back", async () => {
   const counts: number[] = [], drops: boolean[] = [];
   let options!: LiveRoomOptions;
