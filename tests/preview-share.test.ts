@@ -10,6 +10,7 @@ import type { SiteFiles } from "../src/site-download";
 import type { HostMessage, VisitorMessage } from "../shared/preview-link";
 import type { LiveRoom, LiveRoomOptions } from "../src/live-room";
 import type { LiveAccess } from "../shared/live-room";
+import { forEachAwait } from "./support/await-race";
 
 // Hashing and encoding run off the event loop: wait in real time.
 const settle = () => new Promise(resolve => setTimeout(resolve, 60));
@@ -314,12 +315,14 @@ function heldStart() {
   const bakery = { repo: "lex/bakery", branch: "main", site: "bakery", host: "lex" };
   let shown: typeof bakery | undefined = bakery;
   const serves: { ports: import("../src/preview-serve").ServePorts; open: boolean }[] = [];
-  let release!: () => void;
+  let release!: () => void, turnedOff!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
+  const offHeld = new Promise<void>((resolve) => { turnedOff = resolve; });
+  let holdOff = false;
   const preview = createPreviewShare({
     workspace: () => shown, enabled: () => true, files: async () => undefined, start: () => "/",
     mint: async () => ({ token, host: "f".repeat(64), link: `https://previews.example/s/bakery-${token}/`, ends: Date.now() + 86_400_000 }),
-    off: async () => undefined,
+    off: async () => { if (holdOff) await offHeld; },
     serve: async (ports) => {
       const entry = { ports, open: true };
       serves.push(entry);
@@ -328,7 +331,8 @@ function heldStart() {
     },
   });
   return {
-    preview, serves, kept, release,
+    preview, serves, kept, release, turnedOff,
+    holdOff: () => { holdOff = true; },
     show: (other?: string) => { shown = other ? { ...bakery, repo: `lex/${other}`, site: other } : bakery; preview.sync(); },
   };
 }
@@ -359,14 +363,18 @@ test("a start whose link is refused before serving is ready leaves the link off 
   assert.deepEqual(Object.keys(JSON.parse(kept.get("native-site-editor:preview-links")!)), []);
 });
 
-test("a start whose room closes before serving is ready does not say the link is on", async () => {
-  const { preview, serves, release } = heldStart();
+test("a start whose room closes before serving is ready does not say the link is on, nor keep the link nobody was given", async () => {
+  const { preview, serves, kept, release, show } = heldStart();
   const started = preview.start();
   await until(() => serves.length === 1, "the first serving");
   serves[0].ports.closed();
   release();
   assert.equal(await started, undefined);
   assert.deepEqual([preview.state(), serves[0].open], [{ on: false }, false]);
+  assert.deepEqual(Object.keys(JSON.parse(kept.get("native-site-editor:preview-links")!)), []);
+  show("other");
+  show();
+  assert.deepEqual([preview.state(), serves.length], [{ on: false }, 1]);
 });
 
 test("a start still serving when the project changes and comes back reports the link the newer serving holds", async () => {
@@ -377,9 +385,52 @@ test("a start still serving when the project changes and comes back reports the 
   show();
   await until(() => serves.length === 2, "the kept link served again");
   const state = preview.state();
+  assert.equal(state.on, true);
   release();
-  assert.equal(await started, state.on ? state.link : "not on");
+  assert.equal(await started, state.on ? state.link : undefined);
   assert.deepEqual([preview.state(), serves.map((serve) => serve.open)], [state, [false, true]]);
+});
+
+test("a start still serving when the link it was served again by is being turned off reports no link", async () => {
+  const { preview, serves, release, show, holdOff, turnedOff } = heldStart();
+  const started = preview.start();
+  await until(() => serves.length === 1, "the first serving");
+  show("other");
+  show();
+  await until(() => serves.length === 2, "the kept link served again");
+  holdOff();
+  const stopped = preview.stop();
+  assert.equal((preview.state() as { stopping?: true }).stopping, true);
+  release();
+  assert.equal(await started, undefined);
+  turnedOff();
+  await stopped;
+  assert.deepEqual(preview.state(), { on: false });
+});
+
+test("whatever await of Share preview's start a project switch and a turn-off land at, the link ends off", async () => {
+  const points = await forEachAwait((race) => {
+    storage();
+    const bakery = { repo: "lex/bakery", branch: "main", site: "bakery", host: "lex" };
+    let shown = bakery;
+    const preview = createPreviewShare({
+      workspace: () => shown, enabled: () => true, files: async () => undefined, start: () => "/",
+      mint: race.port("mint", async () => ({ token, host: "f".repeat(64), link: `https://previews.example/s/bakery-${token}/`, ends: Date.now() + 86_400_000 })),
+      off: race.port("off", async () => undefined),
+      serve: race.port("serve", async () => ({ close: () => undefined })),
+    });
+    const show = (repo: string) => { shown = { ...bakery, repo }; preview.sync(); };
+    return { preview, show, done: preview.start() };
+  }, async ({ preview, show }) => {
+    show("lex/other");
+    show("lex/bakery");
+    await preview.stop();
+  }, async ({ preview, done }) => {
+    const link = await done;
+    assert.equal(preview.state().on, false);
+    assert.equal(link, undefined);
+  });
+  assert.equal(points, 2);
 });
 
 test("serving tells how many visitors are in, and when its room drops and is back", async () => {

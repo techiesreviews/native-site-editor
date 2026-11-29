@@ -22,6 +22,9 @@ const ANSWER_MS = 15_000;
 /** While the preview is not running, it looks again this often: soon at first, then rarely (a link left open on a
  * closed editor must not eat its daily allowance). */
 const LOOK_AGAIN_MS = [5_000, 10_000, 20_000, 30_000, 60_000, 120_000, 300_000];
+/** How long the service worker waits for a file (worker/preview-host.ts): a page the visitor is leaving for counts as
+ * on its way for at most this long. */
+const LEAVE_MS = 20_000;
 
 const root = document.getElementById("preview")!;
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text?: string) => {
@@ -65,6 +68,8 @@ async function run(base: string, token: string, rawKey: string) {
   let lastHref: string | undefined;
   let frame: HTMLIFrameElement | undefined;
   let drawing: HTMLIFrameElement | undefined, drawAgain = false;
+  // The frame on show whose next page a redraw waits for.
+  let awaited: HTMLIFrameElement | undefined;
   const cache = new Map<string, Answer>();
   const waiting = new Map<string, ((answer: Answer) => void)[]>();
   let looks = 0, look: ReturnType<typeof setTimeout> | undefined, ended = false;
@@ -149,15 +154,26 @@ async function run(base: string, token: string, rawKey: string) {
     made.src = href;
     return made;
   };
-  /** The site's frame, at `href`; its title becomes the page's. */
+  /** The site's frame, at `href`. */
   function show(href: string) {
     frame = makeFrame(href);
-    frame.addEventListener("load", () => titled(frame));
     root.replaceChildren(frame);
+    follow(frame);
   }
   const titled = (from: HTMLIFrameElement | undefined) => {
     try { const title = from?.contentDocument?.title; if (title) document.title = title; } catch { /* Not the site's page. */ }
   };
+  // When the visitor started leaving the page in a frame on show (a link or a form), until the next page has loaded. A
+  // leaving that never loads (a mail link, a download) stops counting after LEAVE_MS.
+  const leaving = new WeakMap<HTMLIFrameElement, number>();
+  const isLeaving = (shown: HTMLIFrameElement) => (leaving.get(shown) ?? -Infinity) > Date.now() - LEAVE_MS;
+  /** The frame on show: its title becomes the page's, and the visitor leaving its page is noticed as it starts. */
+  function follow(shown: HTMLIFrameElement) {
+    const leave = () => { leaving.set(shown, Date.now()); };
+    const watch = () => { try { shown.contentWindow?.addEventListener("beforeunload", leave); } catch { /* Not the site's page. */ } };
+    watch();
+    shown.addEventListener("load", () => { leaving.delete(shown); titled(shown); watch(); });
+  }
   /** Where the visitor is in the frame now, when it shows a page of this link. */
   const place = (from: HTMLIFrameElement | undefined) => {
     try {
@@ -178,18 +194,32 @@ async function run(base: string, token: string, rawKey: string) {
     const done = pending.map((image) => new Promise((resolve) => { image.addEventListener("load", resolve, { once: true }); image.addEventListener("error", resolve, { once: true }); }));
     void Promise.race([Promise.all(done), new Promise((resolve) => setTimeout(resolve, 3_000))]).then(() => { if (!moved && frame === shown) restore(); });
   }
-  /** Draws the page again where the visitor was: the new frame loads behind the old one, then takes its place. */
+  /** Draws the page again where the visitor is: the new frame loads behind the old one, then takes its place. While the
+   * visitor is on the way to another page, that page is drawn once it has loaded. */
   function redraw() {
     if (!frame) return;
     if (drawing) { drawAgain = true; return; }
+    if (isLeaving(frame)) {
+      if (awaited === frame) return;
+      const shown = awaited = frame;
+      const go = () => {
+        clearTimeout(timer);
+        shown.removeEventListener("load", go);
+        if (awaited === shown) awaited = undefined;
+        if (frame === shown) redraw();
+      };
+      const timer = setTimeout(go, LEAVE_MS);
+      shown.addEventListener("load", go);
+      return;
+    }
     const at = place(frame) ?? { href: `${base}/site${start}`, x: 0, y: 0 };
     const next = drawing = makeFrame(at.href);
     next.classList.add("is-loading");
     next.addEventListener("load", () => {
       if (drawing !== next) return;
-      // The visitor went to another page while it loaded: it is drawn again there instead.
+      // The visitor went, or is going, to another page while it loaded: that page is drawn instead.
       const now = place(frame);
-      if (now && now.href !== at.href) {
+      if ((frame && isLeaving(frame)) || (now && now.href !== at.href)) {
         next.remove();
         drawing = undefined;
         drawAgain = false;
@@ -210,7 +240,7 @@ async function run(base: string, token: string, rawKey: string) {
       requestAnimationFrame(restore);
       settleScroll(next, restore);
       titled(next);
-      next.addEventListener("load", () => titled(next));
+      follow(next);
       if (drawAgain) { drawAgain = false; redraw(); }
     }, { once: true });
     root.append(next);
