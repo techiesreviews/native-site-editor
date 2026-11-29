@@ -484,7 +484,8 @@ test("the only visitor, gone while Lex edits and then back, sees that edit and t
   await expect(previewLabel(lex)).toHaveText("Waiting for customer", { timeout: 20_000 });
   offline = false;
   await expect(previewLabel(lex)).toHaveText("1 watching", { timeout: 30_000 });
-  // Past the most the host waits before its hello (src/preview-serve.ts ENTER_MS), so a redraw would have come.
+  // A redraw that does not come shows nothing: wait past the most the host waits before its hello (ENTER_MS).
+  // fixed-wait: checks that something does not happen
   await visitor.waitForTimeout(2_000);
   await expect(previewHeading(visitor)).toHaveAttribute("data-kept", "");
 
