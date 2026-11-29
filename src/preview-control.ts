@@ -168,12 +168,16 @@ export function createPreviewControl(ports: PreviewSharePorts) {
         // Another project opened meanwhile: its own state stands (the link is kept for when this one shows again).
         if (shown !== id) return undefined;
         // Stopped, refused, closed or served again by a newer sync meanwhile: what that left stands, and only a link it
-        // left on is reported.
+        // left on (and not being turned off) is reported.
         if (!current) {
-          // (Set by the calls that came first while this one waited, not the `starting` set above.)
+          // The state now, which another call may have set while this one waited (the cast undoes the narrowing from
+          // the `starting` set above, which may still stand).
           const left = state as PreviewState;
-          if (!left.on) { set({ on: false }); return undefined; }
-          return left.link;
+          if (left.on) return left.stopping ? undefined : left.link;
+          // A room closed before it was ready: the link nobody was given is not kept for a later sync to show.
+          if (kept(id)?.token === link.token) drop(id);
+          set({ on: false });
+          return undefined;
         }
         set({ on: true, link: link.link, ends: link.ends, watching: 0 });
         return link.link;

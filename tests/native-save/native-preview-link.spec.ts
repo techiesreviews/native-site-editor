@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Request } from "@playwright/test";
+import { expect, test, type Browser, type Locator, type Page, type Request } from "@playwright/test";
 import { openProjectMenu } from "./phone-menu";
 import { openEditor } from "../support/scenarios";
 import { clickOnText } from "./click-text";
@@ -294,6 +294,55 @@ test("a second visitor opening the link leaves the first one's page as it is", a
   expect(pageErrors).toEqual([]);
 });
 
+type Holding = Window & { hold?: Set<string>; held?: { path: string; go: () => void }[] };
+/** A visitor in a small window (so the About page scrolls) whose link page holds back the files named in `hold` until
+ * the test lets them go: a page drawn again after an edit then waits behind the visible one. */
+async function holdingVisitor(browser: Browser, link: string) {
+  const customer = await browser.newContext({ viewport: { width: 360, height: 320 } });
+  const visitor = await customer.newPage();
+  visitor.on("pageerror", (error) => pageErrors.push(error.message));
+  await visitor.addInitScript(() => {
+    if (window.top !== window) return;
+    const holding = window as Holding;
+    holding.hold = new Set();
+    holding.held = [];
+    const container = navigator.serviceWorker;
+    const add = container.addEventListener.bind(container);
+    container.addEventListener = (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) => {
+      if (type !== "message" || typeof listener !== "function") return add(type, listener, options);
+      return add(type, (event: Event) => {
+        const data = (event as MessageEvent).data as { type?: string; path?: string } | null;
+        if (data?.type === "preview-get" && typeof data.path === "string" && holding.hold!.has(data.path)) holding.held!.push({ path: data.path, go: () => listener(event) });
+        else listener(event);
+      }, options);
+    };
+  });
+  await visitor.goto(link);
+  await expect(previewHeading(visitor)).toHaveText(heading, { timeout: 20_000 });
+  return {
+    customer, visitor,
+    hold: (paths: string[]) => visitor.evaluate((paths) => { for (const path of paths) (window as Holding).hold!.add(path); }, paths),
+    asked: (path: string) => visitor.evaluate((path) => (window as Holding).held!.some((item) => item.path === path), path),
+    release: (path: string) => visitor.evaluate((path) => {
+      const holding = window as Holding;
+      holding.hold!.delete(path);
+      const going = holding.held!.filter((item) => item.path === path);
+      holding.held = holding.held!.filter((item) => item.path !== path);
+      for (const item of going) item.go();
+    }, path),
+  };
+}
+/** Lex adds a word to his heading: visitors' pages are drawn again. */
+async function lexEdits(lex: Page) {
+  const lexHeading = lex.frameLocator(".native-preview-frame").locator(".hero h1");
+  await clickOnText(lexHeading);
+  await expect(lexHeading).toHaveAttribute("contenteditable", /.+/);
+  await lex.keyboard.press("End");
+  await lex.keyboard.type("!");
+  await lex.keyboard.press("Escape");
+}
+const framePath = (frame: Locator) => frame.evaluate((shown: HTMLIFrameElement) => shown.contentWindow!.location.pathname);
+
 test("a page drawn again after an edit keeps where the visitor went and scrolled while it loaded", async ({ page: lex, browser, baseURL, context }) => {
   test.setTimeout(120_000);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -302,44 +351,20 @@ test("a page drawn again after an edit keeps where the visitor went and scrolled
   await editorMounted(lex);
   const link = await makeLink(lex);
   await lex.keyboard.press("Escape");
+  const { customer, visitor, hold, asked, release } = await holdingVisitor(browser, link);
+  const shown = visitor.locator(".preview-visit__frame:not(.is-loading)");
+  // A mark on the frame on show: the page drawn again is a new frame without it.
+  await shown.evaluate((frame: HTMLIFrameElement) => { frame.dataset.old = "1"; });
 
-  // A small window, so the About page scrolls.
-  const customer = await browser.newContext({ viewport: { width: 360, height: 320 } });
-  const visitor = await customer.newPage();
-  visitor.on("pageerror", (error) => pageErrors.push(error.message));
-  // The link's page holds back the home page's own file while `held` is set, until the test lets it go: the page drawn
-  // again after an edit (always the page shown when the edit arrived) then waits behind the visible one.
-  await visitor.addInitScript(() => {
-    if (window.top !== window) return;
-    const hold = window as Window & { held?: (() => void)[] };
-    const container = navigator.serviceWorker;
-    const add = container.addEventListener.bind(container);
-    container.addEventListener = (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) => {
-      if (type !== "message" || typeof listener !== "function") return add(type, listener, options);
-      return add(type, (event: Event) => {
-        const data = (event as MessageEvent).data as { type?: string; path?: string } | null;
-        if (hold.held && data?.type === "preview-get" && data.path === "/") hold.held.push(() => listener(event));
-        else listener(event);
-      }, options);
-    };
-  });
-  await visitor.goto(link);
-  await expect(previewHeading(visitor)).toHaveText(heading, { timeout: 20_000 });
-
-  await visitor.evaluate(() => { (window as Window & { held?: (() => void)[] }).held = []; });
-  const lexHeading = lex.frameLocator(".native-preview-frame").locator(".hero h1");
-  await clickOnText(lexHeading);
-  await expect(lexHeading).toHaveAttribute("contenteditable", /.+/);
-  await lex.keyboard.press("End");
-  await lex.keyboard.type("!");
-  await lex.keyboard.press("Escape");
-  await expect.poll(() => visitor.evaluate(() => (window as Window & { held?: unknown[] }).held!.length), { timeout: 20_000 }).toBeGreaterThan(0);
+  // The home page drawn again after Lex's edit waits.
+  await hold(["/"]);
+  await lexEdits(lex);
+  await expect.poll(() => asked("/"), { timeout: 20_000 }).toBe(true);
   await expect(visitor.locator(".preview-visit__frame.is-loading")).toHaveCount(1);
 
   // Meanwhile the visitor goes to About and scrolls down it.
-  const shown = visitor.locator(".preview-visit__frame:not(.is-loading)");
   await shown.evaluate((frame: HTMLIFrameElement) => { frame.contentWindow!.location.href = new URL("about/", frame.contentWindow!.location.href).href; });
-  await expect.poll(() => shown.evaluate((frame: HTMLIFrameElement) => frame.contentWindow!.location.pathname), { timeout: 20_000 }).toMatch(/\/site\/about\/$/);
+  await expect.poll(() => framePath(shown), { timeout: 20_000 }).toMatch(/\/site\/about\/$/);
   await expect(visitor.frameLocator(".preview-visit__frame:not(.is-loading)").locator("body")).toBeVisible();
   const scrolled = await shown.evaluate((frame: HTMLIFrameElement) => {
     const view = frame.contentWindow!;
@@ -348,12 +373,47 @@ test("a page drawn again after an edit keeps where the visitor went and scrolled
   });
   expect(scrolled).toBeGreaterThan(50);
 
-  // The held home page loads: the visitor stays on About, where they scrolled, now drawn with the edit.
-  await visitor.evaluate(() => { const hold = window as Window & { held?: (() => void)[] }; const held = hold.held!; hold.held = undefined; for (const go of held) go(); });
+  // The held home page loads: About is drawn again in its place, where the visitor scrolled.
+  await release("/");
+  await expect(visitor.locator(".preview-visit__frame[data-old]")).toHaveCount(0, { timeout: 20_000 });
   await expect(visitor.locator(".preview-visit__frame.is-loading")).toHaveCount(0, { timeout: 20_000 });
   await expect(visitor.locator(".preview-visit__frame")).toHaveCount(1);
-  await expect.poll(() => shown.evaluate((frame: HTMLIFrameElement) => frame.contentWindow!.location.pathname)).toMatch(/\/site\/about\/$/);
+  expect(await framePath(shown)).toMatch(/\/site\/about\/$/);
   await expect.poll(() => shown.evaluate((frame: HTMLIFrameElement) => frame.contentWindow!.scrollY)).toBe(scrolled);
+
+  await customer.close();
+  expect(pageErrors).toEqual([]);
+});
+
+test("a page drawn again after an edit leaves a page the visitor is still on the way to alone, and draws that one", async ({ page: lex, browser, baseURL, context }) => {
+  test.setTimeout(120_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  lex.on("pageerror", (error) => pageErrors.push(error.message));
+  await openEditor(lex, baseURL);
+  await editorMounted(lex);
+  const link = await makeLink(lex);
+  await lex.keyboard.press("Escape");
+  const { customer, visitor, hold, asked, release } = await holdingVisitor(browser, link);
+  const shown = visitor.locator(".preview-visit__frame:not(.is-loading)");
+  await shown.evaluate((frame: HTMLIFrameElement) => { frame.dataset.old = "1"; });
+
+  await hold(["/", "/about/"]);
+  await lexEdits(lex);
+  await expect.poll(() => asked("/"), { timeout: 20_000 }).toBe(true);
+  // The visitor clicks to About, which has not come yet.
+  await shown.evaluate((frame: HTMLIFrameElement) => { frame.contentWindow!.location.href = new URL("about/", frame.contentWindow!.location.href).href; });
+  await expect.poll(() => asked("/about/"), { timeout: 20_000 }).toBe(true);
+
+  // The home page drawn again loads first: it does not take the place of the page on its way to About.
+  await release("/");
+  await expect(visitor.locator(".preview-visit__frame.is-loading")).toHaveCount(0, { timeout: 20_000 });
+  await expect(visitor.locator(".preview-visit__frame[data-old]")).toHaveCount(1);
+  // About comes: the visitor is on it, and it is drawn again with the edit.
+  await release("/about/");
+  await expect(visitor.locator(".preview-visit__frame[data-old]")).toHaveCount(0, { timeout: 20_000 });
+  await expect(visitor.locator(".preview-visit__frame.is-loading")).toHaveCount(0, { timeout: 20_000 });
+  await expect(visitor.locator(".preview-visit__frame")).toHaveCount(1);
+  expect(await framePath(shown)).toMatch(/\/site\/about\/$/);
 
   await customer.close();
   expect(pageErrors).toEqual([]);
