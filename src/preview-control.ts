@@ -98,10 +98,10 @@ export function createPreviewControl(ports: PreviewSharePorts) {
   const stopServing = () => { run++; const open = serving; serving = undefined; open?.close(); };
   /** Serves `link` for workspace `id` until another opens, it is turned off, or the Worker refuses it. Resolves "ready"
    * once it is ready and still the current one, "late" when its room is still not open after the serving's wait (it
-   * keeps trying, shown as reconnecting), "replaced" when a stop or another serving took over on the way, or the
-   * status it failed with: the room's refusal (its HTTP status or close code), or 502 when the room closed without one
-   * or could not be opened. */
-  const startServing = (id: string, repo: string, link: KeptLink): Promise<"ready" | "late" | "replaced" | number> => {
+   * keeps trying, shown as reconnecting, unless `giveUpLate`: then it stops), "replaced" when a stop or another serving
+   * took over on the way, or the status it failed with: the room's refusal (its HTTP status or close code), or 502 when
+   * the room closed without one or could not be opened. */
+  const startServing = (id: string, repo: string, link: KeptLink, giveUpLate = false): Promise<"ready" | "late" | "replaced" | number> => {
     stopServing();
     const mine = run;
     let failed: number | undefined;
@@ -131,7 +131,10 @@ export function createPreviewControl(ports: PreviewSharePorts) {
       });
       if (mine !== run) { opened.close(); return failed ?? "replaced"; }
       serving = opened;
-      return opened.late ? "late" as const : "ready" as const;
+      if (!opened.late) return "ready" as const;
+      // Stopped here, while this serving is surely the current one.
+      if (giveUpLate) stopServing();
+      return "late" as const;
     })().catch(() => (mine === run ? 502 : failed ?? "replaced"));
   };
 
@@ -170,8 +173,9 @@ export function createPreviewControl(ports: PreviewSharePorts) {
         if (mine !== run || shown !== id) { if (shown === id && me === starts) set({ on: false }); return undefined; }
         held.set(id, link);
         writeKept((links) => { links[id] = link; });
-        // The link shows (and is copied) once this tab serves it, so whoever opens it at once finds it running.
-        const served = await startServing(id, at.repo, link);
+        // The link shows (and is copied) once this tab serves it, so whoever opens it at once finds it running; a room
+        // still not open after the wait is given up, so a link nobody can open yet is never given out.
+        const served = await startServing(id, at.repo, link, true);
         // Another project opened meanwhile: its own state stands (the link is kept for when this one shows again).
         if (shown !== id) return undefined;
         // Stopped, refused, closed or served again by a newer sync meanwhile: what that left stands, and only a link it
@@ -183,10 +187,7 @@ export function createPreviewControl(ports: PreviewSharePorts) {
           // the `starting` set above, which may still stand).
           const left = state as PreviewState;
           if (left.on) return left.stopping ? undefined : left.link;
-          // A room still not open after the wait: this tab stops trying, so a link nobody can open yet is never given
-          // out, and the row says it could not be made (504, a connection problem).
-          if (served === "late") stopServing();
-          // A room closed before it was ready: the link nobody was given is not kept for a later sync to show, and the
+          // A room closed before it was ready (or still not open after the wait, 504 below: a connection problem): the link nobody was given is not kept for a later sync to show, and the
           // server is told it is off now (a try only: with the link dropped from this browser, it cannot be turned off later).
           if (kept(id)?.token === link.token) { drop(id); void off(at.repo, link).catch(() => undefined); }
           set({ on: false });
