@@ -25,7 +25,7 @@ const postAllowlist: AllowlistEntry[] = [
   { file: "src/page-builder/audio-prepare.worker.ts", match: "self", reason: AUDIO_SIDE, count: 2 },
   { file: RUNTIME, match: "frame.contentWindow", reason: "The runtime sizes and requests its isolated measuring child; preview-wire.test.ts pins the child request shape." },
   { file: RUNTIME, match: "parent", reason: "The runtime's posts (emit and ready) are the frame side; preview-wire.test.ts pins their types and shapes.", count: 2 },
-  { file: "src/preview-visit.ts", match: "port", reason: "A preview link's visitor page answers its own service worker on the MessageChannel port each file request carries (slice 35), not the preview frame." },
+  { file: "src/preview-visit.ts", match: "port", count: 2, reason: "A preview link's visitor page answers its own service worker on the MessageChannel port each file request (slice 35) and each question of how the page is (TOOLS-468) carries, not the preview frame." },
 ];
 const listenerAllowlist: AllowlistEntry[] = [
   { file: "src/agent-transport.ts", match: "source", reason: "Pinned agent relay WebSocket, not a preview frame; transport tests prove socket, workspace, tab and generation checks." },
