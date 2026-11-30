@@ -1160,7 +1160,8 @@ for (const delayedRestore of [false, true]) test(`Ask agent history stays in thi
     await expect(heading).toBeVisible({ timeout: 30_000 });
     await expectHistoryPins(page, "history", 0);
     // The hero image above the second card's sentence arrives late, as on a busy machine: here a second
-    // after the pins show, or the moment the pointer comes to a pin, the worst time (TOOLS-505).
+    // after the pins show, or the moment the pointer comes to a pin. That moment is the worst case, chosen
+    // so a click that does not wait for the pin to stay put fails every time rather than now and then (TOOLS-505).
     let showImage = () => {};
     const imageHeld = new Promise<void>(resolve => { showImage = resolve; });
     await page.route("**/api/blob?*type=svg*", async route => { await imageHeld; await route.continue(); });

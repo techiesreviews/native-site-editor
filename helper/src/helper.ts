@@ -66,7 +66,7 @@ interface Work {
   busy: number;
   idle?: ReturnType<typeof setTimeout>;
   /** The approval the pin is asked for now: its question, and its answer's resolver. */
-  approval?: { question: string; settle(answer: string | undefined): void };
+  approval?: { question: string; settle(answer: string | undefined): void; answered?: boolean };
   approvals: Promise<unknown>;
   closed: boolean;
 }
@@ -279,13 +279,16 @@ export async function runHelper(options: HelperOptions): Promise<HelperEnd> {
     const known = heard.get(request.id), users = userMessages(request);
     heard.set(request.id, Math.max(known ?? 0, users));
     if (known !== undefined && users <= known) return;
-    const answer = job?.approval && answerTo(request, job.approval.question);
-    if (job?.approval && answer !== undefined) {
-      const { settle } = job.approval;
+    // An approval whose plain answer is being read is answered: a message meanwhile is a follow-up, not part of it.
+    const approval = job?.approval && !job.approval.answered ? job.approval : undefined;
+    const answer = approval && answerTo(request, approval.question);
+    if (job && approval && answer !== undefined) {
+      const { settle } = approval;
       // A plain yes or no is the helper's: read as the agent's before the agent hears it, so the agent's own reply
       // right after it is kept (one sent before that read would be refused as not having read the user, TOOLS-505).
       // The approval settles only if it is still this one (its time ran out, or the agent closed, meanwhile).
       if (approves(answer) || refuses(answer)) {
+        approval.answered = true;
         void call("get_selection", { request: request.id, agent: job.name }).catch(() => {})
           .finally(() => { if (job.approval?.settle === settle) settle(answer); });
         return;
