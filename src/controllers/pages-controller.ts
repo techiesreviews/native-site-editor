@@ -29,6 +29,11 @@ export function createPagesController(ports: PagesPorts, state = createPagesStat
     const route = ports.routeForPath(file);
     if (!ports.site() || !route) return "This page has no URL in the site.";
     const since = ports.edits.stamp();
+    // Another page's text comes with the site index: a rename right after the editor opened waits for it
+    // rather than finding the page unread (TOOLS-505).
+    const indexed = await ports.ensureIndex();
+    if (!since.holds()) return "The repository changed meanwhile. Try again.";
+    if (indexed) return indexed;
     const error = await ports.writeMeta(file, "title", title, false);
     if (error) return error;
     // The metadata write legitimately rebuilds the site; guard workspace and target URL.

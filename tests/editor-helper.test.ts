@@ -530,7 +530,13 @@ test("a plain yes on the pin allows the tool once, is read as the agent's, and s
       fakes[0].seen.outcomes.push(await turn.ask({ title: "npm install", kind: "execute" }));
       await turn.call("reply_to_request", { request: turn.request, status: "done", message: "Installed." });
     };
-    const running = runHelper({ url: `${origin}/mcp`, token, fetch: workerFetch(worker), waitSeconds: 0, pollMs: 20, signal: quit.signal,
+    // The helper's reads are slow, as on a busy machine: the agent may hear the yes only once the helper read it (TOOLS-505).
+    const base = workerFetch(worker);
+    const slowReads = async (input: string | URL | Request, init?: RequestInit) => {
+      if (typeof init?.body === "string" && init.body.includes("\"get_selection\"")) await new Promise(resolve => setTimeout(resolve, 300));
+      return base(input, init);
+    };
+    const running = runHelper({ url: `${origin}/mcp`, token, fetch: slowReads, waitSeconds: 0, pollMs: 20, signal: quit.signal,
       launch: () => { const fake = fakeAgent(worker, script); fakes.push(fake); return fake.agent; } });
     add("req-yes", "Install it");
     await until("the approval question", () => said(pin("req-yes")) === "Allow npm install?");

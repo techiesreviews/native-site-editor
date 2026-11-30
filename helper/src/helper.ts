@@ -281,11 +281,17 @@ export async function runHelper(options: HelperOptions): Promise<HelperEnd> {
     if (known !== undefined && users <= known) return;
     const answer = job?.approval && answerTo(request, job.approval.question);
     if (job?.approval && answer !== undefined) {
-      const plain = approves(answer) || refuses(answer);
-      job.approval.settle(answer);
-      // A plain yes or no is the helper's: read as the agent's, so the agent's own reply is not held up by it.
+      const { settle } = job.approval;
+      // A plain yes or no is the helper's: read as the agent's before the agent hears it, so the agent's own reply
+      // right after it is kept (one sent before that read would be refused as not having read the user, TOOLS-505).
+      // The approval settles only if it is still this one (its time ran out, or the agent closed, meanwhile).
+      if (approves(answer) || refuses(answer)) {
+        void call("get_selection", { request: request.id, agent: job.name }).catch(() => {})
+          .finally(() => { if (job.approval?.settle === settle) settle(answer); });
+        return;
+      }
       // Anything more ("no, but make it blue") also goes to the agent, as a follow-up.
-      if (plain) { void call("get_selection", { request: request.id, agent: job.name }).catch(() => {}); return; }
+      settle(answer);
     }
     if (job) { log(`${request.id} goes back to ${job.name}.`); turn(job, followUpPrompt(job.name, request.id)); return; }
     // A message on a pin waiting its turn: its agent reads the whole thread when it starts.
