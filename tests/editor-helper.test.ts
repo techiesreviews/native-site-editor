@@ -551,6 +551,45 @@ test("a plain yes on the pin allows the tool once, is read as the agent's, and s
   } finally { quit.abort(); await worker.dispose(); }
 });
 
+test("a message sent while the helper reads a plain yes keeps the yes and reaches the agent as a follow-up", async () => {
+  const { worker, github } = await startWorker();
+  const quit = new AbortController();
+  try {
+    const { connect, add, answer, pin } = await site(worker, github);
+    const { token } = await connect(), fakes: ReturnType<typeof fakeAgent>[] = [], lines: string[] = [];
+    const script = async (turn: Turn) => {
+      if (/^The user added/.test(turn.text)) { await turn.call("get_selection", { request: turn.request }); await turn.call("reply_to_request", { request: turn.request, status: "done", message: "Tests ran." }); return; }
+      fakes[0].seen.outcomes.push(await turn.ask({ title: "npm install", kind: "execute" }));
+      await turn.call("reply_to_request", { request: turn.request, status: "done", message: "Installed." });
+    };
+    // The helper's read of the yes waits until the second message was heard, the window where it once joined the two
+    // into one answer that was not a yes (TOOLS-505).
+    let heard = () => {}, answered = false, reading = false;
+    const second = new Promise<void>(resolve => { heard = resolve; });
+    const base = workerFetch(worker);
+    const heldReads = async (input: string | URL | Request, init?: RequestInit) => {
+      if (answered && !reading && typeof init?.body === "string" && init.body.includes("\"get_selection\"")) { reading = true; await second; }
+      return base(input, init);
+    };
+    const running = runHelper({ url: `${origin}/mcp`, token, fetch: heldReads, waitSeconds: 0, pollMs: 20, signal: quit.signal,
+      launch: () => { const fake = fakeAgent(worker, script); fakes.push(fake); return fake.agent; }, log: line => lines.push(line) });
+    add("req-more", "Install it");
+    await until("the approval question", () => said(pin("req-more")) === "Allow npm install?");
+    answered = true;
+    answer("req-more", "yes");
+    await until("the helper reading the yes", () => reading);
+    answer("req-more", "and run the tests");
+    await until("the second message heard", () => lines.some(line => /^req-more goes back to/.test(line)));
+    heard();
+    await until("the follow-up reply", () => said(pin("req-more")) === "Tests ran." && pin("req-more").state === "done");
+    assert.deepEqual(fakes[0].seen.outcomes, [{ outcome: "selected", optionId: "yes" }]);
+    assert.equal(fakes[0].seen.prompts.length, 2);
+    assert.match(fakes[0].seen.prompts[1], /The user added to request req-more/);
+    quit.abort();
+    await running;
+  } finally { quit.abort(); await worker.dispose(); }
+});
+
 test("pins a failed wait took come back: the first wait and the one after \"did not answer\" list them all", async () => {
   const { worker, github } = await startWorker();
   const quit = new AbortController();
