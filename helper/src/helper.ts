@@ -89,6 +89,14 @@ const said = (error: unknown) => error instanceof Error ? error.message : String
 const STOPPED = /stopped you/;
 /** How many of the user's messages a request carries: one more than the helper heard is something new. */
 const userMessages = (request: Request) => (request.thread ?? []).filter(item => item.from === "user").length;
+/** The pin a get_selection read returned, if the read worked and is that pin. */
+const readRequest = (read: { error: boolean; text: string }, id: string) => {
+  if (read.error) return undefined;
+  try {
+    const request = JSON.parse(read.text) as Request;
+    return request.id === id ? request : undefined;
+  } catch { return undefined; }
+};
 const textOf = (result: unknown) => {
   const content = (result as { content?: { type?: string; text?: string }[] }).content ?? [];
   return content.find(item => item.type === "text")?.text ?? "";
@@ -293,8 +301,13 @@ export async function runHelper(options: HelperOptions): Promise<HelperEnd> {
       // The approval settles only if it is still this one (the agent closed meanwhile).
       if (approves(answer) || refuses(answer)) {
         approval.hold();
-        void call("get_selection", { request: request.id, agent: job.name }).catch(() => {})
-          .finally(() => { if (job.approval?.settle === settle) settle(answer); });
+        void call("get_selection", { request: request.id, agent: job.name }).then(read => readRequest(read, request.id), () => undefined)
+          .then(read => {
+            if (job.approval?.settle === settle) settle(answer);
+            // A message that came in before the read was read with it, so no later wait brings it: it goes to the
+            // agent from here, as a follow-up (one a wait brought meanwhile is not sent twice).
+            if (read && !job.closed && userMessages(read) > users) dispatch(read);
+          });
         return;
       }
       // Anything more ("no, but make it blue") also goes to the agent, as a follow-up.
