@@ -6,7 +6,7 @@ import { markTile, shareRow, type RowDot, type RowView } from "./share-row";
 /** The preview control the row drives (src/preview-control.ts `createPreviewControl`). */
 export interface PreviewControlPort {
   state(): PreviewState;
-  /** Which project and branch the state is about (opaque); none while no site is shown. */
+  /** Which sign-in, project and branch the state is about (opaque); none while no site is shown. */
   shown(): string | undefined;
   /** Whether a site is shown to share (or a link is on): the row is pressable only then. */
   available(): boolean;

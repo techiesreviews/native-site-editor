@@ -383,7 +383,8 @@ test("with the link open in two running tabs, while one tab's connection is down
   expect(said.find((state) => state?.ready === false)).toMatchObject({ open: false });
   const site = here.frames().find((frame) => frame.url().includes("/site/"))!;
   expect(await site.evaluate(async () => (await fetch("/asked-while-the-other-is-down.txt")).status)).toBe(404);
-  // A file the dropped tab's own frame asks for comes from the other tab at once: a 404, not a 504 after the wait.
+  // A file the dropped tab's own frame asks for gets a quick 404 from the other tab, not a 504 after the wait. A ready
+  // other tab is asked first with or without the fix; the `open: false` check above is the one that pins it.
   const awaySite = away.frames().find((frame) => frame.url().includes("/site/"))!;
   const asked = Date.now();
   expect(await awaySite.evaluate(async () => (await fetch("/asked-from-the-dropped-tab.txt")).status)).toBe(404);
