@@ -149,10 +149,11 @@ async function run(base: string, token: string, rawKey: string) {
     // With the link open in more than one tab, the service worker asks each how it is and takes files from one that
     // can answer: in its room with a tab of Lex's to ask, and the one whose frame is on the way to the page asked for.
     // `loading`: the addresses of this page's frames still loading their first page, so a new frame's page comes from
-    // the tab that holds it.
+    // the tab that holds it. While its connection is down it is not `open` either, so a tab that missed the question
+    // (counted as open) is asked before it, even for its own frame's files; a lone tab is asked all the same.
     if (data?.type === "preview-state") {
       const loading = [frame, drawing].filter((made): made is HTMLIFrameElement => made !== undefined && unloaded.has(made)).map((made) => made.src);
-      port.postMessage({ ready: Boolean(room && serving && !down), open: Boolean(room), leaving: Boolean(frame && isLeaving(frame)), loading });
+      port.postMessage({ ready: Boolean(room && serving && !down), open: Boolean(room && !down), leaving: Boolean(frame && isLeaving(frame)), loading });
       return;
     }
     if (data?.type !== "preview-get" || typeof data.path !== "string") return;

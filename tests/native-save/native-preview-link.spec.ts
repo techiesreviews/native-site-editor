@@ -377,8 +377,17 @@ test("with the link open in two running tabs, while one tab's connection is down
   // The first tab says it cannot ask Lex's tab now, and a file neither tab asked for before comes from the second (a
   // 404 here, not the 504 of an ask that waited in vain).
   await expect.poll(async () => (await pageStates(customers)).map((state) => state?.ready).sort()).toEqual([false, true]);
+  // It does not count as in its room either, so it is not the one asked for its own frame's files while another tab
+  // may be there, even one that missed the service worker's question.
+  const said = (await pageStates(customers)) as ({ ready?: boolean; open?: boolean } | undefined)[];
+  expect(said.find((state) => state?.ready === false)).toMatchObject({ open: false });
   const site = here.frames().find((frame) => frame.url().includes("/site/"))!;
   expect(await site.evaluate(async () => (await fetch("/asked-while-the-other-is-down.txt")).status)).toBe(404);
+  // A file the dropped tab's own frame asks for comes from the other tab at once: a 404, not a 504 after the wait.
+  const awaySite = away.frames().find((frame) => frame.url().includes("/site/"))!;
+  const asked = Date.now();
+  expect(await awaySite.evaluate(async () => (await fetch("/asked-from-the-dropped-tab.txt")).status)).toBe(404);
+  expect(Date.now() - asked).toBeLessThan(5_000);
 
   await customers.close();
   expect(pageErrors).toEqual([]);

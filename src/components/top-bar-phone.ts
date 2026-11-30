@@ -126,13 +126,13 @@ export function mountTopBarPhone(ports: TopBarPhonePorts) {
   };
   const projectMenu = () => find<HTMLButtonElement>(".repository-menu__trigger")?.click();
 
-  function rowButton(draw: Draw, label: string, run: () => void, end?: Node | string) {
+  function rowButton(draw: Draw, label: string, run: () => void, end?: string) {
     const row = node("button", "top-bar-menu__row");
     row.type = "button";
     row.append(picture(draw), node("span", "top-bar-menu__label", label));
     const tail = node("span", "top-bar-menu__end");
     tail.setAttribute("aria-hidden", "true");
-    if (end) tail.append(end);
+    if (end) tail.append(node("span", "top-bar-menu__value", end));
     tail.append(icon("caret-right", 16));
     row.append(tail);
     row.addEventListener("click", run);
