@@ -551,46 +551,55 @@ test("a plain yes on the pin allows the tool once, is read as the agent's, and s
   } finally { quit.abort(); await worker.dispose(); }
 });
 
-test("a message sent while the helper reads a plain yes keeps the yes and reaches the agent as a follow-up", async () => {
-  const { worker, github } = await startWorker();
-  const quit = new AbortController();
-  try {
-    const { connect, add, answer, pin } = await site(worker, github);
-    const { token } = await connect(), fakes: ReturnType<typeof fakeAgent>[] = [], lines: string[] = [];
-    const script = async (turn: Turn) => {
-      if (/^The user added/.test(turn.text)) { await turn.call("get_selection", { request: turn.request }); await turn.call("reply_to_request", { request: turn.request, status: "done", message: "Tests ran." }); return; }
-      fakes[0].seen.outcomes.push(await turn.ask({ title: "npm install", kind: "execute" }));
-      await turn.call("reply_to_request", { request: turn.request, status: "done", message: "Installed." });
-    };
-    // The helper's read of the yes waits until the second message was heard, the window where it once joined the two
-    // into one answer that was not a yes (TOOLS-505).
-    let heard = () => {}, answered = false, reading = false;
-    const second = new Promise<void>(resolve => { heard = resolve; });
-    const base = workerFetch(worker);
-    const heldReads = async (input: string | URL | Request, init?: RequestInit) => {
-      if (answered && !reading && typeof init?.body === "string" && init.body.includes("\"get_selection\"")) { reading = true; await second; }
-      return base(input, init);
-    };
-    // The approval's time is short: a yes given in time is kept however long its read takes.
-    const running = runHelper({ url: `${origin}/mcp`, token, fetch: heldReads, waitSeconds: 0, pollMs: 20, approvalMs: 2000, signal: quit.signal,
-      launch: () => { const fake = fakeAgent(worker, script); fakes.push(fake); return fake.agent; }, log: line => lines.push(line) });
-    add("req-more", "Install it");
-    await until("the approval question", () => said(pin("req-more")) === "Allow npm install?");
-    answered = true;
-    answer("req-more", "yes");
-    await until("the helper reading the yes", () => reading);
-    answer("req-more", "and run the tests");
-    await until("the second message heard", () => lines.some(line => /^req-more goes back to/.test(line)));
-    // fixed-wait: The read outlasts the approval's time.
-    await new Promise(resolve => setTimeout(resolve, 2500));
-    heard();
-    await until("the follow-up reply", () => said(pin("req-more")) === "Tests ran." && pin("req-more").state === "done");
-    assert.deepEqual(fakes[0].seen.outcomes, [{ outcome: "selected", optionId: "yes" }]);
-    assert.equal(fakes[0].seen.prompts.length, 2);
-    assert.match(fakes[0].seen.prompts[1], /The user added to request req-more/);
-    quit.abort();
-    await running;
-  } finally { quit.abort(); await worker.dispose(); }
+test("a message sent while the helper reads a plain yes keeps the yes and reaches the agent once, as a follow-up", async () => {
+  // The message is heard by the helper's next wait before the read ends, or only by the read itself (the waits are
+  // held, and the agent's reply ends the pin before they run again).
+  for (const order of ["wait first", "read first"] as const) {
+    const { worker, github } = await startWorker();
+    const quit = new AbortController();
+    try {
+      const { connect, add, answer, pin } = await site(worker, github);
+      const { token } = await connect(), fakes: ReturnType<typeof fakeAgent>[] = [], lines: string[] = [];
+      const script = async (turn: Turn) => {
+        if (/^The user added/.test(turn.text)) { await turn.call("get_selection", { request: turn.request }); await turn.call("reply_to_request", { request: turn.request, status: "done", message: "Tests ran." }); return; }
+        fakes[0].seen.outcomes.push(await turn.ask({ title: "npm install", kind: "execute" }));
+        await turn.call("reply_to_request", { request: turn.request, status: "done", message: "Installed." });
+      };
+      // The helper's read of the yes is held: the window where it once joined the two messages into one answer that
+      // was not a yes, or read the second one as the agent's so no wait brought it again (TOOLS-505).
+      let endRead = () => {}, endWaits = () => {}, answered = false, reading = false, holdWaits = false, waitHeld = false;
+      const read = new Promise<void>(resolve => { endRead = resolve; });
+      const waits = new Promise<void>(resolve => { endWaits = resolve; });
+      const base = workerFetch(worker);
+      const held = async (input: string | URL | Request, init?: RequestInit) => {
+        const body = typeof init?.body === "string" ? init.body : "";
+        if (answered && !reading && body.includes("\"get_selection\"")) { reading = true; await read; }
+        if (holdWaits && body.includes("\"wait_for_requests\"")) { waitHeld = true; await waits; }
+        return base(input, init);
+      };
+      // The approval's time is short: a yes given in time is kept however long its read takes.
+      const running = runHelper({ url: `${origin}/mcp`, token, fetch: held, waitSeconds: 0, pollMs: 20, approvalMs: 2000, signal: quit.signal,
+        launch: () => { const fake = fakeAgent(worker, script); fakes.push(fake); return fake.agent; }, log: line => lines.push(line) });
+      add("req-more", "Install it");
+      await until("the approval question", () => said(pin("req-more")) === "Allow npm install?");
+      answered = true;
+      answer("req-more", "yes");
+      await until("the helper reading the yes", () => reading);
+      if (order === "read first") { holdWaits = true; await until("the helper's waits held", () => waitHeld); }
+      answer("req-more", "and run the tests");
+      if (order === "wait first") await until("the second message heard", () => lines.some(line => /^req-more goes back to/.test(line)));
+      // fixed-wait: The read outlasts the approval's time.
+      await new Promise(resolve => setTimeout(resolve, 2500));
+      endRead();
+      await until(`the follow-up reply (${order})`, () => said(pin("req-more")) === "Tests ran." && pin("req-more").state === "done");
+      endWaits();
+      assert.deepEqual(fakes[0].seen.outcomes, [{ outcome: "selected", optionId: "yes" }], order);
+      assert.equal(fakes[0].seen.prompts.length, 2, order);
+      assert.match(fakes[0].seen.prompts[1], /The user added to request req-more/);
+      quit.abort();
+      await running;
+    } finally { quit.abort(); await worker.dispose(); }
+  }
 });
 
 test("pins a failed wait took come back: the first wait and the one after \"did not answer\" list them all", async () => {
