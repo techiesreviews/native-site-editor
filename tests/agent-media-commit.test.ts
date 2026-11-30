@@ -3,6 +3,9 @@ import { test, type TestContext } from "node:test";
 import { agentCommandSignals } from "../src/agent-tools";
 import { forEachAwait, type AwaitRace } from "./support/await-race";
 import { applyAgentMedia } from "../src/agent-media-actions";
+import { discardPlan, keptChanges, undoState } from "../src/agent-changes";
+import { createGuardedEdits } from "../src/guarded-edit";
+import { createMemoryWorkspace } from "./fakes/memory-workspace";
 import type { AgentCommand } from "../shared/agent";
 import { indexedDbAgentRecords } from "../src/agent-records";
 import { DraftStore, draftDatabaseName, indexedDbDrafts, type DraftScope, type SavedDraft } from "../src/drafts";
@@ -10,6 +13,7 @@ import { mediaDraftTransaction, type MediaDraftHost } from "../src/page-builder/
 import { applyMediaWorkspaceBatch, type MediaWorkspaceContext, type MediaWorkspaceBatch } from "../src/page-builder/media-workspace";
 import { indexedDbUploadBytes, uploadKey, gitBlobSha, sweepUploads } from "../src/uploads";
 import { fakeIndexedDB } from "./support/fake-agent-indexeddb";
+import { liveAuthor, type LiveAuthor } from "../src/live-author";
 
 const partial = <T>(value: Partial<T>): T => value as T;
 const storage = () => {
@@ -87,7 +91,7 @@ async function setup(t: TestContext, extraMedia: string[] = [], race?: AwaitRace
   const scope: DraftScope = { account: `media-${++sequence}`, repoId: 1, repo: "lex/site", branch: "main" };
   const db = indexedDbDrafts(draftDatabaseName, factory);
   const store = new DraftStore(storage(), { ...db, write: changes => { writes++; return db.write(changes); } });
-  await store.load(scope.account);
+  await store.load(scope.account, () => import("../src/drafts-recovery.ts"));
   const bytes = indexedDbUploadBytes();
   const observedBytes = { ...bytes, put: async (key: string, blob: Blob) => { stages++; await bytes.put(key, blob); events.push("bytes durable"); },
     delete: async (key: string) => { byteDeletes++; await bytes.delete(key); } };
@@ -139,7 +143,7 @@ test("agent bytes complete before one records transaction, then publish without 
   assert.deepEqual(receipt?.outcome, outcome);
   assert.ok(!receipt!.payloadIdentity.includes("WEBVTT"));
   const loaded = new DraftStore(storage(), indexedDbDrafts(draftDatabaseName, f.drafts.factory));
-  await loaded.load(f.scope.account);
+  await loaded.load(f.scope.account, () => import("../src/drafts-recovery.ts"));
   assert.equal(loaded.list(f.scope).length, 3);
   const upload = loaded.list(f.scope).find(draft => draft.upload)!;
   assert.ok(await indexedDbUploadBytes().get(uploadKey(f.scope, upload.sourceSha!)));
@@ -335,7 +339,7 @@ test("a page draft another tab persisted after this tab read it refuses removal 
   const f = await setup(t, ["media/unused.png"]);
   // Another tab adds a use of the picture; this tab's memory has not heard (its notification is delayed).
   const other = new DraftStore(storage(), indexedDbDrafts(draftDatabaseName, f.drafts.factory));
-  await other.load(f.scope.account);
+  await other.load(f.scope.account, () => import("../src/drafts-recovery.ts"));
   assert.ok(other.save({ ...f.scope, version: 1, path: "index.html", baseSha: "a".repeat(40), original: f.model(),
     content: `${f.model()}<img src="media/unused.png">`, updatedAt: Date.now() }));
   await other.flush();
@@ -401,4 +405,47 @@ test("abort at every real media preparation, upload and commit await cancels wit
   assert.ok(count >= 12, `covered ${count} media awaits`);
   t.diagnostic(`Raced ${count} real media awaits: ${cancelled} cancelled, ${applied} applied.`);
   assert.ok(cancelled > 0); assert.ok(applied > 0, "commit can win first; cancellation never undoes it");
+});
+
+test("a Media change is kept for its undo (ticket am-15): every file it wrote goes back whole", async t => {
+  const f = await setup(t);
+  await f.run();
+  const [change] = keptChanges(f.scope, ["operation"]);
+  assert.equal(change?.grant, "grant");
+  const written = f.store.list(f.scope).map(draft => draft.path).sort();
+  assert.equal(written.length, 3);
+  assert.deepEqual([...change.after.keys()].sort(), written);
+  const drafts = (path: string) => f.store.get(f.scope, path);
+  assert.equal(undoState(f.scope, ["operation"], drafts, "grant"), "ready");
+  // Its undo: the three drafts it wrote go (none before it), the page open stays.
+  const reads = { source: () => undefined, exists: () => true, template: () => undefined, site: () => ({ routes: { "/": "index.html" }, components: {} }) };
+  const plan = discardPlan([change], reads, drafts, "index.html");
+  assert.ok("restore" in plan);
+  assert.deepEqual([...plan.restore!].sort(), written.map(path => [path, undefined]));
+  assert.equal(plan.open, "index.html");
+  // Once they are as before it, it reads undone.
+  assert.equal(undoState(f.scope, ["operation"], () => undefined, "grant"), "undone");
+  // Through the guarded commit (the memory workspace holding the drafts it left): all three go, as one step.
+  // No page open: a mounted model would hold the branch's text, not the drafts put in.
+  const m = createMemoryWorkspace({ branch: { "index.html": '<video src="media/film.mp4"></video>' }, site: { routes: { "/": "index.html" }, components: {} } });
+  for (const path of written) m.putDraft(f.store.get(f.scope, path)!);
+  const edits = createGuardedEdits(m.workspace);
+  assert.deepEqual(await edits.run(r => discardPlan([change], r, path => m.draft(path), undefined)), { ok: true, status: "applied" });
+  assert.deepEqual(written.map(path => m.draft(path)), [undefined, undefined, undefined]);
+  assert.equal(m.workspace.source("index.html"), '<video src="media/film.mp4"></video>');
+  assert.deepEqual(m.steps(), ["operation"]);
+});
+
+test("an agent's Media change to the open page is written as the agent's, so a shared copy takes it under its name (am-25)", async t => {
+  const f = await setup(t);
+  const authors: (LiveAuthor | undefined)[] = [];
+  const prepare = f.host.prepareSources.bind(f.host);
+  f.host.prepareSources = edits => {
+    const sources = prepare(edits);
+    return { ...sources, apply: () => { authors.push(liveAuthor()); return sources.apply(); } };
+  };
+  await f.run();
+  assert.match(f.model(), /track/);
+  assert.deepEqual(authors, [{ grant: "grant", name: "" }]);
+  assert.equal(liveAuthor(), undefined, "only while it is written");
 });

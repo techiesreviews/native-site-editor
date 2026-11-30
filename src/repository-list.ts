@@ -8,14 +8,17 @@ import type { Repository } from "../shared/types";
 import type { AppStore } from "./app-store";
 import { forgetSignedIn } from "./auto-signin";
 import { forgetBootMemory } from "./boot-memory";
-import { planRepositoryOpen, type createBootController } from "./controllers/boot-controller";
+import { planRepositoryOpen, type createBootController, type Listed } from "./controllers/boot-controller";
 import type { createSetupHost } from "./setup-host";
 import { clearWizard, readWizard } from "./setup-wizard";
-import { button, node } from "./ui/dom";
-import type { SessionStamp } from "./workspace-session";
+import { node } from "./ui/dom";
+import { sameRepository, type SessionStamp } from "./workspace-session";
 import { readWorkspace, readWorkspaceUrl, type WorkspaceLocation } from "./workspace-state";
+import { forgetWarmCopy, withinWait, type SignedOut, type WarmCopy } from "./warm-copy";
 
 type Setup = ReturnType<typeof createSetupHost>;
+/** A repeat visit's kept copy (src/warm-copy.ts), shown before `listing` (the session's listing; undefined: read it) answers. */
+export interface WarmOpen { copy: WarmCopy; listing: Promise<Listed | undefined> }
 type Box = Pick<HTMLElement, "replaceChildren">;
 
 export interface RepositoryListPorts {
@@ -28,7 +31,7 @@ export interface RepositoryListPorts {
   setupEntry: Pick<Setup["setupEntry"], "dismissed" | "open" | "active">;
   setupController: Pick<Setup["setupController"], "start">;
   // Host state from here to siteActions: read (the repositories and the file selection counter written) at call time.
-  readonly boot: Pick<ReturnType<typeof createBootController>, "loading" | "ready" | "failed" | "listed" | "fetchList" | "refreshPending" | "takeRefresh" | "recover">;
+  readonly boot: Pick<ReturnType<typeof createBootController>, "loading" | "ready" | "failed" | "listed" | "fetchList" | "readList" | "adoptOnboarding" | "refreshPending" | "takeRefresh" | "recover">;
   readonly user: { login: string } | null | undefined;
   repositories: Repository[];
   fileGeneration: number;
@@ -40,26 +43,29 @@ export interface RepositoryListPorts {
   readonly repositoryMenu: { setRepository(repo?: Repository): void; setRepositories(list: Repository[], message?: string): void } | undefined;
   readonly siteActions: { revalidate(): void } | undefined;
   nextLoad(): SessionStamp;
-  chooseRepository(resume?: WorkspaceLocation): Promise<void>;
-  storage: (kind: "local" | "session") => Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  stopProjectMemory(): void;
+  chooseRepository(resume?: WorkspaceLocation, warm?: WarmCopy): Promise<void>;
+  storage: (kind: "local" | "session") => Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
   options: (select: HTMLSelectElement, values: { value: string; label: string }[]) => void;
   status: (message: string) => void;
   clearError: () => void;
   errorMessage: (error: unknown) => void;
   announce(text: string): void;
   setCurrentPage(path?: string): void;
-  openExplorer: () => void;
   removeFinishStarter(): void;
-  showGetStarted(): Promise<void>;
   knownRepositories(): number[] | undefined;
   rememberRepositories(list: Repository[]): void;
+  showProjects(list?: Repository[], message?: string, failed?: boolean): void;
 }
 
 export function createRepositoryList(ports: RepositoryListPorts) {
   // Host services that live as long as the page (consts in the host).
   const { appStore, repositoryIndex, mediaHistoryHome, cleanSources, workspaceBoot, setup, setupEntry, setupController, storage, options, status, clearError, errorMessage } = ports;
 
-  async function loadRepositories(prefetched?: Repository[], hooks?: { onStarted(at: SessionStamp): void }) {
+  // Listings begun: a kept copy's listing installs only while no newer one began.
+  let listings = 0;
+  async function loadRepositories(prefetched?: Repository[], hooks?: { onStarted(at: SessionStamp): void; warm?: WarmOpen }) {
+    const listing = ++listings;
     ports.boot.loading();
     ports.removeFinishStarter();
     setup.waitingForRepositories = false;
@@ -85,6 +91,8 @@ export function createRepositoryList(ports: RepositoryListPorts) {
     );
     clearError();
     status("Loading selected repositories…");
+    ports.showProjects(undefined, "Checking GitHub…");
+    if (hooks?.warm) return openWarm(listing, hooks.warm);
     try {
       const result = prefetched ?? (await ports.boot.fetchList(ports.boot.refreshPending()));
       if (!at.holds()) return;
@@ -94,29 +102,18 @@ export function createRepositoryList(ports: RepositoryListPorts) {
       // Back from GitHub: the repositories this browser knew before leaving, not the session's (already after the install).
       const knownBefore = ports.boot.takeRefresh() ? ports.knownRepositories() ?? [] : undefined;
       ports.rememberRepositories(result);
+      ports.showProjects(result);
       const plan = planRepositoryOpen({
         list: ports.repositories,
         linked: readWorkspaceUrl(),
         hashPresent: Boolean(location.hash),
         knownBefore,
-        remembered: ports.user ? readWorkspace(ports.user.login) : undefined,
       });
       if (plan.kind === "empty") {
-        options(ports.repositorySelect, [
-          { value: "", label: "No selected repositories" },
-        ]);
-        if (setupEntry.dismissed()) void ports.showGetStarted().catch(errorMessage);
-        else {
-          // A new user: the Setup wizard, full screen, in place of Get started.
-          ports.content.replaceChildren(node("p", "empty-message", "Create your first site to get started."));
-          void setupEntry.open().catch(errorMessage);
-        }
+        if (knownBefore || readWizard(localStorage)) void setupEntry.open().catch(errorMessage);
         return;
       }
-      // A wizard that made a site and was interrupted: the checklist still follows it.
-      const unfinished = readWizard(localStorage)?.repo;
-      if (unfinished && ports.repositories.some((repo) => repo.id === unfinished.id)) setupController.start(unfinished.id);
-      if (!setupEntry.active()) clearWizard(localStorage);
+      resumeWizard();
       repositoryOptions();
       ports.repositorySelect.disabled = false;
       if (plan.kind === "invalid-link") {
@@ -140,21 +137,11 @@ export function createRepositoryList(ports: RepositoryListPorts) {
         await ports.chooseRepository(plan.resume);
         return;
       }
-      const panel = node("section", "welcome");
-      panel.append(
-        node("h1", "", "Open a project"),
-        node(
-          "p",
-          "intro",
-          "You’re connected to GitHub. Choose a repository to explore its pages and files.",
-        ),
-        button("Choose a project", ports.openExplorer, "button primary"),
-      );
-      ports.content.replaceChildren(panel);
-      status("Connected to GitHub. Choose a project to start.");
+      status("Choose a project to start.");
     } catch (error) {
       if (at.holds()) {
         ports.boot.failed();
+        ports.showProjects(undefined, "Can’t reach GitHub.", true);
         options(ports.repositorySelect, [
           { value: "", label: "Repositories unavailable" },
         ]);
@@ -173,6 +160,58 @@ export function createRepositoryList(ports: RepositoryListPorts) {
       }
     }
   }
+
+  // A wizard that made a site and was interrupted: the checklist still follows it.
+  function resumeWizard() {
+    const unfinished = readWizard(localStorage)?.repo;
+    if (unfinished && ports.repositories.some((repo) => repo.id === unfinished.id)) setupController.start(unfinished.id);
+    if (!setupEntry.active()) clearWizard(localStorage);
+  }
+  // The kept copy opens at once, its repository alone in the selector. The listing comes behind it: one that still
+  // has the repository as it was is installed; one without it opens the plain way, which says so, and one with it
+  // renamed, moved or otherwise changed opens it again the plain way; one that fails says so, the site staying open.
+  // A list installed meanwhile (Refresh, the menu's own read) stands instead, and the kept repository is checked
+  // against it the same way once the listing settles.
+  async function openWarm(listing: number, { copy, listing: listed }: WarmOpen) {
+    const kept = ports.repositories = [copy.repo];
+    repositoryOptions();
+    ports.repositorySelect.value = String(copy.repo.id);
+    const current = () => listing === listings;
+    // Whether `list` still has the kept repository as it was; if not, and it is still open, the plain way opens.
+    const holds = (list: Repository[]) => {
+      const repo = list.find((item) => item.id === copy.repo.id);
+      if (repo && keptAsIs(repo, copy.repo)) return true;
+      if (sameRepository({ repoId: appStore.repository.value?.id }, { repoId: copy.repo.id })) void loadRepositories(list);
+      return false;
+    };
+    const installedMeanwhile = () => ports.repositories !== kept;
+    void listed.then((answer) => answer ?? (current() ? ports.boot.readList(ports.boot.refreshPending()) : undefined)).then((answer) => {
+      if (!answer || !current()) return;
+      if (installedMeanwhile()) { holds(ports.repositories); return; }
+      // The latest listing: its hint is the one now, whichever way the site then opens.
+      ports.boot.adoptOnboarding(answer.onboarding);
+      const list = answer.repositories;
+      if (!holds(list)) return;
+      ports.repositories = list;
+      ports.boot.ready();
+      ports.repositoryMenu?.setRepositories(list);
+      ports.rememberRepositories(list);
+      resumeWizard();
+      repositoryOptions();
+      ports.repositorySelect.value = String(appStore.repository.value?.id ?? "");
+      ports.repositorySelect.disabled = false;
+    }).catch((error: unknown) => {
+      if (!current()) return;
+      if (installedMeanwhile()) { holds(ports.repositories); return; }
+      // The boot stays loading, not failed: opening the menu then lists the repositories, and nothing reopens the site.
+      ports.repositoryMenu?.setRepositories([], "Repositories could not be loaded. Use Reload to try again.");
+      errorMessage(error);
+    });
+    await ports.chooseRepository(readWorkspaceUrl() ?? (ports.user ? readWorkspace(ports.user.login) : undefined), copy);
+  }
+  const keptAsIs = (repo: Repository, kept: Repository) =>
+    repo.full_name === kept.full_name && repo.name === kept.name && repo.default_branch === kept.default_branch && repo.private === kept.private &&
+    repo.owner?.login === kept.owner?.login && repo.installation_id === kept.installation_id;
 
   function repositoryOptions() {
     options(ports.repositorySelect, [
@@ -243,7 +282,21 @@ export function createRepositoryList(ports: RepositoryListPorts) {
     }
   }
 
+  function forgetProjects(account: SignedOut) {
+    const login = account.login?.toLowerCase();
+    if (!account.all && !login) return;
+    if (account.all || login === ports.user?.login.toLowerCase()) ports.stopProjectMemory();
+    try {
+      const memory = storage("local"), prefix = "native-site-editor:projects:v1:";
+      for (let index = memory.length - 1; index >= 0; index--) {
+        const key = memory.key(index);
+        if (key?.startsWith(prefix) && (account.all || key === prefix + login)) memory.removeItem(key);
+      }
+    } catch { /* Storage disabled: no project memory can be kept. */ }
+  }
+
   async function disconnect() {
+    const login = ports.user?.login;
     cleanSources.clear();
     try {
       const response = await fetch("/auth/logout", { method: "POST" });
@@ -251,11 +304,16 @@ export function createRepositoryList(ports: RepositoryListPorts) {
       // 204: that was the last account on this browser, so nothing continues by itself next time.
       if (response.status === 204) forgetSignedIn(storage("local"));
       forgetBootMemory(storage("local"));
+      const account = { login, all: response.status === 204 };
+      forgetProjects(account);
+      // Gone before the page leaves: the next one on this browser sees none of this site. A storage that never
+      // answers holds the sign-out back no longer than the boot's own bound (other tabs heard it already).
+      await withinWait(forgetWarmCopy(undefined, account));
       location.assign("/");
     } catch (error) {
       errorMessage(error);
     }
   }
 
-  return { loadRepositories, repositoryOptions, refreshRepositoryList, switchAccount, disconnect };
+  return { loadRepositories, repositoryOptions, refreshRepositoryList, switchAccount, disconnect, forgetProjects };
 }

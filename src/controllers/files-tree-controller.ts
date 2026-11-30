@@ -5,11 +5,13 @@ import type { FileOperationsTreeState as TreeState } from "./file-operations-con
 import type { createFileRowActions, FileRowTarget } from "../components/file-row-actions";
 import type * as dom from "../ui/dom";
 import { reported } from "../ui/report-failure";
+import type { iconButton } from "../ui/icon-button/icon-button";
+import { textButtonClass } from "../ui/text-button/text-button-options";
 import type { setIcon } from "../icons";
 
 /** Getters read current host state; only folder UI and listing cache belong here. */
 export interface FilesTreePorts {
-  ui: Pick<typeof dom, "node" | "button"> & { setIcon: typeof setIcon };
+  ui: Pick<typeof dom, "node" | "button"> & { setIcon: typeof setIcon; iconButton: typeof iconButton };
   snapshot(): { entries: TreeEntry[]; tree?: TreeEntry[] } | undefined;
   repo(): { full_name: string } | undefined;
   openFile(): string | undefined;
@@ -33,24 +35,12 @@ export interface FilesTreePorts {
   create(path: string, opener: HTMLElement): void;
   actions(): ReturnType<typeof createFileRowActions> | undefined;
   visible(): boolean;
-  /** The header's count: the files on the branch with the drafts applied, when the whole tree is known. */
-  count?(files: number | undefined): void;
 }
 
 type FileTypeIcons = typeof import("../components/file-type-icons");
 
-/** The files the branch has with the drafts applied: its files less deleted ones, plus new and renamed ones. */
-export function fileCount(tree: TreeEntry[] | undefined, state: Pick<TreeState, "deleted" | "drafted">): number | undefined {
-  if (!tree) return undefined;
-  const branch = new Set(tree.filter((entry) => entry.type === "blob").map((entry) => entry.path));
-  let count = 0;
-  for (const path of branch) if (!state.deleted.has(path)) count++;
-  for (const path of new Set(state.drafted)) if (!branch.has(path)) count++;
-  return count;
-}
-
 export function createFilesTreeController(ports: FilesTreePorts) {
-  const { node, button, setIcon } = ports.ui;
+  const { node, button, setIcon, iconButton } = ports.ui;
   // Folders open in the file tree, by path, so drawing it again (a file
   // created or discarded, a save) keeps them open; and the folder listings
   // read, by tree sha.
@@ -153,7 +143,6 @@ export function createFilesTreeController(ports: FilesTreePorts) {
     const state = ports.state();
     drawnNewFiles = treeSignature(state);
     if (ports.visible()) warm();
-    ports.count?.(fileCount(snapshot.tree, state));
     const focused = document.activeElement instanceof HTMLElement && ports.root().contains(document.activeElement)
       ? document.activeElement.closest<HTMLElement>(".file-row")?.dataset.path
       : undefined;
@@ -320,18 +309,14 @@ export function createFilesTreeController(ports: FilesTreePorts) {
       line.style.setProperty("--depth", String(parentPath ? parentPath.split("/").length : 0));
       line.append(row);
       if (gone) {
-        const restore = button("Restore", () => void ports.restore({ path, name: entry.path, folder: directory, gone: true }), "file-restore");
+        const restore = button("Restore", () => void ports.restore({ path, name: entry.path, folder: directory, gone: true }), textButtonClass({ size: "compact", className: "file-restore" }));
         restore.setAttribute("aria-label", `Restore ${path}`);
         line.append(restore);
       }
       if (directory && !gone) {
-        const add = node("button", "file-add");
+        const add = iconButton(`New in ${path}`, null, { title: `New file or folder in ${path}`, className: "file-add", action: () => ports.create(path, add) });
         setIcon(add, "plus");
-        add.type = "button";
-        add.setAttribute("aria-label", `New in ${path}`);
-        add.title = `New file or folder in ${path}`;
         add.setAttribute("aria-haspopup", "dialog");
-        add.addEventListener("click", () => ports.create(path, add));
         line.append(add);
       }
       ports.actions()?.attach(row, line, { path, name: entry.path, folder: directory, gone: Boolean(gone) });

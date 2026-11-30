@@ -22,9 +22,8 @@
 // workspace port below is the editor's primitives; the commit's rules (branch
 // reads, drafts each side, history, the page reopened) live in this module.
 
-import type { AnnounceAs } from "./components/toast-rules";
 import type { NativeSite } from "../shared/native-project";
-import type { DraftScope } from "./drafts";
+import type { DraftScope, SavedDraft } from "./drafts";
 import type { DraftAccess, MovableFile } from "./file-changes";
 import { createCommit } from "./guarded-edit/commit";
 import type { ParkedStep } from "./guarded-edit/parked";
@@ -76,6 +75,11 @@ export interface Planned {
   /** `from` read through `r`; `to` must not exist. */
   moves?: { from: string; to: string }[];
   /**
+   * Drafts put back as they were, by path, each read through `r` (none: the branch's file, or no file): one
+   * agent change undone (ticket am-15). Written as given, beside no other writes; the page is opened after (`open`).
+   */
+  restore?: Map<string, SavedDraft | undefined>;
+  /**
    * Selected once the preview renders the new bytes (`after`, flashed with `flash`); Undo selects `before`, Redo `after`.
    * `historyOnly`: the step itself leaves the selection where the user has it by then (the caller decides), and
    * Undo and Redo select: the step takes the receipt even for one file (`run` only).
@@ -87,6 +91,11 @@ export interface Planned {
   open?: string;
   /** The Pages tab's row to show and focus after. */
   focus?: { file?: string; route?: string };
+  /**
+   * An edited file's new text made again on its text `now`, when someone typed into it while the step was being saved
+   * (an agent's change landing like typing, ticket am-25); none for a clash. Without it such typing makes the step stale.
+   */
+  onto?: (path: string, now: string) => string | undefined;
 }
 
 export type PlanResult = Planned | { refuse: string } | { stayed: string };
@@ -194,16 +203,16 @@ export interface EditorWorkspace {
   afterFileChanges(): void;
   /** Opens `path` after a step (the home page, else the folder, when it is gone); may be done at once. */
   openAfter(path: string | undefined, keepExplorer: boolean): void | Promise<void>;
-  /** Shows the Pages tab's row and focuses it, when the tab is open. */
-  showRow(focus: { file?: string; route?: string } | undefined): void;
+  /** Shows the Pages tab's row and focuses it, when the tab is open; `files` an Undo or Redo brought back show in Files (src/pages-and-files-explorer.ts revealFiles). */
+  showRow(focus: { file?: string; route?: string } | undefined, files?: string[]): void;
   /** Runs `task` once the history move under way is accepted. */
   later(task: () => void): void;
   /** The status line's text. */
   status(): string;
   /** Selects `request` once the preview renders it (flashed with `flash`, revealed centred with `reveal`); undefined cancels. */
   select(request: (NodeRef & { source?: string }) | undefined, flash?: string, reveal?: boolean): void;
-  /** Said and shown as the toast; `undo` adds Undo for the step just recorded in that file's history, "quiet" is said only. */
-  announce(message: string, as?: AnnounceAs): void;
+  /** Said in the status line only: the change shows where it happened. */
+  announce(message: string): void;
   /** A refusal said on screen (`history`: an Undo or Redo refused). */
   refuse(message: string, history?: "undo" | "redo"): void;
   error(error: unknown): void;
@@ -293,7 +302,15 @@ export function createGuardedEdits(workspace: EditorWorkspace): GuardedEdits {
         return site;
       },
     };
-    const changed = (bytes?: boolean) => { for (const check of checks.values()) { const key = check(bytes); if (key) return key; } return undefined; };
+    /** The first read that moved; `typed`: files whose bytes are left out (the step is made again on them). */
+    const changed = (bytes?: boolean, typed?: ReadonlySet<string>) => {
+      for (const [name, check] of checks) {
+        if (typed && name.startsWith("source:") && typed.has(name.slice("source:".length))) continue;
+        const key = check(bytes);
+        if (key) return key;
+      }
+      return undefined;
+    };
     return { r, sources, seen, changed, seal: () => { sealed = true; } };
   }
 
@@ -308,6 +325,9 @@ export function createGuardedEdits(workspace: EditorWorkspace): GuardedEdits {
     for (const move of moves) { read(move.from, "moves"); write(move.from); write(move.to); }
     for (const path of deletes) { read(path, "deletes"); write(path); }
     for (const file of creates) write(file.path);
+    const restore = new Map(planned.restore ?? []);
+    for (const path of restore.keys()) { read(path, "restores"); write(path); }
+    if (restore.size && (moves.length || deletes.length || creates.length || planned.edits?.size)) misuse("a restore goes alone.");
     const arriving = new Map(moves.map(move => [move.to, move.from]));
     const edits = new Map<string, string>();
     const ranges = new Map<string, Required<RangeEdit>[]>();
@@ -330,8 +350,8 @@ export function createGuardedEdits(workspace: EditorWorkspace): GuardedEdits {
       edits.set(path, text + base.slice(at));
       ranges.set(path, sorted.map(range => ({ ...range, expected: base.slice(range.start, range.end) })));
     }
-    const unchanged = !moves.length && !deletes.length && !creates.length && [...edits].every(([path, text]) => reads.sources.get(path) === text);
-    return { moves, deletes, creates, edits, ranges, unchanged };
+    const unchanged = !moves.length && !deletes.length && !creates.length && !restore.size && [...edits].every(([path, text]) => reads.sources.get(path) === text);
+    return { moves, deletes, creates, edits, ranges, restore, unchanged };
   }
   type Prepared = ReturnType<typeof prepare>;
 
@@ -357,7 +377,7 @@ export function createGuardedEdits(workspace: EditorWorkspace): GuardedEdits {
 
   /** The range path: one mounted file, its anchor, ranges only; the editor's own step. */
   const rangePath = (writes: Prepared, anchor: string, planned: Planned) =>
-    !writes.moves.length && !writes.deletes.length && !writes.creates.length && planned.open === undefined
+    !writes.moves.length && !writes.deletes.length && !writes.creates.length && !writes.restore.size && planned.open === undefined
     && writes.edits.size === 1 && writes.edits.has(anchor);
 
   /**
@@ -400,7 +420,7 @@ export function createGuardedEdits(workspace: EditorWorkspace): GuardedEdits {
     }
     group = key === undefined ? undefined : { key, path };
     // A typing group says each keystroke's step; only a whole step shows, with its Undo.
-    ws.announce(planned.done, key === undefined ? { undo: path } : "quiet");
+    ws.announce(planned.done);
     return { ok: true, status: "applied" };
   }
 
@@ -458,11 +478,25 @@ export function createGuardedEdits(workspace: EditorWorkspace): GuardedEdits {
     const after = result.select?.after, selects = after && !result.select?.historyOnly && !away();
     if (selects) ws.select({ ...after, ...writes!.edits.has(after.path) ? { source: writes!.edits.get(after.path) } : {} }, result.select?.flash);
     let recorded = false;
+    /** The step's edits made again on what was typed into its files meanwhile, while everything else it proved holds and
+     * its page is still open in this pane (`onto`, ticket am-25); none when it cannot be. */
+    const onto = result.onto, again = onto && anchor !== undefined && (() => {
+      const typed = new Set(writes!.edits.keys());
+      if (away() || proved() || reads.changed(retaken, typed) || places.changed() || ws.openFile() !== anchor || !ws.anchor(anchor)) return undefined;
+      const edits = new Map<string, string>();
+      for (const [path, planned] of writes!.edits) {
+        const now = ws.source(path), text = now === undefined ? undefined : now === reads.sources.get(path) ? planned : onto(path, now);
+        if (text === undefined) return undefined;
+        edits.set(path, text);
+      }
+      return edits;
+    });
     const error = await commit({
       reads: reads.sources, edits: writes!.edits, creates: writes!.creates, deletes: writes!.deletes, moves: writes!.moves, anchor,
+      ...writes!.restore.size ? { restore: writes!.restore } : {},
       open: result.open, focus: result.focus, done: result.done, undone: result.undone,
       current: () => !(current() ?? places.changed()), recorded: () => { recorded = true; }, selection: { before: result.select?.before, after },
-      ...options.finish ? { elsewhere: away } : {},
+      ...options.finish ? { elsewhere: away } : {}, ...again ? { again } : {},
     });
     if (error === undefined) return { ok: true, status: "applied" };
     if (recorded) return { ok: true, status: "applied", message: error };
@@ -490,7 +524,7 @@ export function createGuardedEdits(workspace: EditorWorkspace): GuardedEdits {
       if (typeof (result as { then?: unknown }).then === "function") misuse("now() takes a synchronous plan; use run().");
     } finally { reads.seal(); }
     const writes = "done" in result ? prepare(result, reads) : undefined;
-    if ("done" in result && (writes!.creates.length || writes!.moves.length || writes!.deletes.length || result.open !== undefined))
+    if ("done" in result && (writes!.creates.length || writes!.moves.length || writes!.deletes.length || writes!.restore.size || result.open !== undefined))
       misuse("now() cannot create, delete, move or open files (they need async reads); use run().");
     if ("done" in result && result.select?.historyOnly) misuse("now() takes the editor's own step, which selects nothing on Undo; use run() for `historyOnly`.");
     if (writes && [...writes.edits.keys()].some(path => path !== anchor))

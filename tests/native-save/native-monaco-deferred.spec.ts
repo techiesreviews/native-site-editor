@@ -157,6 +157,97 @@ test('a file rename asked for before Monaco arrives never lands on the branch op
   expect((await storedDrafts(page)).filter((draft) => draft.branch === 'feature')).toEqual([]);
 });
 
+// Faster opening 02: a new visitor's code pane starts closed, and its code
+// (Monaco) loads only when the pane is opened.
+test.describe('a new visitor', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('the code pane starts closed, no Monaco is requested, and opening it shows the code', async ({ page, baseURL }) => {
+    const requests: string[] = [];
+    page.on('request', (request) => { if (monaco.test(new URL(request.url()).pathname)) requests.push(request.url()); });
+    await page.goto(`${baseURL}/${hash}`);
+    const heading = page.frameLocator('.native-preview-frame').locator('.hero h1');
+    await expect(heading).toBeVisible();
+    await expect(page.locator('[role=tree][aria-label="Page structure"] [role=treeitem]').first()).toBeVisible();
+    const grip = page.getByRole('separator', { name: 'Resize code pane', exact: true });
+    await expect(grip).toHaveAttribute('aria-valuetext', 'Code hidden');
+    // fixed-wait: Outlasts the idle load and the 8 s fallback a shown pane would use, to prove a closed pane fetches nothing.
+    await page.waitForTimeout(9000);
+    expect(requests, 'Monaco requests while the pane is closed').toEqual([]);
+    await expect(page.locator('.monaco-editor')).toHaveCount(0);
+    // Editing on the page still drafts with the code closed.
+    await typeHeading(page, 'Edited with the code closed');
+    await expect.poll(async () => (await storedDraft(page, 'index.html'))?.content).toContain('<h1 data-key="hero-title">Edited with the code closed</h1>');
+    expect(requests).toEqual([]);
+    await grip.click();
+    await expect(page.locator('#content .monaco-editor .view-lines')).toContainText('Edited with the code closed', { timeout: 20_000 });
+    expect(requests.length).toBeGreaterThan(0);
+    expect(await page.evaluate(() => localStorage.getItem('astro-editor.code-pane'))).toBe('open');
+  });
+
+  test('the closed pane is already shut in the frame its preview appears', async ({ page, baseURL }) => {
+    // At the first frame after the preview arrives (before it is painted), the pane is hidden and its code is inert.
+    await page.addInitScript(() => {
+      const seen: { collapsed: boolean; inert: boolean[] }[] = [];
+      Reflect.set(window, '__shut', seen);
+      let had = false;
+      new MutationObserver(() => {
+        const main = document.getElementById('main');
+        const has = Boolean(main?.classList.contains('has-preview'));
+        if (has && !had) requestAnimationFrame(() => seen.push({
+          collapsed: main!.classList.contains('code-collapsed'),
+          inert: [...document.querySelectorAll<HTMLElement>('#code-split > .code-pane')].map((pane) => pane.inert),
+        }));
+        had = has;
+      }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+    });
+    await page.goto(`${baseURL}/${hash}`);
+    await expect(page.frameLocator('.native-preview-frame').locator('.hero h1')).toBeVisible();
+    const seen = await page.evaluate(() => Reflect.get(window, '__shut') as { collapsed: boolean; inert: boolean[] }[]);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen[0]).toEqual({ collapsed: true, inert: [true, true] });
+  });
+
+  test("the palette's Show code opens the closed pane and loads the code", async ({ page, baseURL }) => {
+    await page.goto(`${baseURL}/${hash}`);
+    await expect(page.frameLocator('.native-preview-frame').locator('.hero h1')).toBeVisible();
+    await expect(page.getByRole('separator', { name: 'Resize code pane', exact: true })).toHaveAttribute('aria-valuetext', 'Code hidden');
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    await page.keyboard.press('ControlOrMeta+K');
+    await palette.getByRole('combobox', { name: 'Search commands' }).fill('Show code');
+    await expect(palette.getByRole('option', { name: /Show code/ })).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#content .monaco-editor .view-lines')).toContainText('A native browser preview', { timeout: 20_000 });
+  });
+
+  test('a repository with no home page opens its files with the code showing and loaded', async ({ page, baseURL }) => {
+    await page.goto(`${baseURL}/`);
+    const onboarding = (data: unknown) => page.request.post(`${baseURL}/__demo/onboarding`, { data });
+    await onboarding({ reset: true });
+    await onboarding({ add: [{ name: 'notes', kind: 'no-site' }] });
+    try {
+      const repos = (await (await page.request.get(`${baseURL}/api/repositories?refresh=1`)).json()) as { id: number; name: string }[];
+      const notes = repos.find((repo) => repo.name === 'notes')!;
+      // Only the hash changes from the page already open, so the reload is what boots the editor on it.
+      await page.goto(`${baseURL}/#repo=${notes.id}&branch=main&file=README.md`);
+      await page.reload();
+      // Plain files have no preview to give the room to: the pane shows, and so does its code.
+      await expect(page.locator('#content .monaco-editor .view-lines')).toContainText('no website yet', { timeout: 30_000 });
+      expect(await page.locator('#code-split > .code-pane').evaluateAll((panes) => panes.map((pane) => (pane as HTMLElement).inert))).not.toContain(true);
+      await expect(page.locator('#main')).not.toHaveClass(/code-collapsed/);
+      // Hide code has nothing to give the room to, so the palette does not offer it.
+      const palette = page.getByRole('dialog', { name: 'Command palette' });
+      await page.keyboard.press('ControlOrMeta+K');
+      await palette.getByRole('combobox', { name: 'Search commands' }).fill('Hide code');
+      await expect(palette.getByRole('option', { name: /Hide code/ })).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      expect(await page.evaluate(() => localStorage.getItem('astro-editor.code-pane'))).toBeNull();
+    } finally {
+      await onboarding({ reset: true });
+    }
+  });
+});
+
 // Drafts, Undo and Save work from the draft store (lean-fast-editor ticket 03,
 // point 4): none of them waits for Monaco.
 const homeText = '<h1 data-key="hero-title">A native browser preview</h1>';

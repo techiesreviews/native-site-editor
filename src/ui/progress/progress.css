@@ -1,0 +1,58 @@
+/* The Progress bar component: one element, the fill drawn on ::before. Known: the fill is as wide as the --progress
+   the part sets. Unknown: a short bar slides along the track. Its whole look in one file on the components layer
+   (docs/wayfinder/atomic-catalogue/css-layers-plan.md). The --progress-* properties are its defaults; a screen may
+   set one in its own unlayered CSS, which wins over this layer. */
+@layer tokens, elements, components;
+
+@layer components {
+  .progress {
+    display: block;
+    box-sizing: border-box;
+    inline-size: 100%;
+    block-size: var(--progress-height, var(--space-2xs));
+    overflow: clip;
+    border-radius: var(--progress-radius, var(--radius-full));
+    background: var(--progress-track-background, var(--control-line));
+
+    &::before {
+      content: "";
+      display: block;
+      block-size: 100%;
+      border-radius: inherit;
+      background: var(--progress-fill-background, var(--primary));
+    }
+
+    &[data-mode="known"]::before {
+      inline-size: var(--progress, 0%);
+      transition: inline-size var(--progress-duration, var(--dur-menu)) var(--ease-out);
+    }
+
+    &[data-mode="unknown"]::before {
+      inline-size: var(--progress-unknown-size, 40%);
+      animation: progress-slide var(--progress-slide-duration, calc(var(--dur-fly) * 2)) ease-in-out infinite;
+    }
+
+    /* Right to left: the track starts on the right, so the slide runs the other way. */
+    &[data-mode="unknown"]:dir(rtl)::before {
+      animation-name: progress-slide-rtl;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      &[data-mode="known"]::before {
+        transition: none;
+      }
+      &[data-mode="unknown"]::before {
+        animation-duration: var(--progress-reduced-slide-duration, calc(var(--dur-fly) * 5));
+      }
+    }
+  }
+
+  @keyframes progress-slide {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(250%); }
+  }
+  @keyframes progress-slide-rtl {
+    from { transform: translateX(100%); }
+    to { transform: translateX(-250%); }
+  }
+}

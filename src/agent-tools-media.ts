@@ -1,9 +1,9 @@
-import { textHash, textBytes, type AgentCommand } from "../shared/agent";
+import { agentNamed, textHash, textBytes, type AgentCommand } from "../shared/agent";
 import { payloadIdentity, type AgentWorkspace, type JsonValue } from "../shared/agent-command";
 import { mediaChanges, type AgentMedia } from "../shared/agent-media";
 import { agentToolsOn } from "../shared/agent-tool-table";
 import type { AgentReadResult } from "../shared/agent-read";
-import { AgentRecordsError, type AgentRecords } from "./agent-records";
+import { unknownOutcome, type AgentRecords } from "./agent-records";
 import { createAgentTools, mediaCommandPins } from "./agent-tools";
 import type { AgentReadPorts } from "./agent-tools-read";
 import { sameBranch } from "./workspace-session";
@@ -74,7 +74,7 @@ export function createAgentMediaTools(options: {
         check();
         if (!source || !sameBranch({ repoId: source.repo.id, branch: source.snapshot.branch }, workspace)) throw new Error("The editor is unavailable. Open the connected site and branch.");
         const command: AgentCommand = { id: request.id, operation: request.tool, args: request.args, path: request.path, content: "",
-          branch: source.snapshot.branch, commit: commit!, repoId: source.repo.id, ownerGeneration: fence, grantId: request.grantId, generation: request.generation,
+          branch: source.snapshot.branch, commit: commit!, repoId: source.repo.id, ownerGeneration: fence, grantId: request.grantId, ...agentNamed(request.agent), generation: request.generation,
           requestIdentity: identity, state: "pending", createdAt: request.createdAt };
         beforeCommit();
         mediaCommandProofs.set(command, beforeCommit);
@@ -107,7 +107,7 @@ export function createAgentMediaTools(options: {
       if (settled?.status === "applied") return settled.receipt.payloadIdentity === identity ? reply(settled.receipt.outcome)
         : { ok: false, message: "This change's id was already used for different work. Nothing was changed." };
       if (settled?.status === "cancelled") return { ok: true, value: { requestId: request.id, state: "cancelled", message: "This delivery was cancelled before it committed. Nothing was changed by it." } };
-      const unknown = error instanceof AgentRecordsError && error.code === "unknown" || /unproven|outcome.*unknown|could not.*prov/i.test(message);
+      const unknown = unknownOutcome(error);
       return { ok: true, value: { requestId: request.id, state: unknown ? "unknown" : "conflict",
         message: unknown ? `${message} Check get_command_status; do not replay the change.` : message } };
     }

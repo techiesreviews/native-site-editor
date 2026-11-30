@@ -1,7 +1,7 @@
 .media-library {
   width: min(1180px, calc(100vw - 32px)); height: min(850px, calc(100dvh - 48px)); max-width: none; max-height: none;
   padding: 0; border: 1px solid var(--line); border-radius: var(--radius-dialog); background: var(--surface); color: var(--text);
-  box-shadow: var(--shadow); font-size: var(--type-base);
+  box-shadow: var(--shadow-light-only); font-size: var(--type-base);
 }
 .media-library[open] { display: flex; flex-direction: column; }
 .media-library::backdrop { background: color-mix(in oklch, var(--background) 72%, transparent); }
@@ -10,9 +10,9 @@
 .media-library h3 { font-size: var(--type-base); font-weight: 600; }
 .media-library button, .media-library input, .media-library select { font: inherit; }
 .media-library button { cursor: pointer; min-height: var(--size-control); border-radius: var(--radius); }
-.media-library :is(:disabled, [aria-disabled="true"]) { cursor: default; opacity: .55; }
-/* A filled button, disabled or held while a change runs, is plain rather than pale (slice 106). */
-.media-library :is(.primary, .secondary, .button):is(:disabled, [aria-disabled="true"]) { background: var(--surface-subtle); color: var(--muted); opacity: 1; }
+.media-library :is(:disabled, [aria-disabled="true"]) { cursor: default; }
+/* A Button handles its own plain disabled look (src/ui/button/button.css); other disabled controls fade. */
+.media-library :is(:disabled, [aria-disabled="true"]):where(:not(.button)) { opacity: .55; }
 .media-library :focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 .media-library input:focus-visible, .media-library select:focus-visible { outline-offset: -1px; }
 .media-library__header { display: flex; align-items: center; gap: 12px; padding: 20px 24px; border-bottom: 1px solid var(--line); }
@@ -41,7 +41,6 @@
 .media-library__message:empty { display: none; }
 .media-library__footer { padding: 12px 24px; color: var(--muted); font-size: var(--type-small); border-top: 1px solid var(--line); }
 .media-library__empty { grid-column: 1 / -1; padding: 40px 0; color: var(--muted); }
-@media (prefers-color-scheme: dark) { .media-library { box-shadow: none; } }
 @media (max-width: 700px) {
   .media-library { width: calc(100vw - 16px); height: calc(100dvh - 16px); }
   .media-library__header { padding: 12px; flex-wrap: wrap; }
@@ -574,6 +573,8 @@
   width: min(960px, calc(100vw - 40px));
   block-size: fit-content; min-block-size: min(480px, 100dvh - 48px); max-block-size: min(850px, 100dvh - 48px);
 }
+/* A guest's picker only chooses: where a file is used is Lex's to look into. */
+.media-library--choose-only .media-library__usage { display: none; }
 .media-library--picker .media-library__header { flex-wrap: nowrap; align-items: start; padding: 14px 12px 8px 24px; border-bottom: 0; }
 .media-library--picker .media-library__header > div { flex: 1; flex-basis: auto; }
 .media-library__place { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -669,3 +670,51 @@
 .media-library img[data-transparent] {
   background: var(--checkerboard);
 }
+
+/* The explorer's Media tab (mock-up 05 v2, TOOLS-220): the One bar sits on the head row beside
+   Pages | Media | Files on a computer; tiles with rounded corners and their names under them. */
+@media (min-width: 651px) {
+  /* The grid on show: the pane rises under the head row, whose switch stays on top; the bar starts after the switch
+     (--explorer-switch, measured). A sub-screen (details, collections, settings) keeps the bar in its own row, and so do
+     "Loading media…" and a failed load, which have no library yet. */
+  .explorer[data-tab="media"]:has(#explorer-media > .media-library--pane):not(:has(.media-library__sheet:not([hidden]))) {
+    .explorer-head { position: relative; z-index: var(--layer-canvas); pointer-events: none; }
+    .explorer-tabs { pointer-events: auto; }
+    #explorer-media { margin-block-start: calc(-1 * (max(var(--size-compact), var(--size-tap)) + var(--space-4xs) * 2 + var(--space-xs))); }
+    .media-library--pane .media-library__bar { padding: 0 0 var(--space-s) calc(var(--explorer-switch, 0px) + var(--space-xs)); }
+    .media-library--pane .media-library__bar + .media-library__body .media-library__browse { padding-block-start: 0; }
+  }
+}
+.explorer .media-library .media-library__bar > * { height: max(var(--size-control), var(--size-tap)); min-height: 0; }
+.explorer .media-library .media-library__search input { border-radius: var(--radius); background: var(--surface-subtle); }
+.explorer .media-library__footer { display: none; }
+.explorer .media-library__browse > .media-library__grid:not(.media-library__grid--list) {
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 40%), 1fr));
+  gap: calc(var(--space-s) + var(--space-l)) var(--space-s);
+  padding-block-end: var(--space-l);
+}
+.explorer .media-library__browse > .media-library__grid:not(.media-library__grid--list) > .media-library__card {
+  aspect-ratio: 4 / 3;
+  overflow: visible;
+  border-radius: var(--radius);
+}
+.explorer .media-library__browse > .media-library__grid:not(.media-library__grid--list) :is(.media-library__thumbnail, .media-library__thumbnail img) { border-radius: inherit; }
+.explorer .media-library__browse > .media-library__grid:not(.media-library__grid--list) > .media-library__pending { aspect-ratio: 4 / 3; }
+.explorer .media-library__browse > .media-library__grid:not(.media-library__grid--list) .media-library__card:has(input:checked)::after { box-shadow: none; outline: 2px solid var(--primary); outline-offset: 2px; }
+/* Keyboard focus on a selected tile adds the focus ring inside its selection ring, so the focused one stands out; a band of the
+   surface inside it keeps it clear of a picture's edge of the same colour. */
+.explorer .media-library__browse > .media-library__grid:not(.media-library__grid--list) .media-library__card:has(input:checked):has(.media-library__thumbnail:focus-visible)::after { box-shadow: var(--focus-ring-inset); }
+/* Forced colours drop box shadows: the focused selected tile's ring doubles instead. */
+@media (forced-colors: active) {
+  .explorer .media-library__browse > .media-library__grid:not(.media-library__grid--list) .media-library__card:has(input:checked):has(.media-library__thumbnail:focus-visible)::after { outline: 6px double Highlight; }
+}
+.explorer .media-library__browse > .media-library__grid:not(.media-library__grid--list) .media-library__name {
+  inset: calc(100% + var(--space-2xs)) 0 auto;
+  padding: 0;
+  color: var(--muted);
+  font-weight: 400;
+  text-shadow: none;
+  opacity: 1;
+}
+.explorer .media-library__browse > .media-library__grid:not(.media-library__grid--list) .media-library__name::before,
+.explorer .media-library__browse > .media-library__grid:not(.media-library__grid--list) .media-library__name::after { display: none; }

@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { sheetReady } from "./phone-menu";
 
 // The three resize handles are also their panels' toggles: the sidebar's
 // edge hides page structure; the height handle hides code completely, while
@@ -48,7 +49,8 @@ async function press(page: Page, handle: Locator, dx = 0, dy = 0) {
 // The handle and its grip are bigger while the pointer is over it, and back
 // to their resting size once it leaves; focus grows them too.
 async function expectHoverGrowth(page: Page, handle: Locator, axis: "width" | "height") {
-  const away = async () => page.mouse.move(page.viewportSize()!.width / 2, 3);
+  // Parked at the window's foot: the top edge is the page button on a narrow window, and resting there opens Pages.
+  const away = async () => page.mouse.move(page.viewportSize()!.width / 2, page.viewportSize()!.height - 3);
   await away();
   // A press focuses the handle, and focus grows it too.
   await handle.evaluate((el) => (el as HTMLElement).blur());
@@ -288,7 +290,8 @@ test("the edit bar stays inside the frame with the sidebar hidden and code hidde
 test("in the narrow column layout a handle bar at the sidebar's bottom edge toggles on tap", async ({ page }) => {
   await page.setViewportSize({ width: 600, height: 900 });
   // Upright phones keep Page structure in the sheet under the page (slice 117): open it first,
-  // by key, so the focus ring check below still sees keyboard focus.
+  // by key, so the focus ring check below still sees keyboard focus. Its script loads with the phone top bar.
+  await sheetReady(page);
   await page.getByRole("button", { name: "Page structure and code" }).press("Enter");
   const handle = sidebarHandle(page);
   await expect(tree(page)).toBeVisible();

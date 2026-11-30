@@ -170,12 +170,24 @@ Something the user asks connected agents to do about an element of the preview, 
 The numbered marker on the element of an agent request in the preview, showing whether it waits, is being worked on, asks the user a question (orange), or was done or answered (grey). An editor overlay, never part of the page.
 
 **Inbox**:
-The place in the top bar, behind one icon, that collects what needs the user: site improvements (a picture without a description, a page without a title), agent questions and finished asks, and the setup checklist. A dot shows something waits; items go away by themselves once fixed. (Planned in the site quality map.)
+The place in the top bar, behind one icon, that collects what needs the user: site improvements (a picture without a description, a page without a title), agent questions and finished asks, and the setup checklist. A dot shows something waits; items go away by themselves once fixed. Built today: a picture without a description (with Decorative), a page without a title, a link with no name or with words that say nothing, a skipped heading level (with the one-press fix) and a video without subtitles (with No speech), on every page and in shared parts (a shared part's item says how many pages a fix changes). Fix with AI asks the connected agent for a suggestion that the user changes or accepts, one row at a time or all at once (Fix all with AI, Accept all); agent questions and the setup checklist join later (site quality map, slices 43 and 44).
 _Avoid_: notifications, to-do list, alerts
 
 **Synced session**:
-A live editing session Lex opens from a project with Share live: anyone with its link joins by typing a name, with no account, and edits the pages in it with him. It lasts while his tab is open and ends when he closes the tab or stops sharing. Guests' changes become his unsaved changes; only he saves, publishes and uses agents. (Planned in the agents and multiplayer map.)
+A live editing session Lex opens from a project with Share live: anyone with its link joins by typing a name, with no account, and edits the pages in it with him. It lasts while his tab is open and ends when he closes the tab or stops sharing. Guests' changes become his unsaved changes; only he saves, publishes and uses agents. Started with Share to edit in the project menu; guests edit the text of the page he shows, which their page follows (ticket am-30).
 _Avoid_: guest account, invite
+
+**Preview link**:
+A link that shows the real site, its own scripts running, to anyone who has it, on a separate preview address (the preview Worker's), never the editor's. It follows Lex's edits as he makes them, unsaved ones included, while his editor is open on the site; while it is closed the link says "Not running". Nothing is stored on the way: his tab answers each file through the link's Live room. Search engines are told to stay out. Made with Share preview in the project menu; it lasts until Turn preview off or 30 days, and only the browser that made it serves it (ticket am-35). Every link has a path on one preview address, so previewed sites share that origin (their cookies, storage and service worker), other people's sites on a shared editor included; accepted while there is no custom domain.
+_Avoid_: snapshot, staging site, share link (a Synced session's link lets people edit)
+
+**Live room**:
+Everyone with one file of one site and branch open at once: the editor's tabs, collaborators and agents. Their changes travel locked with a room key only the participants hold; the relay passes them on and keeps nothing. Agents join only while a tab has the file open. (ADR 0003; the carrier for typing together, hot preview links and outside-change news.)
+_Avoid_: channel, session (a Synced session is something else)
+
+**Shared copy**:
+A file as everyone in its Live room holds it while two or more have it open: each tab merges everyone's changes into its own copy of the plain source, and its draft follows that copy. A tab that opens the file later is caught up by someone online; nothing is kept on the server. (ADR 0003; ticket am-21.) Each person's Undo takes back only their own changes to it (ticket am-24). An agent's text change joins it under the agent's own name, written in by the tab that receives the agent's commands (ticket am-25). Typing on the page reaches it letter by letter, and others' carets show in the page's text as in the code pane (ticket am-23).
+_Avoid_: server copy, master copy, shared document
 
 **External agent workflow**:
 An agent working directly on the site's repository, with its changes reconciled with the editor's drafts.

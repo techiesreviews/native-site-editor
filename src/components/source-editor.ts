@@ -23,7 +23,9 @@ import { createPublishMenu } from "./publish-menu";
 import { textHash, type AgentCommand } from "../../shared/agent";
 import type { EditorContext, PublishResult } from "../../shared/types";
 import type { FileChange } from "../file-changes";
-import { button, node } from "../ui/dom";
+import { node } from "../ui/dom";
+import { iconButton } from "../ui/icon-button/icon-button";
+import { textButton } from "../ui/text-button/text-button";
 import { icon } from "../icons";
 import { workingPart } from "../working-part";
 
@@ -59,6 +61,8 @@ export interface SourceFile {
   onDiscardAll?: () => void;
   /** The branch's head as the tab last saw it, sent with a save. */
   publishHead?: () => string | undefined;
+  /** A save starts; the returned function runs once it ended (src/components/publish-menu.ts `saving`). */
+  publishSaving?: () => () => void;
   /** A save was refused for files GitHub changed or deleted meanwhile. */
   onRefused?: () => void;
   /** Restores a deletion or moves a renamed file back, from the Save panel. */
@@ -166,6 +170,30 @@ export function onReset(hook: () => void) {
   resetHooks.add(hook);
   return () => { resetHooks.delete(hook); };
 }
+/** A code pane's editor while it shows a file to edit, for others' carets (src/components/live-carets.ts, ticket am-22).
+ * Typed only here: the view registers it, the carets load later and never from boot. */
+export interface CaretPane {
+  readonly scope: DraftScope;
+  readonly path: string;
+  readonly editor: import("./monaco").monaco.editor.ICodeEditor;
+  readonly monaco: typeof import("./monaco").monaco;
+  /** The pane's Undo list: a name tag's Undo is this pane's own step there. */
+  history(): string;
+}
+const panesForCarets = new Set<CaretPane>(), caretPaneWatchers = new Set<() => void>();
+const caretPanesMoved = () => { for (const watcher of [...caretPaneWatchers]) watcher(); };
+/** Shows `pane` to the carets until the returned call. */
+export function showCaretPane(pane: CaretPane) {
+  panesForCarets.add(pane);
+  caretPanesMoved();
+  return () => { if (panesForCarets.delete(pane)) caretPanesMoved(); };
+}
+export const caretPanes = (): readonly CaretPane[] => [...panesForCarets];
+/** Called when a pane comes or goes; returns its unsubscribe. */
+export function watchCaretPanes(watcher: () => void) {
+  caretPaneWatchers.add(watcher);
+  return () => { caretPaneWatchers.delete(watcher); };
+}
 
 // --- The store ---------------------------------------------------------------
 let shared: DraftTextStore | undefined;
@@ -239,6 +267,8 @@ type MountedEditor = {
   attach(): void;
   onStore(event: DraftEvent): void;
   refused(message: string | undefined): void;
+  /** GitHub's text of the file is `source` at blob `sha` now (an outside change folded in, ticket am-33). */
+  moved(source: string, sha: string): void;
 };
 // Several editors can be mounted at once (page and stylesheet side by side);
 // commands are routed by file path.
@@ -264,6 +294,10 @@ function onStoreEvent(event: DraftEvent) {
   const shown = [...liveMounted].filter(editor => editor.key === event.key);
   for (const editor of shown) editor.onStore(event);
   if (event.type === "text" && !shown.length) for (const hook of [...textHooks]) hook({ scope: event.scope, path: event.path });
+}
+/** An outside change folded into the file of `key` (src/outside-merge.ts): its panes compare with GitHub's new text. */
+export function sourceMoved(key: string, source: string, sha: string) {
+  for (const editor of [...liveMounted]) if (editor.key === key) editor.moved(source, sha);
 }
 /** What a pane of `path` is: for the view's CSS definitions across panes. */
 export function paneOf(path: string) {
@@ -571,6 +605,10 @@ export function clearHistory() {
   sourceStore().clearHistory();
   // A draft whose write failed is written again (the storage may have room now).
   sourceStore().retry();
+  refreshMounted();
+}
+/** Redraws every open editor's controls and status line (the draft store's notice changed). */
+function refreshMounted() {
   for (const editor of mounted.values()) editor.refresh();
 }
 export function clearDrafts() {
@@ -727,14 +765,8 @@ export function mountSourceEditor(
   const root = node("section", "code-editor");
   root.setAttribute("aria-label", "Source editor");
   const toolbar = node("div", "code-editor__toolbar");
-  const undo = button("", () => void runVisualHistory("undo", file.path), "icon-button code-editor__undo");
-  undo.append(icon("undo"));
-  undo.setAttribute("aria-label", "Undo");
-  undo.title = "Undo";
-  const redo = button("", () => void runVisualHistory("redo", file.path), "icon-button code-editor__redo");
-  redo.append(icon("redo"));
-  redo.setAttribute("aria-label", "Redo");
-  redo.title = "Redo";
+  const undo = iconButton("Undo", icon("undo"), { action: () => void runVisualHistory("undo", file.path), className: "code-editor__undo" });
+  const redo = iconButton("Redo", icon("redo"), { action: () => void runVisualHistory("redo", file.path), className: "code-editor__redo" });
   for (const control of [undo, redo])
     control.addEventListener("mousedown", (event) => event.preventDefault());
   const historyShortcut = (event: KeyboardEvent) => {
@@ -751,14 +783,11 @@ export function mountSourceEditor(
   };
   document.addEventListener("keydown", historyShortcut);
   // Review mode shows a diff against the GitHub baseline; the button toggles it.
-  const review = button(
-    "",
-    () => (file.onHistory ? file.onHistory() : render(mode === "review" ? "edit" : "review")),
-    "icon-button code-editor__history",
-  );
-  review.append(icon("clock-counter-clockwise"));
-  review.setAttribute("aria-label", file.onHistory ? "History" : "Changes");
-  review.title = file.onHistory ? "Commit history for this file" : "Changes on this branch";
+  const review = iconButton(file.onHistory ? "History" : "Changes", icon("clock-counter-clockwise"), {
+    action: () => (file.onHistory ? file.onHistory() : render(mode === "review" ? "edit" : "review")),
+    className: "code-editor__history",
+    title: file.onHistory ? "History" : "Changes on this branch",
+  });
   review.id = "history-button";
   if (file.onHistory) {
     review.setAttribute("aria-controls", "changes");
@@ -784,6 +813,7 @@ export function mountSourceEditor(
           deletedUpstream: file.deletedUpstream,
           onSettleDeleted: file.onSettleDeleted,
           head: file.publishHead,
+          saving: file.publishSaving,
           onRefused: file.onRefused,
           // Save sends what the draft store holds.
           drafts: () => store.drafts(file.scope!, () => draftStore().list(file.scope!)),
@@ -812,34 +842,26 @@ export function mountSourceEditor(
   notice.setAttribute("role", "status");
   const conflictBar = node("div", "code-editor__conflict");
   conflictBar.setAttribute("role", "status");
-  const reviewLatest = button(
-    "Review latest GitHub version",
-    () => {
-      reviewingLatest = true;
-      render("review");
-      acceptLatest.hidden = false;
-    },
-    "text-button",
-  );
-  const acceptLatest = button(
-    "Keep my draft over this version",
-    () => {
-      store.acceptBase(scope, file.path, { text: file.source, baseSha: file.baseSha });
-      conflict = false;
-      reviewingLatest = false;
-      update();
-      render(mode);
-    },
-    "text-button",
-  );
+  const reviewLatest = textButton("Review latest GitHub version", () => {
+    reviewingLatest = true;
+    render("review");
+    acceptLatest.hidden = false;
+  });
+  const acceptLatest = textButton("Keep my draft over this version", () => {
+    store.acceptBase(scope, file.path, { text: file.source, baseSha: file.baseSha });
+    conflict = false;
+    reviewingLatest = false;
+    update();
+    render(mode);
+  });
   acceptLatest.hidden = true;
   // GitHub deleted the file: nothing to review, only to settle.
   const deletedUpstream = baseSha() !== null && Boolean(file.deletedUpstream?.(file.path));
   if (deletedUpstream)
     conflictBar.append(
       node("span", "", "GitHub deleted this file since this draft started."),
-      button("Discard draft", () => file.onSettleDeleted?.(file.path, false), "text-button"),
-      button("Keep as new file", () => file.onSettleDeleted?.(file.path, true), "text-button"),
+      textButton("Discard draft", () => file.onSettleDeleted?.(file.path, false)),
+      textButton("Keep as new file", () => file.onSettleDeleted?.(file.path, true)),
     );
   else
     conflictBar.append(
@@ -881,7 +903,7 @@ export function mountSourceEditor(
     }
   }
   function refreshControls() {
-    const message = file.readOnly ? "Read only" : draftStore().error ?? refusal;
+    const message = file.readOnly ? "Read only" : draftStore().error ?? refusal ?? draftStore().notice;
     notice.hidden = !message;
     notice.textContent = message ?? "";
     undo.disabled = !!file.readOnly || !store.canUndo(session);
@@ -940,8 +962,15 @@ export function mountSourceEditor(
       refusal = message;
       refreshControls();
     },
+    moved(source, sha) {
+      file.source = source;
+      file.baseSha = sha;
+      conflict = false;
+      update();
+    },
   };
   mounted.set(file.path, registration);
+  draftStore().onNotice = refreshMounted;
   liveMounted.add(registration);
   update();
   attach();

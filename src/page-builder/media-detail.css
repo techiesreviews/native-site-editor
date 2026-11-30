@@ -21,6 +21,9 @@
 .media-detail__preview .media-library__format { position: static; font-weight: 600; color: var(--text); }
 .media-detail__preview .media-library__type-picture { inline-size: 40px; block-size: 40px; }
 
+/* Undo of a step just made on this picture (Replace everywhere), under the stage. */
+.media-detail__view .media-detail__undo { display: flex; align-items: center; inline-size: fit-content; min-block-size: max(var(--size-control), var(--size-tap)); min-inline-size: max(var(--size-control), var(--size-tap)); justify-content: center; margin: var(--space-xs) auto 0; }
+
 /* Wide: the stage fills the left and stays put while the inspector scrolls; the file sits whole in
    its middle, never enlarged, on the stage colour (never black). */
 @container media-detail (min-width: 720px) {
@@ -54,7 +57,7 @@
 /* Renaming (ticket 15): the taken name with the next free one, the tidied name, Keep the old address working. */
 .media-detail__naming { display: grid; gap: 2px; }
 .media-detail__naming:not(:has(> :not([hidden], :empty))) { display: none; }
-.media-library .media-detail__suggest { justify-self: start; min-block-size: 44px; padding: 0; text-decoration: underline; }
+.media-library .media-detail__suggest { justify-self: start; min-block-size: 44px; padding: 0; }
 .media-detail__forward { display: grid; }
 .media-detail__forward[hidden] { display: none; }
 
@@ -114,8 +117,8 @@
 .media-detail__row-name { overflow-wrap: anywhere; }
 .media-detail__row-size { color: var(--muted); font-size: var(--type-small); font-variant-numeric: tabular-nums; }
 .media-detail__row-kind { grid-column: 1; color: var(--muted); font-size: var(--type-small); }
-/* The kept original's name downloads it: a text link the size of its line, with a 44 px tap area. */
-.media-library .media-detail__original { position: relative; min-block-size: 0; padding: 0; border: 0; background: none; color: var(--link); font-size: inherit; text-align: start; text-decoration: underline; }
+/* The kept original's name downloads it: an underlined Text button the size of its line, with a 44 px tap area. */
+.media-library .media-detail__original { position: relative; min-block-size: 0; padding: 0; text-align: start; }
 .media-detail__original::after { content: ""; position: absolute; inset: min(0px, (100% - 44px) / 2) 0; }
 
 /* A video's Still picture and a video's or audio file's Subtitles (slice 66), now sections. */

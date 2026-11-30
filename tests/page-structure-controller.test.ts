@@ -58,31 +58,36 @@ function fixture(init: { page?: string; open?: string; band?: string; editing?: 
       selectNode: unused("selectNode"), selectTextAfterUpdate: () => {}, selectAfterUpdate: () => {},
       showEditBar: unused("showEditBar"), hideEditBar: unused("hideEditBar"),
     },
-    nativeSite: { routes: { "/": PAGE }, components: { "x-band": BAND } },
-    nativeEditableTemplatePath: () => undefined,
-    nativeEffectiveSource: (path: string) => edits.peek.source(path),
-    draftScope: () => mem.scope,
+    // The open site: the memory workspace's files as the guarded edit module reads them.
+    runtime: {
+      site: { routes: { "/": PAGE }, components: { "x-band": BAND } },
+      sources: () => Object.fromEntries(mem.files().map(path => [path, edits.peek.source(path)!])),
+      source: (path: string) => edits.peek.source(path),
+    },
+    // Each shared host module (src/host-modules.ts) is one fake.
+    notices: {
+      errorMessage: (error: unknown) => errors.push(error instanceof Error ? error.message : String(error)),
+    },
+    // The memory workspace's guarded edit stamps stand for the load; a restore's own stamp always holds here.
+    session: { begin: () => ({ load: 0, scope: undefined, holds: () => true, changed: () => undefined }), currentLoad: () => 0, draftScope: () => mem.scope },
+    view: { restoreFile: unused("restoreFile") },
+    preview: { nativePageStyles: () => [], nativeRouteInfo: () => ({}), updateNativePreviewSources: unused("updateNativePreviewSources") },
+    media: { mediaController: {
+      placeState: () => undefined, videoControls: () => [], mediaButton: () => undefined, placeFrame: () => undefined, editImage: unused("editImage"),
+    } },
+    pagesAndFiles: { pagesController: { pageLabel: (path: string) => path } },
     get versionView() { return undefined; },
     locateNativeElementRange,
-    nativePageLabelOf: (path: string) => path,
     refuse: (message: string) => notices.push(message),
-    errorMessage: (error: unknown) => errors.push(error instanceof Error ? error.message : String(error)),
     moves,
     componentTools: undefined,
-    nativeEditableSource: path => edits.peek.source(path),
-    element: unused("element"), generation: 0, setupScope: () => "scope",
+    element: unused("element"), setupScope: () => "scope",
     openNativeNavigation: unused("openNativeNavigation"),
-    nativeSources: () => Object.fromEntries(mem.files().map(path => [path, edits.peek.source(path)!])),
-    nativePageStyles: () => [], nativeTextTags: new Set(), nativeLinkParents: new Set(),
-    previewSelection: { textSelection: () => undefined },
-    wholeWrapper: () => undefined, nearestLink: () => undefined, nativeRouteInfo: () => ({}),
+    nativeTextTags: new Set(), nativeLinkParents: new Set(),
+    previewSelection: { textSelection: () => undefined, editableTemplatePath: () => undefined },
+    wholeWrapper: () => undefined, nearestLink: () => undefined,
     nativeNamedDescendant: () => false, nativePictureSources: () => false,
-    mediaPlaceState: undefined, changeMediaPlace: undefined, mediaVideoControls: undefined,
-    mediaButton: undefined, mediaPlaceFrame: undefined, editImage: undefined,
-    chooseMediaForImage: unused("chooseMediaForImage"),
     cardControls: () => [], agentController: { captureAsk: () => undefined },
-    announce: text => mem.announced.push(text), restoreFile: unused("restoreFile"),
-    updateNativePreviewSources: unused("updateNativePreviewSources"), pageStructure: undefined,
     elementPathAt: () => undefined, wrapperAround: () => undefined,
   } satisfies PageStructurePorts;
   const controller = createPageStructureController(ports);
@@ -235,11 +240,100 @@ test("queued text edits apply in the order typed, each its own guarded step", as
   assert.deepEqual(f.mem.steps(), ["range", "range"]);
 });
 
+test("typing on the page goes out letter by letter as one step, selecting nothing until it ends (am-23)", async () => {
+  const f = fixture();
+  const group = "page-typing:1:1";
+  await f.controller.applyNativeTextEdit({ path: PAGE, node: [0, 0], before: "A", after: "AB", live: true, group });
+  await f.controller.applyNativeTextEdit({ path: PAGE, node: [0, 0], before: "AB", after: "ABC", live: true, group });
+  assert.equal(f.page(), "<main><section>ABC</section><section>B</section></main>");
+  assert.deepEqual(f.mem.steps(), ["range"]);
+  assert.deepEqual(f.mem.selected.filter(Boolean), []);
+  // Its end selects the text again, still the same step.
+  await f.controller.applyNativeTextEdit({ path: PAGE, node: [0, 0], before: "ABC", after: "ABCD", group });
+  assert.deepEqual(f.mem.steps(), ["range"]);
+  assert.deepEqual(f.mem.selected.filter(Boolean), [{ path: PAGE, node: [0, 0] }]);
+  assert.equal(f.mem.undo(), true);
+  assert.equal(f.page(), SOURCE);
+});
+
+test("letters typed on the page move past someone else's change that reached the text first (am-23)", async () => {
+  const f = fixture({ page: "<main><section>Hello world</section><section>B</section></main>" });
+  const type = (before: string, after: string) => f.controller.applyNativeTextEdit({ path: PAGE, node: [0, 0], before, after, live: true, group: "g" });
+  // Anna's word at the start reached the source; Lex typed at the end on the text he had.
+  f.mem.workspace.change(PAGE, [{ path: PAGE, start: 15, end: 15, text: "Anna: ", expected: "" }], false);
+  await type("Hello world", "Hello world!");
+  assert.equal(f.page(), "<main><section>Anna: Hello world!</section><section>B</section></main>");
+  // Both insert at one spot: the typed letter goes first, where the typist's caret is.
+  await type("Hello world!", "Hello, world!");
+  assert.equal(f.page(), "<main><section>Anna: Hello, world!</section><section>B</section></main>");
+  // A change over words someone else changed meanwhile is not placed.
+  f.mem.workspace.change(PAGE, [{ path: PAGE, start: 21, end: 26, text: "Howdy", expected: "Hello" }], false);
+  await type("Anna: Hello, world!", "Anna: Help, world!");
+  assert.equal(f.page(), "<main><section>Anna: Howdy, world!</section><section>B</section></main>");
+  assert.match(f.errors.at(-1) ?? "", /could not be placed/);
+  // Already the source's text (it came from the room first): nothing written, nothing refused.
+  const errors = f.errors.length;
+  await type("Anna: Howdy, world", "Anna: Howdy, world!");
+  assert.equal(f.page(), "<main><section>Anna: Howdy, world!</section><section>B</section></main>");
+  assert.equal(f.errors.length, errors);
+  // So is a replacement the source already holds (the same word typed over the same letters by someone else first).
+  await type("Anna: Howdy, world?", "Anna: Howdy, world!");
+  assert.equal(f.page(), "<main><section>Anna: Howdy, world!</section><section>B</section></main>");
+  assert.equal(f.errors.length, errors);
+});
+
+test("someone else's change between letters of one typing starts a new step: Undo takes back the last letter only (am-23)", async () => {
+  const f = fixture();
+  const type = (before: string, after: string) => f.controller.applyNativeTextEdit({ path: PAGE, node: [0, 0], before, after, live: true, group: "g" });
+  await type("A", "AB");
+  await type("AB", "ABC");
+  const at = f.page().lastIndexOf(">B<") + 1;
+  f.mem.workspace.change(PAGE, [{ start: at, end: at + 1, text: "Bee", expected: "B" }], false);
+  assert.equal(f.page(), "<main><section>ABC</section><section>Bee</section></main>");
+  const before = f.mem.steps().length;
+  await type("ABC", "ABCD");
+  assert.equal(f.page(), "<main><section>ABCD</section><section>Bee</section></main>");
+  // Their change is a step of its own here (the fake records it); the letter after it starts a new one.
+  assert.equal(f.mem.steps().length, before + 1);
+  assert.equal(f.mem.undo(), true);
+  assert.equal(f.page(), "<main><section>ABC</section><section>Bee</section></main>");
+});
+
+test("text the source already has adds no step and selects nothing (am-23)", async () => {
+  const f = fixture({ page: "<main><section>AB</section><section>B</section></main>" });
+  const selected = f.mem.selected.length, steps = f.mem.steps().length;
+  await f.controller.applyNativeTextEdit({ path: PAGE, node: [0, 0], before: "A", after: "AB", live: true, group: "g" });
+  await f.controller.applyNativeTextEdit({ path: PAGE, node: [0, 0], before: "A", after: "AB", group: "g" });
+  assert.equal(f.mem.steps().length, steps);
+  assert.deepEqual(f.mem.selected.slice(selected).filter(Boolean), []);
+  assert.deepEqual(f.errors, []);
+});
+
+test("letters typed while the page opens, the page left meanwhile, go into its draft as one step (am-23)", async () => {
+  const f = fixture({ open: "styles/site.css" });
+  let route = "/";
+  let opened!: () => void;
+  const opening = new Promise<void>((resolve) => { opened = resolve; });
+  f.ports.runtime.site = { routes: { "/": PAGE, "/about/": "about.html" }, components: { "x-band": BAND } };
+  f.ports.nativePreview = { ...f.ports.nativePreview!, route: () => route };
+  // Opening the page waits; meanwhile another page shows, so nothing opens.
+  f.ports.view.restoreFile = async () => { await opening; };
+  const type = (before: string, after: string) => f.controller.applyNativeTextEdit({ path: PAGE, node: [0, 0], before, after, live: true, group: "g" });
+  const steps = f.mem.steps().length;
+  const letters = [type("A", "AB"), type("AB", "ABC"), type("ABC", "ABCD")];
+  route = "/about/";
+  opened();
+  await Promise.all(letters);
+  assert.deepEqual(f.errors, []);
+  assert.equal(f.mem.workspace.source(PAGE), "<main><section>ABCD</section><section>B</section></main>");
+  assert.equal(f.mem.steps().length, steps + 1);
+});
+
 // Text edits committed while the page is not open: the first opens it, the second waits its turn.
 function openingFixture() {
   const f = fixture({ open: "styles/site.css" });
   const restores: string[] = [];
-  f.ports.restoreFile = async (path, _epoch, options) => { restores.push(path); await f.mem.workspace.open(path, options?.beforeMount); };
+  f.ports.view.restoreFile = async (path, _at, options) => { restores.push(path); await f.mem.workspace.open(path, options?.beforeMount); };
   const type = (before: string, after: string) => f.controller.applyNativeTextEdit({ path: PAGE, node: [0, 0], before, after });
   return { ...f, restores, type };
 }
@@ -264,8 +358,8 @@ for (const moved of ["generation", "scope"] as const) {
   test(`a ${moved} change while queued text edits wait for the page writes neither`, async () => {
     const points = await forEachAwait(race => {
       const f = openingFixture();
-      const restore = f.ports.restoreFile;
-      f.ports.restoreFile = race.port("restoreFile", (...args: Parameters<typeof restore>) => restore(...args));
+      const restore = f.ports.view.restoreFile;
+      f.ports.view.restoreFile = race.port("restoreFile", (...args: Parameters<typeof restore>) => restore(...args));
       const done = Promise.all([f.type("A", "AB"), f.type("AB", "ABC")]);
       return { ...f, done };
     }, f => { if (moved === "generation") f.mem.bumpGeneration(); else f.mem.setScope("lex/site@other"); }, f => {
@@ -294,7 +388,7 @@ test("link popup writes chosen and typed page routes with the live site prefix",
     return elementEnd(html, tags, tags.findIndex(tag => tag.name === name), html.length);
   };
   const address = drawBar(f, f.target.node, {
-    nativeRouteInfo: () => ({ title: "Home" }),
+    preview: { ...f.ports.preview, nativeRouteInfo: () => ({ title: "Home" }) },
     nearestLink: html => ({ range: rangeOf(html, "a")!, node: [0, 0, 0] }),
     locateNativeElementRange: (html, node) => rangeOf(html, node.length === 3 ? "a" : "section"),
     editorModule: { ...f.ports.editorModule!, replaceActiveRange: edit => {
@@ -391,6 +485,118 @@ test("Bold wraps selected text and unwraps formatted text through the edit bar",
   assert.deepEqual(f.notices, []);
 });
 
+test("Text size chosen right after Bold, before the bar redraws, applies to the bolded source", () => {
+  const f = fixture({ page: "<main><p>Hello world</p></main>" });
+  const control = drawBar(f, f.target.node, textBarPorts(f), undefined, "p");
+  const bold = control("B"), size = control("Text size");
+  assert.ok(bold.kind === "button" && size.kind === "select");
+  bold.onPress();
+  size.onChange("l");
+  assert.equal(f.page(), '<main><p style="font-size: 1.25rem"><strong>Hello</strong> world</p></main>');
+  assert.deepEqual(f.mem.steps(), ["range", "range"]);
+  assert.deepEqual(f.notices, []);
+  assert.deepEqual(f.errors, []);
+});
+
+test("Heading level chosen right after Bold, before the bar redraws, applies to the bolded source", () => {
+  const f = fixture({ page: "<main><h2>Hello world</h2></main>" });
+  const control = drawBar(f, f.target.node, { ...textBarPorts(f), nativeTextTags: new Set(["h2"]), locateNativeElementRange: html => rangeOf(html, "h2") }, undefined, "h2");
+  const bold = control("B"), level = control("Heading level");
+  assert.ok(bold.kind === "button" && level.kind === "select");
+  bold.onPress();
+  level.onChange("h3");
+  assert.equal(f.page(), "<main><h3><strong>Hello</strong> world</h3></main>");
+  assert.deepEqual(f.notices, []);
+  assert.deepEqual(f.errors, []);
+});
+
+test("Text size applies when the latest source changed only inside the element", () => {
+  const f = fixture({ page: "<main><p>Hello world</p></main>" });
+  const size = drawBar(f, f.target.node, textBarPorts(f), undefined, "p")("Text size");
+  assert.ok(size.kind === "select");
+  f.mem.typeInto(PAGE, "<main><p>Hello there</p></main>");
+  size.onChange("l");
+  assert.equal(f.page(), '<main><p style="font-size: 1.25rem">Hello there</p></main>');
+  assert.deepEqual(f.notices, []);
+});
+
+test("Text size refuses once the element's own start tag changed in place", () => {
+  const f = fixture({ page: "<main><p>Hello world</p></main>" });
+  const size = drawBar(f, f.target.node, textBarPorts(f), undefined, "p")("Text size");
+  assert.ok(size.kind === "select");
+  f.mem.typeInto(PAGE, '<main><p class="x">Hello world</p></main>');
+  size.onChange("l");
+  assert.equal(f.page(), '<main><p class="x">Hello world</p></main>');
+  assert.deepEqual(f.notices, ["The source changed. Select the element again and try again."]);
+});
+
+// Finds `node` ([0, i]: the i-th child of <main>) by child index, as the real locator walks the parsed
+// tree; enough for these fixtures, whose children hold no element of their own name.
+function rangeAtPath(html: string, node: number[]) {
+  const main = html.indexOf(">") + 1;
+  const found = [...html.slice(main).matchAll(/<([a-z][a-z0-9]*)\b[^>]*>[\s\S]*?(<\/\1\s*>)/g)][node[1]];
+  if (!found) return undefined;
+  const start = main + found.index, end = start + found[0].length;
+  const tag = startTags(html).find(item => item.start === start)!;
+  return { start, end, tag, close: { start: end - found[2].length, end } };
+}
+
+for (const [moved, page, latest, node] of [
+  ["a new paragraph lands at its old place", "<main><p>A</p><p>B</p></main>", "<main><p>A</p><p>X</p><p>B</p></main>", [0, 1]],
+  ["its paragraph swapped with the next", "<main><p>A</p><p>B</p></main>", "<main><p>B</p><p>A</p></main>", [0, 0]],
+] as const) {
+  test(`Text size refuses once ${moved}, the same tags at the same path and offset`, () => {
+    const f = fixture({ page });
+    const size = drawBar(f, [...node], { ...textBarPorts(f), locateNativeElementRange: rangeAtPath }, undefined, "p")("Text size");
+    assert.ok(size.kind === "select");
+    f.mem.typeInto(PAGE, latest);
+    size.onChange("l");
+    assert.equal(f.page(), latest);
+    assert.deepEqual(f.notices, ["The source changed. Select the element again and try again."]);
+  });
+}
+
+test("Heading level refuses once its close tag changed", () => {
+  const f = fixture({ page: "<main><h2>Hi</h2></main>" });
+  const level = drawBar(f, f.target.node, { ...textBarPorts(f), nativeTextTags: new Set(["h2"]), locateNativeElementRange: rangeAtPath }, undefined, "h2")("Heading level");
+  assert.ok(level.kind === "select");
+  f.mem.typeInto(PAGE, "<main><h2>Hi</h2 ></main>");
+  level.onChange("h3");
+  assert.equal(f.page(), "<main><h2>Hi</h2 ></main>");
+  assert.deepEqual(f.notices, ["The source changed. Select the element again and try again."]);
+});
+
+test("Layout applies when the latest source changed only inside the block", () => {
+  const f = fixture({ page: '<main><div class="flow"><p>A</p></div></main>' });
+  const layout = drawBar(f, f.target.node, { locateNativeElementRange: rangeAtPath }, undefined, "div")("Layout");
+  assert.ok(layout.kind === "select");
+  f.mem.typeInto(PAGE, '<main><div class="flow"><p>A changed</p></div></main>');
+  layout.onChange("cards");
+  assert.equal(f.page(), '<main><div class="cards"><p>A changed</p></div></main>');
+  assert.deepEqual(f.notices, []);
+  assert.deepEqual(f.errors, []);
+});
+
+test("Text size refuses once the source after the element changed", () => {
+  const f = fixture({ page: "<main><p>Hello world</p></main>" });
+  const size = drawBar(f, f.target.node, { ...textBarPorts(f), locateNativeElementRange: rangeAtPath }, undefined, "p")("Text size");
+  assert.ok(size.kind === "select");
+  f.mem.typeInto(PAGE, "<main><p>Hello world</p><p>New</p></main>");
+  size.onChange("l");
+  assert.equal(f.page(), "<main><p>Hello world</p><p>New</p></main>");
+  assert.deepEqual(f.notices, ["The source changed. Select the element again and try again."]);
+});
+
+test("Text size from a bar drawn before its element's start tag moved still refuses", () => {
+  const f = fixture({ page: "<main><p>Hello world</p></main>" });
+  const size = drawBar(f, f.target.node, textBarPorts(f), undefined, "p")("Text size");
+  assert.ok(size.kind === "select");
+  f.mem.typeInto(PAGE, "<main> <p>Hello world</p></main>");
+  size.onChange("l");
+  assert.equal(f.page(), "<main> <p>Hello world</p></main>");
+  assert.deepEqual(f.notices, ["The source changed. Select the element again and try again."]);
+});
+
 test("Link wraps selected text; leaving its unused Address removes the empty link and its undo step", async () => {
   const source = "<main><p>Hello world</p></main>";
   const f = fixture({ page: source });
@@ -411,6 +617,15 @@ test("Link wraps selected text; leaving its unused Address removes the empty lin
   assert.deepEqual(f.mem.steps(), []);
   assert.equal(f.mem.undo(), false);
   assert.deepEqual(f.notices, []);
+  assert.deepEqual(f.errors, []);
+});
+
+test("an image's Media button opens media's image popup on that image", () => {
+  const f = fixture({ page: '<main><img src="a.png" alt="A"></main>' });
+  const opened: { path: string; node: number[] }[] = [];
+  f.ports.media.mediaController.editImage = async (target) => { opened.push(target); };
+  drawBar(f, f.target.node, { locateNativeElementRange: html => rangeOf(html, "img") }, undefined, "img")("Media").onPress!();
+  assert.deepEqual(opened, [{ path: PAGE, node: f.target.node }]);
   assert.deepEqual(f.errors, []);
 });
 
@@ -446,4 +661,18 @@ test("the bar includes the cardControls port's controls only outside sections an
       assert.equal(calls[0].selection.tag, "div");
     }
   }
+});
+
+// TOOLS-253: the edit bar reads a link's name as the Inbox does (src/inbox/site-items.ts), so the two agree.
+test("a link asks for a name only when nothing names it: an empty label asks; a title or a described picture inside names it", () => {
+  const nameFor = (link: string, named = false) => {
+    const f = fixture({ page: `<main>${link}</main>` });
+    const control = drawBar(f, f.target.node, { locateNativeElementRange: html => rangeOf(html, "a"), nativeNamedDescendant: () => named }, undefined, "a")("Name");
+    return control?.kind === "address" ? control.warning : undefined;
+  };
+  assert.equal(nameFor(`<a href="/" aria-label=""></a>`), "Needs a name");
+  assert.equal(nameFor(`<a href="/"></a>`), "Needs a name");
+  assert.equal(nameFor(`<a href="/" title="Cart"></a>`), undefined);
+  assert.equal(nameFor(`<a href="/" aria-labelledby="x"></a>`), undefined);
+  assert.equal(nameFor(`<a href="/"><img src="x" alt="Shop"></a>`, true), undefined);
 });

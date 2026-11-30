@@ -14,8 +14,10 @@ const OPTIMISER_SIDE = "The image optimisation worker endpoint replies to its ow
 const AUDIO = "The audio preparation Worker receives one file and returns its result independently of the preview.";
 const AUDIO_SIDE = "The audio preparation worker endpoint replies to its owner, not to the preview frame.";
 const REQUESTS = "Same-origin BroadcastChannel naming only the workspace whose Ask agent requests changed, so this browser's other tabs reload them; no preview frame (agent-watch tests and native-agent-quiet.spec).";
+const SIGNED_OUT = "Same-origin BroadcastChannel identifying which browser account signed out, or all accounts, so other editor tabs stop retaining its project memory and site copy (TOOLS-242, src/warm-copy.ts); no preview frame (warm-copy.test.ts).";
 const postAllowlist: AllowlistEntry[] = [
   { file: "src/drafts.ts", match: "channel", reason: DRAFTS },
+  { file: "src/warm-copy.ts", match: "signOutChannel", reason: SIGNED_OUT },
   { file: "src/components/agent-menu.ts", match: "channel", reason: REQUESTS },
   { file: "src/page-builder/media-optimise.ts", match: "worker", reason: OPTIMISER },
   { file: "src/page-builder/image-optimise.worker.ts", match: "self", reason: OPTIMISER_SIDE, count: 9 },
@@ -23,11 +25,15 @@ const postAllowlist: AllowlistEntry[] = [
   { file: "src/page-builder/audio-prepare.worker.ts", match: "self", reason: AUDIO_SIDE, count: 2 },
   { file: RUNTIME, match: "frame.contentWindow", reason: "The runtime sizes and requests its isolated measuring child; preview-wire.test.ts pins the child request shape." },
   { file: RUNTIME, match: "parent", reason: "The runtime's posts (emit and ready) are the frame side; preview-wire.test.ts pins their types and shapes.", count: 2 },
+  { file: "src/preview-visit.ts", match: "port", count: 2, reason: "A preview link's visitor page answers its own service worker on the MessageChannel port each file request (slice 35) and each question of how the page is (TOOLS-468) carries, not the preview frame." },
 ];
 const listenerAllowlist: AllowlistEntry[] = [
   { file: "src/agent-transport.ts", match: "source", reason: "Pinned agent relay WebSocket, not a preview frame; transport tests prove socket, workspace, tab and generation checks." },
+  { file: "src/preview-visit.ts", match: "navigator.serviceWorker", reason: "A preview link's visitor page hears file requests from its own service worker (slice 35), each with a reply port; not the preview frame." },
+  { file: "src/live-room.ts", match: "next", reason: "Live room WebSocket (ticket am-20), not a preview frame; live-room.test.ts proves it reads only its own socket's frames." },
   { file: "src/components/agent-menu.ts", match: "channel", reason: REQUESTS },
   { file: "src/drafts.ts", match: "channel", reason: DRAFTS },
+  { file: "src/warm-copy.ts", match: "heard", reason: SIGNED_OUT },
   { file: "src/page-builder/media-optimise.ts", match: "worker", reason: OPTIMISER },
   { file: "src/page-builder/image-optimise.worker.ts", match: "self", reason: OPTIMISER_SIDE },
   { file: "src/page-builder/media-prepare.ts", match: "worker", reason: AUDIO },
@@ -142,7 +148,7 @@ const bandAllowlist: AllowlistEntry[] = [
   { file: "src/native-structure.ts", match: { text: 'p: "Paragraph", a: "Link", button: "Button"', includes: true }, reason: "The object maps element names to user-facing kind labels rather than page banner/contentinfo ancestry.", count: 1 },
   { file: "src/page-builder/component-model.ts", match: { text: "/^(section|article|main|header|footer|nav|aside)$/", includes: true }, reason: "templateStructure stops heading-label discovery at nested landmarks, including header/footer, rather than deciding page banner/contentinfo ancestry.", count: 1 },
   { file: RUNTIME, match: { text: '"section,article,main,header,footer,nav,aside"', includes: true }, reason: "SECTIONING finds a heading's owning landmark for structure labels, including header/footer, rather than deciding page banner/contentinfo ancestry.", count: 1 },
-  { file: "src/controllers/page-structure-controller.ts", match: { text: '["main", "section", "header", "footer", "nav", "article", "aside", "slot"]', includes: true }, reason: "Page containers (and slot) that get no Text size control, rather than page banner/contentinfo ancestry.", count: 1 },
+  { file: "src/native-text-size.ts", match: { text: '["main", "section", "header", "footer", "nav", "article", "aside", "slot"]', includes: true }, reason: "Page containers (and slot) that get no Text size control, rather than page banner/contentinfo ancestry.", count: 1 },
   { file: "src/page-builder/native-operations.ts", match: { text: '["body", "main", "section", "article", "aside", "nav", "header", "footer", "div", "form", "fieldset"', includes: true }, reason: "containers defines conservative source insertion destinations rather than page banner/contentinfo ancestry.", count: 1 },
   { file: "src/page-builder/native-operations.ts", match: { text: '"a abbr address area article aside audio b base', includes: true }, reason: "htmlNames is the HTML vocabulary used to reject catalogue and foreign names in the strict source parser.", count: 1 },
 ];

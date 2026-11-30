@@ -1,8 +1,9 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 
 // Remember last boot (src/boot-memory.ts): a reload asks for the remembered
-// snapshot and files before the session is known, and shows them only once
-// the session, the listing and the fresh snapshot prove them.
+// snapshot and files before the boot has taken its session (the page asks for
+// the session itself, src/boot-early.ts), and shows them only once the
+// session, the listing and the fresh snapshot prove them.
 
 const HASH = '#repo=501&branch=main&file=index.html';
 const KEY = 'ase:boot-memory:v1:501';
@@ -22,23 +23,42 @@ const editMemory = (page: Page, edit: (memory: Memory) => void, memory: Memory) 
 };
 const sha = (memory: Memory, path: string) => memory.files.find((file) => file.path === path)!.sha;
 
-// Guessed reads go out while the session is held; their file contents are
-// marked (`data-guess` on the page's first h1), so a marked page proves the
-// guess was used.
+// The guess is the path when the browser kept no copy of the site (src/warm-copy.ts, tested in
+// native-warm-open.spec.ts): every document here starts with none.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => { indexedDB.deleteDatabase('native-site-editor-warm-copy'); });
+});
+
+// Guessed reads go out before the boot, once it has its session, chooses the
+// repository (its branch list, seen as a request even where a test answers
+// it); `hold` keeps the session's answer until released. Their file contents
+// are marked (`data-guess` on the page's first h1), so a marked page proves
+// the guess was used.
+// Only the next document's reads count: the first boot keeps reading the rest
+// of the site after its first paint (src/site-loading.ts, the text index), and
+// such a read can still leave the old document while the reload is under way.
+// The next document is the one a main-frame navigation request's answer commits
+// (a hash change or replaceState commits with no such answer and keeps the document).
 async function watchGuesses(page: Page, options: { hold?: boolean; snapshotFrom?: string } = {}) {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  const state = { sessionDone: false, early: [] as string[], late: [] as string[] };
+  const state = { answered: false, fresh: false, chosen: false, early: [] as string[], late: [] as string[] };
+  page.on('response', (response) => {
+    const request = response.request();
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) state.answered = true;
+  });
+  page.on('framenavigated', (frame) => { if (frame === page.mainFrame() && state.answered) state.fresh = true; });
   await page.route('**/api/session', async (route) => {
     const response = await route.fetch();
     if (options.hold) await gate;
     await route.fulfill({ response });
-    state.sessionDone = true;
   });
+  page.on('request', (request) => { if (state.fresh && /\/api\/branches\?/.test(request.url())) state.chosen = true; });
   const reads = async (route: Route) => {
+    if (!state.fresh) return route.continue();
     const url = new URL(route.request().url());
-    (state.sessionDone ? state.late : state.early).push(url.pathname + url.search);
-    if (state.sessionDone) return route.continue();
+    (state.chosen ? state.late : state.early).push(url.pathname + url.search);
+    if (state.chosen) return route.continue();
     if (url.pathname === '/api/snapshot' && options.snapshotFrom) {
       const real = await route.fetch({ url: url.toString().replace(encodeURIComponent(options.snapshotFrom), encodeURIComponent(REPO)) });
       return route.fulfill({ response: real });
@@ -67,7 +87,7 @@ test('a warm reload reads the remembered snapshot and files with the session and
 
   await expect(preview(page).locator('.hero h1[data-guess]')).toBeVisible();
   await expect(page.locator('#status')).toContainText('Up to date with main');
-  expect(state.late.filter((read) => read.startsWith('/api/snapshot')), 'no second snapshot').toEqual([]);
+  expect([...state.early, ...state.late].filter((read) => read.startsWith('/api/snapshot')), 'no second snapshot').toHaveLength(1);
   expect(state.late.filter((read) => read.includes(sha(memory, 'index.html'))), 'the page is not read again').toEqual([]);
   // The branch list still fills the selector.
   await expect(page.locator('#branch option')).not.toHaveCount(0);
@@ -88,8 +108,9 @@ test('a file whose SHA moved is not shown from the guess; the fresh content pain
 test("another account's memory is not used", async ({ page, baseURL }) => {
   const memory = await firstBoot(page, baseURL);
   await editMemory(page, (m) => { m.login = 'someone-else'; }, memory);
-  await watchGuesses(page);
+  const { state } = await watchGuesses(page);
   await page.reload();
+  await expect.poll(() => state.early.some((read) => read.startsWith('/api/files')), 'the guess was read').toBe(true);
   await expect(preview(page).locator('.hero h1')).toBeVisible();
   await expect(page.locator('#status')).toContainText('Up to date with main');
   await expect(preview(page).locator('[data-guess]')).toHaveCount(0);
@@ -117,8 +138,9 @@ test('a draft of the page wins over the remembered base', async ({ page, baseURL
     const key = 'astro-site-editor:draft:v1:' + JSON.stringify([scope.account, scope.repoId, scope.branch, 'index.html']);
     localStorage.setItem(key, JSON.stringify({ ...scope, version: 1, path: 'index.html', baseSha, original, content: original.replace('<h1', '<h1 data-draft="1"'), updatedAt: Date.now() }));
   }, [original, sha(memory, 'index.html')] as const);
-  await watchGuesses(page);
+  const { state } = await watchGuesses(page);
   await page.reload();
+  await expect.poll(() => state.early.some((read) => read.startsWith('/api/files')), 'the guess was read').toBe(true);
   await expect(preview(page).locator('.hero h1[data-draft]')).toBeVisible();
   await expect(preview(page).locator('[data-guess]')).toHaveCount(0);
 });
@@ -138,14 +160,17 @@ test('a deleted remembered branch takes the normal path: its message, and anothe
   await expect(preview(page).locator('.hero h1')).toBeVisible();
 });
 
-test('a failed branch list on the remembered path still paints, on the remembered branch', async ({ page, baseURL }) => {
+// A failed list says so as the plain path does, beside the open site: the selector keeps the remembered
+// branch, disabled, as it has no other branch to offer.
+test('a failed branch list on the remembered path still paints, on the remembered branch, and says the list failed', async ({ page, baseURL }) => {
   await firstBoot(page, baseURL);
   await watchGuesses(page);
   await page.route(/\/api\/branches\?/, (route) => route.fulfill({ status: 500, json: { error: 'down' } }));
   await page.reload();
   await expect(preview(page).locator('.hero h1[data-guess]')).toBeVisible();
   await expect(page.locator('#branch')).toHaveValue('main');
-  await expect(page.locator('#branch')).toBeEnabled();
+  await expect(page.locator('#branch')).toBeDisabled();
+  await expect(page.locator('#notice')).toHaveText('down');
 });
 
 test('a stalled guessed snapshot does not hold the branch picker once the branch list is in', async ({ page, baseURL }) => {
@@ -177,8 +202,9 @@ test('a branch list that fails before the guessed snapshot lands does not drop t
   await expect(page.locator('#branch')).toBeDisabled();
   release();
   await expect(preview(page).locator('.hero h1[data-guess]')).toBeVisible();
-  await expect(page.locator('#branch')).toBeEnabled();
   await expect(page.locator('#branch')).toHaveValue('main');
+  await expect(page.locator('#branch')).toBeDisabled();
+  await expect(page.locator('#notice')).toHaveText('down');
 });
 
 test('a failed branch list and a guess that never lands show the branch failure within the bound', async ({ page, baseURL }) => {
@@ -189,7 +215,7 @@ test('a failed branch list and a guess that never lands show the branch failure 
   await page.route(/\/api\/branches\?/, (route) => route.fulfill({ status: 500, json: { error: 'down' } }));
   await page.reload();
   await expect(page.locator('#branch option')).toHaveText(['Branches unavailable'], { timeout: 8_000 });
-  await expect(page.locator('#content')).toContainText('Branches could not be loaded. Reload repositories to retry.');
+  await expect(page.locator('#content')).toContainText('Branches could not be loaded.');
   // The guess arriving late neither opens nor paints.
   release();
   // fixed-wait: Asserts the released speculative boot result never paints after the branch failure handoff.
@@ -204,7 +230,7 @@ test('a failed branch list and a failed guess take the normal error path', async
   await page.route(/\/api\/branches\?/, (route) => route.fulfill({ status: 500, json: { error: 'down' } }));
   await page.reload();
   await expect(page.locator('#branch option')).toHaveText(['Branches unavailable']);
-  await expect(page.locator('#content')).toContainText('Branches could not be loaded. Reload repositories to retry.');
+  await expect(page.locator('#content')).toContainText('Branches could not be loaded.');
 });
 
 // Reload repositories from the menu (src/main.ts refreshRepositoryList).
@@ -221,7 +247,7 @@ test('a guess taken before a new listing clears the selection writes nothing whe
   const gate = new Promise<void>((resolve) => { release = resolve; });
   // The guessed snapshot (asked for before the session) is held until the selection is cleared.
   await page.route(/\/api\/snapshot\?/, async (route) => {
-    if (state.sessionDone) return route.fallback();
+    if (state.chosen) return route.fallback();
     const response = await route.fetch();
     await gate;
     await route.fulfill({ response });
@@ -240,14 +266,15 @@ test('a guess taken before a new listing clears the selection writes nothing whe
 
   listed.without = true;
   await reloadRepositories(page);
-  await expect(page.locator('#content')).toContainText('Open a project');
+  await expect(page.getByRole('main', { name: 'Projects', exact: true })).toBeVisible();
   const landed = page.waitForResponse((response) => response.url().includes('/api/snapshot'));
   release();
   await (await landed).finished();
 
-  // Access back: the remembered repository opens afresh, and its page is read, not taken from the guess.
+  // Access back: choose the repository again; its page is read, not taken from the guess.
   listed.without = false;
   await reloadRepositories(page);
+  await page.locator('.project-overview [data-open="501"]').click();
   await expect(preview(page).locator('.hero h1')).toBeVisible();
   await expect(preview(page).locator('[data-guess]')).toHaveCount(0);
   expect(state.late.some((read) => read.startsWith('/api/file') && read.includes(sha(memory, 'index.html'))), 'the page is read afresh').toBe(true);
@@ -261,7 +288,7 @@ test('a guess that won, abandoned by a new listing before its file batch lands: 
   const branchesGate = new Promise<void>((resolve) => { releaseBranches = resolve; });
   // The guessed file batch (marked, as watchGuesses does) is held until the selection is cleared.
   await page.route(/\/api\/files\?/, async (route) => {
-    if (state.sessionDone) return route.fallback();
+    if (state.chosen) return route.fallback();
     const real = await route.fetch();
     const body = await real.json() as { files: Record<string, string> };
     for (const key of Object.keys(body.files)) body.files[key] = body.files[key].replace('<h1', '<h1 data-guess="1"');
@@ -284,14 +311,14 @@ test('a guess that won, abandoned by a new listing before its file batch lands: 
     await route.fulfill({ response, json: [9001, 9002].map((id) => ({ ...base, id, name: `other-${id}`, full_name: `native-demo-user/other-${id}` })) });
   });
   await page.reload();
-  // The guess won (its branch is picked before the branch list); the page waits on the held batch.
+  // The guess won (its branch is picked before the branch list, which it waits for, disabled); the page waits on the held batch.
   await expect(page.locator('#branch')).toHaveValue('main');
-  await expect(page.locator('#branch')).toBeEnabled();
+  await expect(page.locator('#branch')).toBeDisabled();
   await expect(page.locator('#content')).toContainText('Opening your repository…');
 
   listed.without = true;
   await reloadRepositories(page);
-  await expect(page.locator('#content')).toContainText('Open a project');
+  await expect(page.getByRole('main', { name: 'Projects', exact: true })).toBeVisible();
   const landed = page.waitForResponse((response) => response.url().includes('/api/files'));
   releaseFiles();
   releaseBranches();
@@ -299,6 +326,7 @@ test('a guess that won, abandoned by a new listing before its file batch lands: 
 
   listed.without = false;
   await reloadRepositories(page);
+  await page.locator('.project-overview [data-open="501"]').click();
   await expect(preview(page).locator('.hero h1')).toBeVisible();
   await expect(preview(page).locator('[data-guess]')).toHaveCount(0);
   expect(state.late.some((read) => read.startsWith('/api/file') && read.includes(sha(memory, 'index.html'))), 'the page is read afresh').toBe(true);

@@ -1,4 +1,5 @@
 import { requestJson } from "./http";
+import { bodyLimit } from "./routes";
 import { HttpError, boundedJson } from "./github";
 import type { Env, StoredValue } from "./app";
 
@@ -24,6 +25,8 @@ export interface GitHubAppConfig {
   clientId: string;
   clientSecret: string;
   slug: string;
+  /** The push webhook's secret GitHub made with the App (ticket am-32); GITHUB_WEBHOOK_SECRET wins over it when set. */
+  webhookSecret?: string;
 }
 
 export interface OwnerSetupState {
@@ -52,13 +55,23 @@ export function hasOwnerSetup(env: Env) {
   return validOwnerToken(env.OWNER_SETUP_TOKEN) || Boolean(ownerLogin(env));
 }
 
+/** Whether GitHub can deliver webhooks to `origin`: https, and not this machine (a local owner setup, dev.vars.example). */
+function reachable(origin: string) {
+  const { protocol, hostname } = new URL(origin);
+  return protocol === "https:" && !/^(localhost|.*\.localhost|127(\.\d{1,3}){3}|0\.0\.0\.0|\[::1?\])$/i.test(hostname);
+}
+
 export function githubAppManifest(origin: string, aliases: string[] = [], owner = "") {
+  const pushes = reachable(origin);
   return {
     // GitHub App names are unique across GitHub and at most 34 characters.
     name: owner ? `native-site-editor-${owner}`.slice(0, 34) : "native-site-editor-techies",
     url: origin,
     public: true,
-    hook_attributes: { active: false, url: `${origin}/auth/setup/webhook` },
+    // Pushes reach open tabs (ticket am-32, worker/github-webhook.ts): GitHub makes the secret and hands it back with the App.
+    // An address GitHub cannot reach (a local setup) keeps the webhook off; its tabs check on focus.
+    hook_attributes: { active: pushes, url: `${origin}/api/github/webhook` },
+    ...(pushes ? { default_events: ["push"] } : {}),
     redirect_url: `${origin}/auth/setup/callback`,
     callback_urls: [origin, ...aliases].map((value) => `${value}/auth/callback`),
     // One trip to GitHub for a new user: installing the App also signs in
@@ -71,7 +84,7 @@ export function githubAppManifest(origin: string, aliases: string[] = [], owner 
       // the check runs of hosts that deploy without one (Cloudflare Workers Builds).
       actions: "read",
       checks: "read",
-      // Get started creates the user's new repository (POST /user/repos).
+      // The setup wizard creates the user's new repository (POST /user/repos).
       administration: "write",
       // Publish: GitHub Pages (enable, custom domain), the deploy workflow
       // file, the repository secrets of a Cloudflare or Spacefast pipeline,
@@ -267,6 +280,7 @@ export async function convertManifest(
   const data = (await boundedJson(response, 1024 * 1024)) as {
     client_id?: string;
     client_secret?: string;
+    webhook_secret?: string | null;
     slug?: string;
     owner?: { login?: string };
   };
@@ -276,12 +290,13 @@ export async function convertManifest(
     clientId: data.client_id,
     clientSecret: data.client_secret,
     slug: data.slug,
+    ...(data.webhook_secret ? { webhookSecret: data.webhook_secret } : {}),
     owner: data.owner?.login ?? "",
   };
 }
 
 export async function setupPayload(request: Request) {
-  const data = await requestJson(request, 1024);
+  const data = await requestJson(request, bodyLimit(request));
   return typeof data?.token === "string" ? data.token : "";
 }
 

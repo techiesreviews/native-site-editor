@@ -11,17 +11,22 @@ import type { SelectionRect } from "./edit-bar";
 import type { InsertPoint } from "./insert-controls";
 import type { ItemGridReport } from "./card-grid-controls";
 import type { PinLocator } from "./agent-pins";
+import type { ChipUndoFields } from "../agent-presence";
 import { parseDropReport, type DropReport } from "../page-builder/drop-report";
 import { readCascade, readSelectedRules, type NativeCascade, type NativeSelectedRule } from "../style-cascade";
 import { readCrumbs, type CanvasCrumb } from "../page-builder/canvas-model";
 
 import { FRAME_SOURCE, HOST_SOURCE } from "./preview-wire";
+import type { PageCaretPoint, PageCaretRect, PageTextCaret } from "./page-caret-port";
+import { pictureReplyTypes } from "../../shared/media-kinds";
 export { HOST_SOURCE } from "./preview-wire";
 
 /** A component instance around the selection, as the frame reports it (the receiver adds `paintedSource`). */
 export type FrameHost = Omit<NonNullable<NativePreviewSelection["host"]>, "paintedSource">;
 // Rules whose path the frame reported; the receiver keeps those of files it shows.
 type Styles = { selectors: NativeSelectedRule[]; cascade: NativeCascade | undefined };
+/** A picture the frame made (src/agent-picture.ts), or why it made none. */
+export type PictureReport = { error: string } | { data: string; mimeType: string; width: number; height: number; viewport: number };
 type Frame<T extends string, P = object> = { source: typeof FRAME_SOURCE; type: T; context: string | undefined } & P;
 
 export type FrameMessage =
@@ -29,7 +34,12 @@ export type FrameMessage =
   | Frame<"image-drop", { path: string; node: number[]; width: number | undefined; files: File[] }>
   | Frame<"image-edit", { path: string; node: number[]; width: number | undefined }>
   | Frame<"patched", { id: number; ok: boolean }>
-  | Frame<"text-edit", { path: string; node: number[]; before: string; after: string }>
+  // `live`: typing goes on (sent letter by letter, ticket am-23); `seq` numbers the frame's text edits, `session` its typing.
+  | Frame<"text-edit", { path: string; node: number[]; before: string; after: string; live: boolean; seq: number; session: number }>
+  // This tab's caret in the text it types in (ticket am-23): its element and text offsets; null once typing ends.
+  | Frame<"text-caret", { caret: PageTextCaret | null }>
+  // Where others' carets (the host's `carets`) are in the frame's viewport, with their selections as boxes.
+  | Frame<"caret-rects", { rects: PageCaretRect[] }>
   // Typing in the element at `node` goes on, or (`left`) it was left.
   | Frame<"typing", { path: string; node: number[]; left: boolean }>
   | Frame<"route", { href: string }>
@@ -46,6 +56,8 @@ export type FrameMessage =
   | Frame<"slot-ghosts", { report: unknown }>
   | Frame<"image-measured", { id: number; report: ImageReport }>
   | Frame<"inspect-result", { id: number; report: unknown }>
+  // A picture of the page for an agent (ticket am-14): base64 data, or why there is none.
+  | Frame<"picture-result", { id: number; report: PictureReport }>
   | Frame<"ack", { id: number }>
   | Frame<"ready", { load: string | undefined }>
   | Frame<"error", { message: string }>
@@ -66,6 +78,8 @@ export type FrameMessage =
   | Frame<"component-styles", { tags: string[] }>
   | Frame<"shortcut", { name: string }>
   | Frame<"refusal-note-action">
+  // The Undo on an agent's chip pressed (ticket am-49): the mark it was drawn for (its token) and the change it offered.
+  | Frame<"agent-chip-undo", { token: string; change: string }>
   // The canvas stopped play `id` (its end, an error, or the element redrawn).
   | Frame<"media-ended", { id: number }>;
 
@@ -84,14 +98,19 @@ export type HostMessage =
   | Host<"finish-typing", { id: number }>
   | Host<"measure-image", { id: number; request: NativeNodeRequest & { image?: { width: number; height: number }; slot?: string; style?: string } }>
   | Host<"inspect", { id: number; request: { path?: string; node?: number[]; selector?: string; limit?: number } }>
-  | Host<"theme", { focus: string; component: string; presence: string }>
-  // An agent working on the element at `request` (its page's section, ticket 33); null: no agent at work here.
-  | Host<"agent-presence", { request: NativeNodeRequest | null; name: string }>
+  // `width`/`height`: the frame it is drawn in (none: the preview's own); `node`: the element pictured (none: the first screen).
+  | Host<"picture", { id: number; request: { path: string; node?: number[]; width?: number; height?: number; limit?: number } }>
+  | Host<"theme", { focus: string; component: string }>
+  // The agents working on elements (their pages' sections, tickets 33, am-11), each in its colour, its chip's orange while it asks (sRGB); none: no agent at work.
+  // `bare`: no chip (its name is on a pin); `token`, `change`, `undo`: its chip's Undo for the agent's latest change to the page (ticket am-49), with `problem` its refusal.
+  | Host<"agent-presence", { agents: ({ request: NativeNodeRequest; name: string; color: string; chip: string; bare?: true; fade?: number } & Partial<ChipUndoFields>)[] }>
   | Host<"component-focus", { tag: string }>
   | Host<"edit-component", { mode: EditComponentFrameMode | undefined }>
   | Host<"viewing", { viewing: boolean }>
   | Host<"scroll-by", { dy: number; smooth?: boolean }>
   | Host<"pins", { pins: PinLocator[] }>
+  // Others' carets on the page (ticket am-23): each at a text offset of an element of the file `path`; `anchor` where its selection began.
+  | Host<"carets", { carets: PageCaretPoint[] }>
   | Host<"show-pin", { id: string }>
   | Host<"assets", Pick<UpdatePayload, "styles" | "componentStyles"> & { assetChanges: AssetChanges }>
   | Host<"canvas-crumb", { action: "select" | "hover"; index: number }>
@@ -121,12 +140,13 @@ type PressPhase = Extract<FrameMessage, { type: "press-drag" }>["phase"];
 // A press drag's start names a block in one render's DOM; its later steps belong to the drag.
 export const FRESHNESS: { [T in FrameMessage["type"]]: T extends "press-drag" ? Record<PressPhase, Freshness> : Freshness } = {
   "typing-finished": "reply", "image-drop": "render", "image-edit": "action", patched: "reply", "text-edit": "action", typing: "action",
+  "text-caret": "whole", "caret-rects": "whole",
   route: "action", format: "action", move: "action", "press-drag": { start: "render", move: "action", end: "action", cancel: "action" },
   "canvas-clear": "action", "pin-rects": "whole", "drop-containers": "reply", "dismiss-context-menu": "action",
-  "slot-ghosts": "render", "inspect-result": "reply", "image-measured": "reply", ack: "reply", ready: "lifecycle", error: "render", "clear-error": "render",
+  "slot-ghosts": "render", "inspect-result": "reply", "picture-result": "reply", "image-measured": "reply", ack: "reply", ready: "lifecycle", error: "render", "clear-error": "render",
   "insert-points": "render", "section-hover": "render", "text-selection": "render", "item-grids": "render", structure: "render",
   "selection-rect": "render", select: "render", "default-styles": "render", "component-styles": "render",
-  shortcut: "action", "refusal-note-action": "action", "media-ended": "action",
+  shortcut: "action", "refusal-note-action": "action", "media-ended": "action", "agent-chip-undo": "action",
 };
 
 const object = (value: unknown): Record<string, unknown> | undefined =>
@@ -144,6 +164,7 @@ function readRect(raw: unknown): SelectionRect | undefined {
   if (!rect || !finite(rect.top) || !finite(rect.left) || !finite(rect.width) || !finite(rect.height) || !finite(rect.bottom) || !finite(rect.right)) return undefined;
   const read: SelectionRect = { top: rect.top, left: rect.left, width: rect.width, height: rect.height, bottom: rect.bottom, right: rect.right };
   if (finite(rect.inset) && rect.inset > 0) read.inset = rect.inset;
+  if (finite(rect.clear) && rect.clear < rect.top) read.clear = rect.clear;
   return read;
 }
 
@@ -281,7 +302,30 @@ export function readFrameMessage(data: unknown): FrameMessage | undefined {
       return typeof raw.id === "number" ? { ...base(raw.type), id: raw.id, ok: raw.ok === true } : undefined;
     case "text-edit":
       if (typeof raw.path !== "string" || typeof raw.before !== "string" || typeof raw.after !== "string" || raw.after.length > 100_000) return undefined;
-      return indexes(raw.node) ? { ...base(raw.type), path: raw.path, node: raw.node, before: raw.before, after: raw.after } : undefined;
+      return indexes(raw.node) ? { ...base(raw.type), path: raw.path, node: raw.node, before: raw.before, after: raw.after,
+        live: raw.live === true, seq: index(raw.seq) ? raw.seq : 0, session: index(raw.session) ? raw.session : 0 } : undefined;
+    case "text-caret": {
+      const caret = object(raw.caret);
+      if (!caret) return { ...base(raw.type), caret: null };
+      const { path, node, anchor, head } = caret;
+      return typeof path === "string" && indexes(node) && index(anchor) && index(head) ? { ...base(raw.type), caret: { path, node, anchor, head } } : undefined;
+    }
+    case "caret-rects":
+      if (!Array.isArray(raw.rects)) return undefined;
+      return {
+        ...base(raw.type),
+        rects: raw.rects.slice(0, 64).flatMap((entry) => {
+          const item = object(entry);
+          if (!item || typeof item.id !== "string") return [];
+          const line = object(item.caret);
+          const caret = line && finite(line.left) && finite(line.top) && finite(line.height) && line.height > 0 ? { left: line.left, top: line.top, height: line.height } : null;
+          const tints = (Array.isArray(item.tints) ? item.tints : []).slice(0, 100).flatMap((box) => {
+            const part = object(box);
+            return part && finite(part.left) && finite(part.top) && finite(part.width) && finite(part.height) ? [{ left: part.left, top: part.top, width: part.width, height: part.height }] : [];
+          });
+          return [{ id: item.id, caret, tints }];
+        }),
+      };
     case "typing":
       return typeof raw.path === "string" && indexes(raw.node) ? { ...base(raw.type), path: raw.path, node: raw.node, left: raw.left === true } : undefined;
     case "route":
@@ -303,6 +347,9 @@ export function readFrameMessage(data: unknown): FrameMessage | undefined {
     case "clear-error":
     case "refusal-note-action":
       return base(raw.type);
+    case "agent-chip-undo":
+      return typeof raw.token === "string" && raw.token.length <= 40 && typeof raw.change === "string" && raw.change.length <= 200
+        ? { ...base(raw.type), token: raw.token, change: raw.change } : undefined;
     case "pin-rects":
       if (!Array.isArray(raw.rects)) return undefined;
       return {
@@ -342,6 +389,15 @@ export function readFrameMessage(data: unknown): FrameMessage | undefined {
     }
     case "inspect-result":
       return { ...base(raw.type), id: Number(raw.id), report: raw.report };
+    case "picture-result": {
+      const report = object(raw.report);
+      if (!index(raw.id) || !report) return undefined;
+      if (typeof report.error === "string") return { ...base(raw.type), id: raw.id, report: { error: report.error.slice(0, 2000) } };
+      const size = (value: unknown): value is number => integer(value) && value > 0 && value <= 4096;
+      const { data, mimeType, width, height, viewport } = report;
+      if (typeof data !== "string" || !pictureReplyTypes.includes(String(mimeType)) || !size(width) || !size(height) || !size(viewport)) return undefined;
+      return { ...base(raw.type), id: raw.id, report: { data, mimeType: String(mimeType), width, height, viewport } };
+    }
     case "ack":
       return { ...base(raw.type), id: Number(raw.id) };
     case "ready":

@@ -55,6 +55,14 @@ export interface FileOperationsPorts {
   requestAnimationFrame(callback: () => void): void;
   openFolder(path: string): void;
   fileRow(path: string): { focus(): void } | undefined;
+  /** After a copy or rename the person made in Files: its row, shown even where a search would leave it out. */
+  revealFile(path: string): { focus(): void } | undefined;
+  /** The rows beside a file's row as shown now, the next then the one before (none when it has no row). */
+  rowsBeside(path: string): string[];
+  /** Where the focus goes in Files when no row is left to take it (a search's found files, or its field). */
+  focusFiles(): void;
+  /** What the explorer's search holds: a person's copy or rename shows its file only while the search is as it was. */
+  filesSearch(): string;
   renderFileTree(): void;
   filesTabOpen(): boolean;
 }
@@ -118,10 +126,11 @@ export function createFileOperationsController(ports: FileOperationsPorts) {
 
   // Renames or moves a file or folder to `to`: the pages among them that other
   // pages link to are named in a confirmation first.
-  async function moveFileTarget(source: FileRowTarget, to: string, operation: "rename" | "move", options?: { keepOldAddress?: boolean }): Promise<string | undefined> {
+  /** `search`: what the explorer's search held as the person acted, when that was before this call (its code still loading). */
+  async function moveFileTarget(source: FileRowTarget, to: string, operation: "rename" | "move", options?: { keepOldAddress?: boolean; reveal?: boolean; search?: string }): Promise<string | undefined> {
     // The stamp, the file list and the target's drafts as the action began: held through the
     // index, the branch reads and the dialog (the guard is proved before the plan and at the write).
-    const since = ports.edits.stamp(), key = ports.nativeFiles().sort().join("\n"), drafts = targetDrafts(source);
+    const since = ports.edits.stamp(), key = ports.nativeFiles().sort().join("\n"), drafts = targetDrafts(source), typed = options?.search ?? ports.filesSearch();
     // Media files (what the Media screen lists) rename by the media plan; fonts, archives and the rest keep the file rename.
     const media = isMediaTarget(source);
     if (media && operation === "rename") to = to.slice(0, to.lastIndexOf("/") + 1) + mediaFileName(source.path, to.split("/").at(-1)!);
@@ -194,15 +203,17 @@ export function createFileOperationsController(ports: FileOperationsPorts) {
       ? urlDialog ? `The site changed while the ${operation === "rename" ? "Rename" : "Move"} dialog was open, so nothing was ${operation === "rename" ? "renamed" : "moved"}. Try again to see the latest links.` : "The repository changed meanwhile. Try again."
       : outcome.message;
     if (outcome.message) return outcome.message;
-    focusMovedFile(to);
+    focusMovedFile(to, options?.reveal ? typed : undefined);
     return undefined;
   }
 
-  function focusMovedFile(to: string) {
+  /** `typed`: the person moved or renamed it in Files with that search, so it shows, focused, even where the search would leave
+   * it out, unless they typed another search meanwhile. An agent's move (none) leaves the person's search and focus alone. */
+  function focusMovedFile(to: string, typed?: string) {
     ports.requestAnimationFrame(() => {
       for (let part = ports.parentOf(to); part; part = ports.parentOf(part)) ports.openFolder(part);
       if (!ports.fileRow(to)) ports.renderFileTree();
-      if (ports.filesTabOpen()) ports.fileRow(to)?.focus();
+      if (typed === ports.filesSearch() && ports.filesTabOpen()) ports.revealFile(to)?.focus();
     });
   }
 
@@ -350,6 +361,8 @@ export function createFileOperationsController(ports: FileOperationsPorts) {
     let cancelled = false;
     const cancel = `Cancelled deleting ${target.path}`;
     const key = ports.nativeFiles().sort().join("\n"), drafts = targetDrafts(target);
+    // A person's delete: the rows beside it as Delete was pressed, where the focus goes once its own row has gone.
+    const beside = agent ? [] : ports.rowsBeside(target.path);
     const indexed = await ports.ensureNativeTextIndex();
     if (indexed && since.holds()) { ports.errorMessage(new Error(indexed)); return indexed; }
     // Uploaded and moved files hold no source to record: their draft revisions are the proof.
@@ -436,13 +449,25 @@ export function createFileOperationsController(ports: FileOperationsPorts) {
     if (cancelled) { if (!outcome.ok) ports.announce(cancel); return "Cancelled."; }
     const error = !outcome.ok && outcome.reason === "stale" ? changed : outcome.message;
     if (error) { ports.errorMessage(new Error(error)); if (!outcome.ok && outcome.reason === "refused") ports.refuse(error); return error; }
-    ports.requestAnimationFrame(() => { if (ports.filesTabOpen()) (ports.fileRow(target.path) ?? ports.fileRow(ports.parentOf(target.path)))?.focus(); });
+    // An agent's delete leaves the person's focus where it is. A person's goes to the row still showing the file (deleted, with
+    // Restore), else the next row, else the one before, else its folder (or the nearest one shown: a folder only new files
+    // were in goes with its last one) (ux-rulebook B2).
+    ports.requestAnimationFrame(() => {
+      if (agent || !ports.filesTabOpen()) return;
+      const folders: string[] = [];
+      for (let folder = ports.parentOf(target.path); folder; folder = ports.parentOf(folder)) folders.push(folder);
+      for (const path of [target.path, ...beside, ...folders]) {
+        const row = ports.fileRow(path);
+        if (row) return row.focus();
+      }
+      ports.focusFiles();
+    });
     return undefined;
   }
 
   // A copy of a file beside it, `name-copy.ext`, as a new file.
-  async function duplicateFileTarget(target: FileRowTarget) {
-    const since = ports.edits.stamp();
+  async function duplicateFileTarget(target: FileRowTarget, search = ports.filesSearch()) {
+    const since = ports.edits.stamp(), typed = search;
     const scope = ports.draftScope();
     if (!scope || target.folder || target.gone) return;
     let found: MovableFile[];
@@ -461,7 +486,8 @@ export function createFileOperationsController(ports: FileOperationsPorts) {
     if (ports.draftStore().error) { ports.errorMessage(new Error(ports.draftStore().error!)); return; }
     ports.afterFileChanges();
     ports.announce(`Duplicated ${target.path} as ${to}.`);
-    ports.requestAnimationFrame(() => ports.fileRow(to)?.focus());
+    // Shown and focused, unless the person typed another search meanwhile (it stays).
+    ports.requestAnimationFrame(() => { if (ports.filesTabOpen() && ports.filesSearch() === typed) ports.revealFile(to)?.focus(); });
   }
 
   return { deleteFileTarget, duplicateFileTarget, restoreFileTarget, protectedProblem, moveProblem, fileMoveProblem, targetFiles, pageLinks, moveFileTarget };

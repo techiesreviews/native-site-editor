@@ -2,12 +2,24 @@ import "./repository-menu.css";
 import { mountDropdown } from "./dropdown";
 import { mountFlyout } from "./flyout";
 import { button, link, node } from "../ui/dom";
-import { setIcon } from "../icons";
+import { iconButton } from "../ui/icon-button/icon-button";
+import { textButton } from "../ui/text-button/text-button";
+import { icon, setIcon } from "../icons";
 import { noteCount, noteWords, tileWords, type FinishedNote } from "../finished-elsewhere";
 import { sameBranch, sameRepository } from "../workspace-session";
 import type { Repository, SessionInfo } from "../../shared/types";
 
 type Account = NonNullable<SessionInfo["accounts"]>[number];
+/** Preview link or Edit together (ticket 58; src/workspace-shares.ts, src/preview-share.ts): its row loads on the menu's
+ * first open (src/shares-later.ts). */
+export interface SharesMenuPort {
+  /** Whether the row shows at all (Preview link: this editor has a preview Worker). With no site open it shows dimmed. */
+  offered(): boolean;
+  /** Draws the row into `root` once it has loaded. */
+  draw(actionClass: string, root: HTMLElement): Promise<{ refresh(): void; destroy(): void }>;
+  /** The project tile: it shows a dot while a link is on. */
+  tile(trigger: HTMLElement): void;
+}
 
 // GitHub decides which repositories the editor's GitHub App can reach, and
 // its API only lets classic tokens change that, so adding and removing a
@@ -33,9 +45,12 @@ export function createRepositoryMenu(options: {
   onAccessChanged: () => void;
   onSwitchAccount: (login: string) => void;
   onSignOut: () => void;
+  onOverview?: () => void;
   onSiteSettings?: () => void;
   /** A row with finished work clicked: its project and branch open with its changes. */
   onNote?: (note: FinishedNote) => void;
+  share?: SharesMenuPort;
+  preview?: SharesMenuPort;
 }) {
   const root = node("div", "repository-menu");
   const trigger = node("button", "repository-menu__trigger");
@@ -68,10 +83,7 @@ export function createRepositoryMenu(options: {
   const heading = node("div", "repository-menu__heading");
   const title = node("span", "", "Repositories");
   title.id = "repository-menu-title";
-  const reload = button("", options.onReload, "repository-menu__heading-button");
-  setIcon(reload, "arrows-clockwise");
-  reload.title = "Reload repositories";
-  reload.setAttribute("aria-label", "Reload repositories");
+  const reload = iconButton("Reload repositories", icon("arrows-clockwise"), { action: options.onReload, className: "repository-menu__heading-button" });
   heading.append(title, reload);
   const search = node("input", "repository-menu__search");
   search.type = "search";
@@ -92,6 +104,7 @@ export function createRepositoryMenu(options: {
   branch.append(node("option", "", "—"));
   const add = accessLink("Add repositories", "repository-menu__add");
   sites.append(heading, search, list, empty, select, branch);
+  if (options.onOverview) sites.prepend(button("All projects", options.onOverview, "text-button repository-menu__action repository-menu__overview"));
   if (add) sites.append(add);
   // The App's installations/new page lets the user pick the account or organisation.
   const another = options.installUrl ? anotherAccountLink(options.installUrl) : undefined;
@@ -105,12 +118,8 @@ export function createRepositoryMenu(options: {
   branchesHeading.setAttribute("role", "none");
   const branchesTitle = node("span", "", "Branches");
   branchesTitle.setAttribute("aria-hidden", "true");
-  const refresh = node("button", "flyout__icon-button");
-  setIcon(refresh, "arrows-clockwise");
-  refresh.type = "button";
+  const refresh = iconButton("Refresh from GitHub", icon("arrows-clockwise"), { className: "flyout__icon-button" });
   refresh.id = "refresh";
-  refresh.title = "Refresh from GitHub";
-  refresh.setAttribute("aria-label", "Refresh from GitHub");
   refresh.setAttribute("role", "menuitem");
   refresh.disabled = true;
   branchesHeading.append(branchesTitle, refresh);
@@ -133,7 +142,29 @@ export function createRepositoryMenu(options: {
   siteSlot.id = "site-actions";
   const actions = node("div", "repository-menu__section repository-menu__actions");
   actions.append(siteSlot);
-  if (options.onSiteSettings) actions.append(button("Site settings", options.onSiteSettings, actionClass));
+  // Site settings (mock-up 05 v2): a row here, shown only while a site is open (pages-and-files-host.ts).
+  if (options.onSiteSettings) actions.append(Object.assign(button("Site settings", options.onSiteSettings, actionClass), { id: "site-settings-toggle", hidden: true }));
+  // Preview link and Edit together (ticket 58): one row each, loaded on the menu's first open (src/shares-later.ts),
+  // drawn into these places, under their own "Share" title as the menu's other groups have (Lex, 2026-11-09: spacing,
+  // no line). A load that fails is tried again on the next open.
+  const shareGroup = node("div", "repository-menu__shares");
+  const shareTitle = node("div", "repository-menu__heading");
+  shareTitle.append(node("span", "", "Share"));
+  shareGroup.append(shareTitle);
+  // Shown with its first row, so the title never stands over rows still loading.
+  shareGroup.hidden = true;
+  const shares = [options.preview, options.share].filter((port): port is SharesMenuPort => port !== undefined).map((port) => {
+    const place = node("div");
+    place.hidden = true;
+    shareGroup.append(place);
+    port.tile(trigger);
+    let drawn: ReturnType<SharesMenuPort["draw"]> | undefined;
+    return {
+      show() { if (drawn || port.offered()) void (drawn ??= port.draw(actionClass, place)).then((row) => { shareGroup.hidden = false; row.refresh(); }, () => { drawn = undefined; }); },
+      destroy() { void drawn?.then((row) => row.destroy(), () => undefined); },
+    };
+  });
+  if (shares.length) actions.append(shareGroup);
   const agentSlot = node("div", "repository-menu__agent");
   agentSlot.id = "agent-menu";
 
@@ -169,10 +200,11 @@ export function createRepositoryMenu(options: {
     anchor: "--repository-menu",
   });
   panel.addEventListener("beforetoggle", (event) => {
-    if ((event as ToggleEvent).newState === "open") options.onOpen?.();
+    if ((event as ToggleEvent).newState === "open") { options.onOpen?.(); for (const row of shares) row.show(); }
   });
   panel.addEventListener("click", (event) => {
-    if ((event.target as Element).closest(".repository-menu__action")) {
+    // Preview link and Edit together say "Link copied" on themselves, so the menu stays open for them.
+    if ((event.target as Element).closest(".repository-menu__action:not([data-keep-open])")) {
       dropdown.close();
       trigger.focus();
     }
@@ -204,10 +236,15 @@ export function createRepositoryMenu(options: {
     }
   });
 
-  // The installation's settings page: an organisation's differs from a user's.
+  /** A repository on another person's account that the signed-in user collaborates on (slice am-31): its owner, not
+   * this user, chooses whether the editor may use it. */
+  function othersAccount(repo: Repository) {
+    return repo.owner.type === "User" && current !== undefined && repo.owner.login.toLowerCase() !== current.login.toLowerCase();
+  }
+  // The installation's settings page: an organisation's differs from a user's. Never another person's.
   function accessUrl(repo?: Repository) {
-    const target = repo ?? repositories.find((item) => item.id === currentId) ?? repositories.find((item) => item.installation_id);
-    if (!target?.installation_id) return options.installUrl;
+    const target = repo ?? [repositories.find((item) => item.id === currentId), ...repositories].find((item) => item?.installation_id && !othersAccount(item));
+    if (!target?.installation_id || othersAccount(target)) return options.installUrl;
     return target.owner.type === "Organization"
       ? `https://github.com/organizations/${encodeURIComponent(target.owner.login)}/settings/installations/${target.installation_id}`
       : `https://github.com/settings/installations/${target.installation_id}`;
@@ -282,10 +319,10 @@ export function createRepositoryMenu(options: {
   function render() {
     const query = search.value.trim().toLowerCase();
     const shown = repositories.filter((repo) => !query || repo.full_name.toLowerCase().includes(query));
-    // More than one owner: grouped under the owner's name, the personal account first, then organisations by name.
+    // More than one owner: grouped under the owner's name, the user's own account first, then the others by name.
     if (new Set(repositories.map((repo) => repo.owner.login.toLowerCase())).size < 2) list.replaceChildren(...shown.map(row));
     else {
-      const rank = (repo: Repository) => (repo.owner.type === "Organization" ? 1 : 0);
+      const rank = (repo: Repository) => (repo.owner.type === "Organization" || othersAccount(repo) ? 1 : 0);
       const firsts = new Map<string, Repository>();
       for (const repo of shown) if (!firsts.has(repo.owner.login.toLowerCase())) firsts.set(repo.owner.login.toLowerCase(), repo);
       const ordered = [...firsts.values()].sort((a, b) => rank(a) - rank(b) || a.owner.login.localeCompare(b.owner.login));
@@ -307,7 +344,8 @@ export function createRepositoryMenu(options: {
     const item = node("li", "repository-menu__owner");
     item.dataset.owner = repo.owner.login;
     item.dataset.kind = organisation ? "organization" : "user";
-    item.append(node("span", "repository-menu__owner-name", repo.owner.login), node("span", "repository-menu__owner-kind", organisation ? "Organisation" : "You"));
+    const kind = organisation ? "Organisation" : othersAccount(repo) ? "Shared with you" : "You";
+    item.append(node("span", "repository-menu__owner-name", repo.owner.login), node("span", "repository-menu__owner-kind", kind));
     return item;
   }
   function row(repo: Repository) {
@@ -350,8 +388,10 @@ export function createRepositoryMenu(options: {
       list.querySelector<HTMLElement>(".repository-menu__confirm a")?.focus();
     });
     // Remove comes first and, on hover or focus, covers the repository's
-    // letter tile, apart from its branches' ›.
-    item.append(remove, open);
+    // letter tile, apart from its branches' ›. Another person's repository
+    // has none: only its owner can take the editor's access away.
+    if (othersAccount(repo)) item.append(open);
+    else item.append(remove, open);
     if (confirming === repo.id) {
       const confirm = node("div", "repository-menu__confirm");
       confirm.append(
@@ -367,11 +407,11 @@ export function createRepositoryMenu(options: {
       });
       confirm.append(
         go,
-        button("Cancel", () => {
+        textButton("Cancel", () => {
           confirming = undefined;
           render();
           list.querySelector<HTMLElement>(`[aria-label="Remove ${CSS.escape(repo.name)}"]`)?.focus();
-        }, "text-button"),
+        }),
       );
       item.append(confirm);
     }
@@ -380,11 +420,11 @@ export function createRepositoryMenu(options: {
 
   function setRepository(repo?: Repository) {
     currentId = repo?.id;
-    actions.hidden = !repo || (!showSiteActions && !options.onSiteSettings);
+    actions.hidden = !repo || (!showSiteActions && !options.onSiteSettings && !shares.length);
     siteSlot.hidden = !showSiteActions;
     repository.textContent = repo?.owner.login ?? "GitHub connected";
-    name.textContent = repo?.name ?? "Choose a project";
-    badge.replaceChildren(repo ? initial(repo.name) : node("span", "repository-menu__initial", "·"));
+    name.textContent = repo?.name ?? (repositories.length ? "All projects" : "No projects yet");
+    badge.replaceChildren(repo ? initial(repo.name) : node("span", "repository-menu__initial", "n"));
     currentFullName = repo?.full_name;
     label();
     render();
@@ -414,11 +454,13 @@ export function createRepositoryMenu(options: {
   /** The repositories to list, or none with a message while loading or after a failure. */
   function setRepositories(next: Repository[], message?: string) {
     repositories = next;
+    if (currentId === undefined) name.textContent = message || next.length ? "All projects" : "No projects yet";
     if (confirming !== undefined && !next.some((repo) => repo.id === confirming)) confirming = undefined;
     search.hidden = next.length < 6;
     empty.hidden = Boolean(next.length);
     if (!next.length) empty.textContent = message ?? "This editor can't use any of your repositories yet. Add one on GitHub.";
     render();
+    label();
   }
   setRepository();
   return {
@@ -428,11 +470,12 @@ export function createRepositoryMenu(options: {
     setQuestions,
     setNotes,
     close: dropdown.close,
-    /** Opens the menu (the Connect an agent spotlight's "Show me"). */
+    /** Opens the menu (the Inbox's Connect an agent). */
     open: dropdown.open,
-    /** The tile at the top left that opens the menu: what a spotlight points at. */
+    /** The tile at the top left that opens the menu. */
     trigger,
     destroy() {
+      for (const row of shares) row.destroy();
       controller.abort();
       branchFlyout.destroy();
       dropdown.destroy();

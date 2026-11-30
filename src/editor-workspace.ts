@@ -3,7 +3,6 @@
 // in main.ts from its closures. The commit's rules live in the module
 // (src/guarded-edit/commit.ts); this adapter only reaches the editor.
 
-import type { AnnounceAs } from "./components/toast-rules";
 import type { DraftScope, SavedDraft } from "./drafts";
 import type { DraftAccess, MovableFile } from "./file-changes";
 import type { NativeSite } from "../shared/native-project";
@@ -21,6 +20,13 @@ export interface AgentTextCommit {
   commit(before: Map<string, SavedDraft | undefined>, after: Map<string, SavedDraft | undefined>, current: () => boolean,
     plan?: { after?: { path: string; node: number[] }; creates?: string[]; added?: string }): Promise<boolean>;
   publish<T>(changes: Map<string, SavedDraft | undefined>, apply: () => T): T;
+  /**
+   * Committed, then made again on what the user typed while it was saved (ticket am-25): `apply` writes `changes` as this
+   * tab's own drafts over the older durable ones, as the agent's change.
+   */
+  late?<T>(changes: Map<string, SavedDraft | undefined>, apply: () => T): T;
+  /** The last `commit` was refused with nothing written because its source or drafts changed under it (ticket am-25). */
+  unwritten?(): boolean;
   /** Committed but not published (the editor changed meanwhile): reads the durable drafts back; newer manual writes win. */
   settle(changes: Map<string, SavedDraft | undefined>): Promise<void>;
 }
@@ -74,11 +80,11 @@ export interface WorkspaceHost {
   afterFileChanges(): void;
   /** openAfter, quietly */
   openAfter(path: string | undefined, keepExplorer: boolean): Promise<void>;
-  showRow(focus: { file?: string; route?: string } | undefined): void;
+  showRow(focus: { file?: string; route?: string } | undefined, files?: string[]): void;
   status(): string;
   select(request: (NodeRef & { source?: string }) | undefined, reveal?: boolean): void;
   flash(request: NodeRef): void;
-  announce(message: string, as?: AnnounceAs): void;
+  announce(message: string): void;
   refuse(message: string, history?: "undo" | "redo"): void;
   error(error: unknown): void;
   /** A step written away from its page, waiting for that page (src/guarded-edit/parked.ts). */
@@ -146,7 +152,7 @@ export function createEditorWorkspace(host: WorkspaceHost): EditorWorkspace {
     closePane: () => host.closePane(),
     afterFileChanges: () => host.afterFileChanges(),
     openAfter: (path, keepExplorer) => host.openAfter(path, keepExplorer),
-    showRow: focus => host.showRow(focus),
+    showRow: (focus, files) => host.showRow(focus, files),
     // A macrotask: the history accepts the move under way first.
     later: task => { setTimeout(task, 0); },
     status: () => host.status(),
@@ -154,7 +160,7 @@ export function createEditorWorkspace(host: WorkspaceHost): EditorWorkspace {
       host.select(request, reveal);
       if (request && flash) host.flash(request);
     },
-    announce: (message, as) => host.announce(message, as),
+    announce: message => host.announce(message),
     refuse: (message, history) => host.refuse(message, history),
     error: error => host.error(error),
     park: step => host.park?.(step),

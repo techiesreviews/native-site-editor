@@ -1,0 +1,67 @@
+/* The Text button component: an action written as link-coloured words. Its whole look in one file on the components
+   layer, like the Button (src/ui/button/button.css). Its --text-btn-* hooks hold their defaults as fallbacks where
+   they are read (the boot bundle carries this file, so it stays small), and the compact size sets only hooks and the
+   underline's colour. A screen places and sizes it in its own unlayered CSS, which wins over this layer, and may set
+   a hook there. Disabled fades, as every bare button does (src/elements.css). Classes: `text-button` (the base size:
+   underlines on hover or press), `text-button text-button--compact` (smaller words in a padded box that fills on
+   hover or press, for a panel row), `text-button text-button--underlined` (underlined at rest too, for words among
+   plain text that must read as a link), and `text-link` (an inline link keeping the surrounding font size and no
+   padding). */
+@layer tokens, elements, components;
+
+@layer components {
+  .text-button {
+    min-height: var(--text-btn-min-block-size, auto);
+    /* 5px: the base size's height from before it was a part. */
+    padding: var(--text-btn-padding-block, calc(var(--space-3xs) + var(--space-4xs) / 2)) var(--text-btn-padding-inline, 0);
+    border: 0;
+    border-radius: var(--text-btn-radius, 0);
+    background: none;
+    color: var(--text-btn-text-color, var(--link));
+    font-size: var(--text-btn-font-size, var(--type-base));
+
+    /* Touch gets the press; hover waits for a mouse, as a touch screen keeps :hover on the last tap. */
+    &:active:not(:disabled) {
+      background: var(--text-btn-hover-background, none);
+      text-decoration-line: underline;
+    }
+    @media (hover: hover) and (pointer: fine) {
+      &:hover:not(:disabled) {
+        background: var(--text-btn-hover-background, none);
+        text-decoration-line: underline;
+      }
+    }
+  }
+
+  /* Fills instead of underlining: its underline is drawn see-through. */
+  .text-button--compact {
+    --text-btn-padding-block: 0;
+    --text-btn-padding-inline: var(--space-2xs);
+    --text-btn-min-block-size: var(--size-icon);
+    --text-btn-radius: var(--radius);
+    --text-btn-font-size: var(--type-small);
+    --text-btn-hover-background: var(--hover);
+    text-decoration-color: transparent;
+  }
+
+  /* After the compact size, so a compact underlined one shows its underline at rest and on hover. */
+  .text-button--underlined {
+    text-decoration: underline;
+  }
+
+  /* A link among plain text with the Text button's colour and hover underline, keeping the surrounding font size and no padding. */
+  .text-link {
+    color: var(--text-btn-text-color, var(--link));
+    font-size: inherit;
+    text-decoration: none;
+
+    &:active:not(:disabled) {
+      text-decoration-line: underline;
+    }
+    @media (hover: hover) and (pointer: fine) {
+      &:hover:not(:disabled) {
+        text-decoration-line: underline;
+      }
+    }
+  }
+}

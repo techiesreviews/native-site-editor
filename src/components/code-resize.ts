@@ -3,7 +3,13 @@ import { createGrip, isToggleKey, trackPress } from "./resize-handle";
 
 // Horizontal splitter above code. Click/keyboard toggles full collapse;
 // the edge grip remains available to restore the remembered height.
-export function mountCodeResize(main: HTMLElement, pane: HTMLElement) {
+// The pane starts closed until the person opens it (faster-opening 02): its
+// shown or hidden choice lives in its own key (`astro-editor.code-pane`), so
+// an older open choice in `astro-editor.code-height` (which now keeps only
+// the height) is not used. It hides only beside a preview: a project that
+// opens as plain files has no preview to give the room to, so its code always
+// shows. `onOpen` runs each time the person opens the pane.
+export function mountCodeResize(main: HTMLElement, pane: HTMLElement, onOpen?: () => void) {
   const key = "astro-editor.code-height";
   const handle = document.createElement("div");
   handle.className = "code-resize";
@@ -29,22 +35,26 @@ export function mountCodeResize(main: HTMLElement, pane: HTMLElement) {
     return { minimum, maximum };
   };
   let height = 0.4;
-  let collapsed = false;
+  let collapsed = true;
   try {
-    const saved = JSON.parse(localStorage.getItem(key) ?? "{}") as { height?: number; collapsed?: boolean };
+    collapsed = localStorage.getItem("astro-editor.code-pane") !== "open";
+    const saved = JSON.parse(localStorage.getItem(key) ?? "{}") as { height?: number };
     if (saved.height && saved.height > 0 && saved.height < 1) height = saved.height;
-    collapsed = saved.collapsed === true;
   } catch {}
 
+  let wasCollapsed = collapsed;
   function apply() {
-    main.classList.toggle("code-collapsed", collapsed);
+    if (wasCollapsed && !collapsed) onOpen?.();
+    wasCollapsed = collapsed;
+    const shut = collapsed && main.classList.contains("has-preview");
+    main.classList.toggle("code-collapsed", shut);
     const { minimum, maximum } = bounds();
-    const px = Math.round(collapsed ? 0 : Math.max(minimum, Math.min(maximum, height * main.clientHeight)));
-    const contentHidden = px <= 0;
+    const px = Math.round(shut ? 0 : Math.max(minimum, Math.min(maximum, height * main.clientHeight)));
+    const contentHidden = main.classList.contains("has-preview") && px <= 0;
     if (contentHidden && pane.contains(document.activeElement) && document.activeElement !== handle) handle.focus();
     main.style.setProperty("--code-height", `${px}px`);
-    for (const child of pane.children) {
-      if (!(child instanceof HTMLElement) || child === handle) continue;
+    for (const child of pane.children as HTMLCollectionOf<HTMLElement>) {
+      if (child === handle) continue;
       child.inert = contentHidden;
       if (contentHidden) child.setAttribute("aria-hidden", "true"); else child.removeAttribute("aria-hidden");
     }
@@ -53,13 +63,14 @@ export function mountCodeResize(main: HTMLElement, pane: HTMLElement) {
     handle.setAttribute("aria-valuenow", String(px));
     // `aria-expanded` is not allowed on a separator, so the value text
     // carries the state.
-    handle.setAttribute("aria-valuetext", collapsed ? "Code hidden" : `Code shown, ${px} pixels`);
-    handle.classList.toggle("is-collapsed", collapsed);
-    handle.title = `Drag to resize, click to ${collapsed ? "restore" : "hide"} the code`;
+    handle.setAttribute("aria-valuetext", shut ? "Code hidden" : `Code shown, ${px} pixels`);
+    handle.classList.toggle("is-collapsed", shut);
+    handle.title = `Drag to resize, click to ${shut ? "restore" : "hide"} the code`;
   }
   const save = () => {
     try {
-      localStorage.setItem(key, JSON.stringify({ height, collapsed }));
+      localStorage.setItem(key, JSON.stringify({ height }));
+      localStorage.setItem("astro-editor.code-pane", collapsed ? "closed" : "open");
     } catch {}
   };
   const toggle = () => {
@@ -120,23 +131,18 @@ export function mountCodeResize(main: HTMLElement, pane: HTMLElement) {
     apply();
     save();
   });
-  const observer = new ResizeObserver(apply);
-  observer.observe(main);
+  new ResizeObserver(apply).observe(main);
+  // The preview coming or going hides or shows a closed pane (other class
+  // changes, its own among them, are left alone).
+  let preview = main.classList.contains("has-preview");
+  new MutationObserver(() => {
+    if (preview !== (preview = main.classList.contains("has-preview"))) apply();
+  }).observe(main, { attributeFilter: ["class"] });
   apply();
   return {
     toggle,
-    /** The pane's own state as the person left it (a copy): hidden or not, and its height as a share of the workspace. */
-    state: () => ({ collapsed, height }),
-    destroy() {
-      observer.disconnect();
-      handle.remove();
-      main.classList.remove("code-collapsed", "code-resizing");
-      main.style.removeProperty("--code-height");
-      for (const child of pane.children) {
-        if (!(child instanceof HTMLElement)) continue;
-        child.inert = false; child.removeAttribute("aria-hidden");
-      }
-    },
+    /** Whether the person left the pane closed (it hides only beside a preview). */
+    collapsed: () => collapsed,
   };
 }
 
@@ -255,16 +261,7 @@ export function mountCodeWidthResize(split: HTMLElement, primary: HTMLElement, s
     save();
   });
   split.insertBefore(handle, secondary);
-  const observer = new ResizeObserver(apply);
-  observer.observe(split);
+  new ResizeObserver(apply).observe(split);
   apply();
-  return {
-    apply,
-    destroy() {
-      observer.disconnect();
-      handle.remove();
-      primary.style.flex = "";
-      split.classList.remove("code-width-resizing", "code-split--secondary-collapsed");
-    },
-  };
+  return { apply };
 }

@@ -4,6 +4,16 @@ Read at review time. Apply every section whose subject the diff touches, and
 cite the rule with each finding. Mechanical rules live in the automated checks
 (`npm run check`, `docs/agents/guardrails.md`), not here.
 
+## UI parts (`docs/agents/parts.md`)
+
+- Reuse before new: a screen uses the part or shared piece from `docs/agents/parts.md` that fits, or extends it (a new
+  option, variant or default in the part's own files). A new part needs a reason in the PR and a folder of its own,
+  `src/ui/<part>/` with its code, styles, test and `part.json` (then `node scripts/agents/parts-list.mjs write`).
+- A screen places and sizes a part (margin, grid placement, size); it never gives it a look of its own (background,
+  border, corner, shadow, colour). It sets the part's hook (as `--btn-*`) or the part gets a variant.
+- A screen that touches a home-made copy (a button made with `node("button")`, a button, badge or dialog look styled in
+  the screen) swaps it for the part when the part fits. The copy counter holds the count: [guardrails](docs/agents/guardrails.md).
+
 ## Controllers (`src/controllers/*-controller.ts`)
 
 A controller owns a domain's orchestration; `src/main.ts` owns host state,
@@ -40,7 +50,10 @@ Every async writer follows this rule, including writers outside controllers.
   and files, editor model) before the first await, and re-check that same
   proof after every await and before every write. Taking a fresh proof after
   an await, in place of the old one, hides the race it exists to catch.
-- Tests prove it with `tests/support/await-race.ts` (`forEachAwait`).
+- Tests prove it with `tests/support/await-race.ts` (`forEachAwait`). A module whose
+  async function waits and then writes needs a test that imports it and calls
+  `forEachAwait` (partly enforced by `tests/await-race-guard.test.ts`, per module and
+  for the writes it knows: see `docs/agents/guardrails.md`).
 
 ## Racing and speculative reads
 
@@ -63,11 +76,13 @@ files), settles every outcome by design.
 
 ## Test fixtures
 
-- Type fakes with `satisfies` or a declared type; document deliberate double assertions (enforced by `no-restricted-syntax` in `tests/**`).
+- Type fakes with `satisfies` or a declared type; document deliberate double assertions (enforced by `no-restricted-syntax` in tests: `tests/**` and `src/**/*.test.ts`).
 
 ## Browser specs
 
-- Wait on observable state; document deliberate fixed waits (enforced by `scripts/check-specs.mjs`).
+- Wait on observable state; document deliberate fixed waits (enforced by the lint rule `tests/no-fixed-wait`).
 - Poll the clipboard for expected content before reading it (enforced by `scripts/check-specs.mjs`). The tests of one worker share the clipboard, so poll for content only this copy has (the Connect to MCP prompt: its token, `tests/native-save/mcp-prompt.ts`).
-- A spec states which fixture group it needs (`@actual`, `@native-static`,
-  or default) and runs in that group.
+- Each test states its fixture group by tag (`@actual`, `@native-static`, its
+  own or its describe's; none is default) and runs in that group; a file mixing
+  groups runs in each and keeps fixture checks inside the tagged tests
+  (enforced by `scripts/check-specs.mjs`).

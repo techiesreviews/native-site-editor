@@ -77,6 +77,8 @@ export interface SessionInfo {
    * opens on Create your site). Null when there is nothing to do or nothing known.
    */
   onboarding?: "install" | "create" | null;
+  /** This editor has a preview Worker (PREVIEW_ORIGIN, slice 35): Share preview shows in the project menu. */
+  previewLinks?: boolean;
 }
 
 /**
@@ -108,6 +110,21 @@ export interface PublishRequest {
   allowGithubConfig?: boolean;
   /** The earlier name of `allowGithubConfig`. */
   allowWorkflows?: boolean;
+  /** Others whose changes this save carries (src/save-authors.ts): the commit names each (worker/publish.ts `commitMessage`). */
+  authors?: SaveAuthor[];
+  /** The live rooms' copies whose pages this save carries (ticket am-59): each a copy id (hex), or a copy id, a space and
+   * its save's record (TOOLS-216). The commit names each in a `Live-Copy` line (shared/live-copy.ts), so the others in
+   * those rooms take the commit as the room's own save. */
+  liveCopies?: string[];
+}
+/**
+ * Someone besides the one saving whose changes a save carries: a person or an agent (`agent`). With an `email`
+ * the commit names them in a `Co-authored-by` line, otherwise by name in its message.
+ */
+export interface SaveAuthor {
+  name: string;
+  email?: string;
+  agent?: true;
 }
 /** An account or organisation the editor's GitHub App is installed on, that the user can reach (`GET /api/owners`). */
 export interface OwnerInstallation {
@@ -148,6 +165,9 @@ export interface HistoryCommit {
   avatar?: string;
   date: string;
   url: string;
+  /** The live copies the commit's message names (its `Live-Copy` lines, shared/live-copy.ts), when it names any: each a
+   * copy id, or a copy id, a space and its save's record. */
+  copies?: string[];
 }
 export interface HistoryPage {
   head: string;
@@ -165,6 +185,8 @@ export interface CommitFiles {
   files: CommitFile[];
   /** GitHub lists up to 300 files of a commit. */
   truncated: boolean;
+  /** Who made it: the author's GitHub login, else the name in the commit (ticket am-33, an outside change's chip). */
+  author?: string;
 }
 /** A file's text as it was at a commit, for History's view of a version. */
 export interface FileRevision {

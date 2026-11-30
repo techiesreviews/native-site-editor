@@ -1,6 +1,7 @@
 import { refuse } from "./refusal-note";
 import { node } from "../ui/dom";
 import { setIcon } from "../icons";
+import { iconButton } from "../ui/icon-button/icon-button";
 import { renameSelection } from "../native-files";
 import { dragHasFiles } from "../uploads";
 import { createRowMenu, type MenuItem } from "./row-menu";
@@ -79,14 +80,11 @@ export function createFileRowActions(options: {
   /** Makes the tree's row `row` (in its line `line`) act on `target`. */
   function attach(row: HTMLButtonElement, line: HTMLElement, target: FileRowTarget) {
     (row as HTMLButtonElement & { fileTarget?: FileRowTarget }).fileTarget = target;
-    const more = node("button", "file-more");
+    const more = iconButton(`Actions for ${target.path}`, null, { title: target.gone ? "Restore" : "Rename, duplicate, delete…", className: "file-more" });
     setIcon(more, "dots-three");
-    more.type = "button";
     more.tabIndex = -1;
-    more.setAttribute("aria-label", `Actions for ${target.path}`);
     more.setAttribute("aria-haspopup", "menu");
     more.setAttribute("aria-expanded", "false");
-    more.title = target.gone ? "Restore" : "Rename, duplicate, delete…";
     more.addEventListener("click", (event) => {
       event.stopPropagation();
       if (menu.isOpen() && menu.opener === more) { menu.close(false); row.focus(); return; }
@@ -128,10 +126,15 @@ export function createFileRowActions(options: {
       if (dragging && event.dataTransfer?.dropEffect === "none") options.announce(`Cancelled moving ${dragging.path}`);
       dragging = undefined;
     });
-    // A folder row takes the drop; a file row passes it to its folder.
+    // A folder row takes the drop; a file row passes it to its folder. The mark shows where it goes: in the tree, the folder's
+    // row, or the tree's own space at the top. A found file sits outside the tree: its own row is marked (its folder is beside
+    // its name), and for one at the top of the repository, the found files' own space, as a drop there.
     const folder = target.folder ? target.path : target.path.includes("/") ? target.path.slice(0, target.path.lastIndexOf("/")) : "";
-    const marked = () => target.folder ? line
-      : line.parentElement?.parentElement?.closest("li")?.querySelector<HTMLElement>(":scope > .file-row-line") ?? rootArea;
+    const marked = () => {
+      if (target.folder) return line;
+      if (rootArea?.contains(line)) return line.parentElement?.parentElement?.closest("li")?.querySelector<HTMLElement>(":scope > .file-row-line") ?? rootArea;
+      return folder ? line : line.closest<HTMLElement>("ul") ?? line;
+    };
     const over = (event: DragEvent) => {
       if (!dragging) {
         if (!options.dropFiles || !dragHasFiles(event)) return;
@@ -167,11 +170,12 @@ export function createFileRowActions(options: {
     });
   }
 
-  /** Makes `area` (the tree's empty space, the FILES heading) a drop target for the repository root. */
+  /** Makes `area` (the tree's empty space, the explorer's head row) a drop target for the repository root, while `live()`. */
   let rootArea: HTMLElement | undefined;
-  function attachRoot(area: HTMLElement, marked: HTMLElement = area) {
+  function attachRoot(area: HTMLElement, marked: HTMLElement = area, live: () => boolean = () => true) {
     rootArea ??= marked;
     const over = (event: DragEvent) => {
+      if (!live()) return;
       const files = !dragging && options.dropFiles && dragHasFiles(event);
       if (!files && (!dragging || options.dropProblem(dragging, ""))) return;
       event.preventDefault();
@@ -188,6 +192,7 @@ export function createFileRowActions(options: {
       if (event.clientX <= box.left || event.clientX >= box.right || event.clientY <= box.top || event.clientY >= box.bottom) highlight(undefined);
     });
     area.addEventListener("drop", (event) => {
+      if (!live()) return;
       if (!dragging) {
         if (!options.dropFiles || !event.dataTransfer?.files.length) return;
         event.preventDefault();

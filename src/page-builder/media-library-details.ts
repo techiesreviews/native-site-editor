@@ -1,6 +1,7 @@
 import { GITHUB_PAGES_REDIRECT_NOTE } from "../../shared/github-pages";
 import { siteAddress } from "../../shared/site-path-prefix";
 import { button, node } from "../ui/dom";
+import { textButton } from "../ui/text-button/text-button";
 import { icon } from "../icons";
 import { formatBytes, uploadImageType } from "../uploads";
 import { input, check } from "./media-library-fields";
@@ -14,8 +15,10 @@ import { mediaDetailParts } from "./media-library-video";
 import type { LibrarySheet, LibrarySheetContext } from "./media-library-sheet";
 import type { MenuItem } from "../components/row-menu";
 import type { MediaBytes } from "./media-byte-cache";
+import type { UndoAction } from "../announce";
 import type { MediaMetadata } from "./media-metadata";
 import { markTransparency } from "./media-transparency";
+import { markDone } from "../ui/done-mark";
 
 /** The view around File details, and the screens File details can open. */
 export interface DetailHost extends LibrarySheetContext {
@@ -40,7 +43,7 @@ export function moreButton(h: Pick<DetailHost, "menu">, items: () => MenuItem[])
 
 /** Leave File details for the grid, focusing the file's tile. */
 function backToGrid(sheet: LibrarySheet, h: DetailHost, path: string) {
-  sheet.version++; sheet.path = undefined; sheet.focus = undefined; sheet.repaint = undefined;
+  sheet.version++; sheet.path = undefined; sheet.focus = undefined; sheet.repaint = undefined; sheet.undo = undefined;
   sheet.element.hidden = true; delete sheet.element.dataset.mode;
   h.grid.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"] button`)?.focus();
   if (!h.modal) h.dialog.scrollTop = 0;
@@ -49,12 +52,13 @@ function backToGrid(sheet: LibrarySheet, h: DetailHost, path: string) {
 /** Open File details of `path` (media-manager ticket 06, tiles.html): its own screen with Back,
  * a large preview beside grouped information on wide screens, stacked on phones.
  * A `background` open (a refresh) keeps focus where it is. */
-export async function showMediaDetail(sheet: LibrarySheet, h: DetailHost, path: string, background = false) {
+export async function showMediaDetail(sheet: LibrarySheet, h: DetailHost, path: string, background = false, undo?: UndoAction) {
   const { element } = sheet, { dialog, grid, cache, tell } = h;
   if (!h.alive()) return;
   const initiatingFocus = document.activeElement;
   const initiatingInsideDetail = initiatingFocus instanceof Element && element.contains(initiatingFocus);
   if (!background) sheet.focus = { path, active: initiatingFocus };
+  if (undo) sheet.undo = { path, action: undo };
   const focusRequest = sheet.focus;
   element.dataset.mode = "details";
   sheet.work?.abort(); sheet.repaint = undefined; sheet.redraw = undefined;
@@ -90,10 +94,26 @@ export async function showMediaDetail(sheet: LibrarySheet, h: DetailHost, path: 
   const replace = !h.modal && h.adapter.replace && canReplaceEverywhere(path, library.items.map(item => item.path), library.metadata)
     ? () => void h.task(async () => {
       const { replaceEverywhere } = await import("./media-library-replace");
-      if (current()) await replaceEverywhere(sheet, { ...h, details: to => showMediaDetail(sheet, h, to) }, path);
+      if (current()) await replaceEverywhere(sheet, { ...h, details: (to, undo) => showMediaDetail(sheet, h, to, false, undo) }, path);
     }) : undefined;
   const still = mediaTileStills(library.items.map(item => item.path), library.metadata).get(path);
   const view = renderPreview(h, path, data, meta, still);
+  // A step just made on this picture (Replace everywhere) is taken back from the picture itself, as the top bar's Undo does:
+  // drawn again by every refresh while the step is the newest, gone once it is taken back or newer changes came after it.
+  const held = sheet.undo?.path === path ? sheet.undo.action : undefined;
+  if (held?.live?.() === false) sheet.undo = undefined;
+  else if (held) {
+    // Pressed after a newer change, the action itself says why it takes nothing back. The button leaves the page, so the
+    // keyboard's place moves to the picture first.
+    view.tabIndex = -1;
+    const take = button("", () => {
+      sheet.undo = undefined; view.focus(); take.remove(); held.run();
+    }, "button secondary media-detail__undo");
+    // As the top bar's Undo: the icon alone, named for the tooltip and the screen reader.
+    take.append(icon("undo", 16));
+    take.title = "Undo"; take.setAttribute("aria-label", "Undo");
+    view.append(take);
+  }
   layout.append(view, info);
   element.replaceChildren(head, layout);
   const player = view.querySelector<HTMLVideoElement | HTMLAudioElement>("video, audio") ?? undefined;
@@ -179,8 +199,8 @@ function fileActions(h: DetailHost, path: string, data: MediaBytes, replace?: ()
     [new File([data.blob], path, { type: data.blob.type || uploadImageType(path) })], true, new Map([[path, data.version]]),
   )));
   actions.append(moreButton(h, () => mediaFileMenu({
-    copy: () => void task(async () => {
-      await navigator.clipboard.writeText(siteAddress(path, h.library().prefix ?? "")); done("Path copied.");
+    copy: opener => void task(async () => {
+      await navigator.clipboard.writeText(siteAddress(path, h.library().prefix ?? "")); done("Path copied."); markDone(opener);
     }),
     download: () => { const link = node("a"); link.href = data.url; link.download = basename(path); link.click(); },
     remove: () => remove([path]),
@@ -246,7 +266,7 @@ function renderInformation(
   const summary = node("div", "media-detail__summary");
   summary.append(name, naming.element, facts, ...notes);
   // The Always keep mark (slice 49): on for this file, or for a copy or original in its family.
-  if (library.keep?.includes(path)) summary.append(node("p", "media-library__keep-note", "Always keep: Clean up never suggests this file."));
+  if (library.keep?.includes(path)) summary.append(node("p", "media-library__keep-note", "Always keep"));
   form.append(summary, actions);
   const description = node("textarea"); description.name = "description"; description.setAttribute("aria-label", "Description");
   description.value = meta.alt; description.rows = 3;
@@ -264,9 +284,9 @@ function renderInformation(
     sync();
     // One short help line (WordPress); Decorative sits with the words it empties.
     const words = detailSection("Description", !meta.alt && !meta.decorative ? node("span", "media-library__hint", "Not described yet") : undefined,
-      description, node("p", "media-library__hint", "Read aloud to people who can't see the picture."));
+      description);
     // By agent (ticket 13) until Looks right in To check, or Lex's own words saved here.
-    if (meta.byAgent) words.append(node("span", "media-library__by-agent", "By agent: press Looks right in To check, or change the words here."));
+    if (meta.byAgent) words.append(node("span", "media-library__by-agent", "By agent"));
     words.append(switchRow("Decorative", decorative, "No description: screen readers skip it."));
     form.append(words);
   }
@@ -289,11 +309,11 @@ function renderInformation(
       if (row.original) {
         // The kept original (ticket 07): fetched only when asked for, then saved under its own name.
         const name = basename(row.path);
-        const open = button(name, () => void task(async () => {
+        const open = textButton(name, () => void task(async () => {
           const blob = await adapter.blob(row.path);
           if (!h.alive()) return;
           const link = node("a"); link.href = cache.objectUrl(blob); link.download = name; link.click();
-        }), "text-button media-detail__original");
+        }), { underlined: true, className: "media-detail__original" });
         open.setAttribute("aria-label", `Download original ${name}`);
         label.replaceChildren(open);
       }
@@ -330,7 +350,7 @@ function renderInformation(
   const memberKept = Boolean(library.keep?.includes(path)) && !meta.alwaysKeep;
   naming.follow(() => keep.checked || memberKept);
   keep.addEventListener("change", () => naming.follow(() => keep.checked || memberKept));
-  form.append(detailSection("Settings", undefined, switchRow("Always keep", keep, "Never suggested for clean-up. For files used outside the site.")));
+  form.append(detailSection("Settings", undefined, switchRow("Always keep", keep)));
   // Save bar ★ (slice 123, Shopify): there only while something differs from what is saved;
   // Discard draws the saved details again. Saving is still one step and one Undo.
   const footer = node("footer", "media-detail__foot");
@@ -396,13 +416,13 @@ function renameField(name: HTMLInputElement, path: string, paths: string[], gith
   const element = node("div", "media-detail__naming");
   const note = node("p", "media-library__problem"); note.id = `media-detail-name-${++fieldIds}`;
   note.setAttribute("aria-live", "polite"); name.setAttribute("aria-describedby", note.id);
-  const suggest = button("", () => { name.value = suggest.dataset.name!; paint(); name.focus(); }, "text-button media-detail__suggest");
+  const suggest = textButton("", () => { name.value = suggest.dataset.name!; paint(); name.focus(); }, { underlined: true, className: "media-detail__suggest" });
   suggest.hidden = true;
   const tidied = node("p", "media-library__hint");
   const forward = input("Keep the old address working", "checkbox");
   const choice = node("div", "media-detail__forward");
   choice.append(check("Keep the old address working", forward,
-    githubPages ? GITHUB_PAGES_REDIRECT_NOTE : "Links from other sites to the old name forward to the new one, on hosts that read the site's _redirects file."));
+    githubPages ? GITHUB_PAGES_REDIRECT_NOTE : undefined));
   let touched = false;
   forward.addEventListener("change", () => { touched = true; });
   const taken = (file: string, suggestion: string) => {

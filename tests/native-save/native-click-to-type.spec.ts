@@ -293,12 +293,12 @@ test.describe("drags", () => {
     const at = await afterWord(page, ".hero h1", "native");
     await page.mouse.click(at.x, at.y);
     await expect(frame(page).locator(".hero h1")).toBeFocused();
-    await page.keyboard.type("!");
-    // No Escape: the press on filler-2 writes the heading's text; the drag's start waits for the
-    // render that asks for (held here until the pointer has moved), then the drag runs.
     const from = await afterWord(page, filler(2), "Paragraph"), to = await below(page, filler(3));
     await clearOfScrollBands(page, from, to);
+    // No Escape: the letter typed is written as it is typed (ticket am-23); the press on filler-2 ends the typing,
+    // and the drag's start waits for the render the letter asked for (held here until the pointer has moved).
     const release = await holdRenders(page);
+    await page.keyboard.type("!");
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
     await page.mouse.move(from.x, from.y + 10, { steps: 2 });
@@ -351,13 +351,14 @@ test("typing in a text scrolled out of view, a press and drag on another block k
   const at = await afterWord(page, ".hero h1", "native");
   await page.mouse.click(at.x, at.y);
   await expect(frame(page).locator(".hero h1")).toBeFocused();
+  // The letter is written as it is typed (ticket am-23); its render is held until the press below.
+  const release = await holdRenders(page);
   await page.keyboard.type("!");
   await frame(page).locator(filler(2)).evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
   const scrolled = await frameScroll(page);
   expect(scrolled).toBeGreaterThan(0);
   const from = await afterWord(page, filler(2), "Paragraph"), to = await below(page, filler(3));
   await clearOfScrollBands(page, from, to);
-  const release = await holdRenders(page);
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(from.x, from.y + 10, { steps: 2 });
@@ -379,12 +380,13 @@ test("typing in a text, scrolling it out of view and leaving the canvas: the ren
   const at = await afterWord(page, ".hero h1", "native");
   await page.mouse.click(at.x, at.y);
   await expect(frame(page).locator(".hero h1")).toBeFocused();
+  // The letter is written as it is typed (ticket am-23); its render is held until focus has left.
+  const release = await holdRenders(page);
   await page.keyboard.type("!");
   await frame(page).locator(filler(2)).evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
   const scrolled = await frameScroll(page);
   expect(scrolled).toBeGreaterThan(0);
-  const release = await holdRenders(page);
-  // Focus leaving the canvas writes the text, with no press in it.
+  // Focus leaving the canvas ends the typing, with no press in it.
   await frame(page).locator(".hero h1").blur();
   await expect.poll(() => source(page)).toContain("A native! browser");
   await expect.poll(() => frame(page).locator("body").evaluate(() => (window as Held).heldRenders?.length ?? 0)).toBeGreaterThan(0);
@@ -447,6 +449,8 @@ test("in Edit component mode, typing in a part scrolled out of view, a press on 
   await page.mouse.click(at.x, at.y);
   await expect(note).toHaveAttribute("contenteditable", /plaintext-only|true/);
   await page.keyboard.press("End");
+  // The letter is written as it is typed (ticket am-23); its render is held until the press below.
+  const release = await holdRenders(page);
   await page.keyboard.type("!");
   // The note's top just below the frame's bottom edge.
   await note.evaluate((el) => window.scrollBy({ top: el.getBoundingClientRect().top - window.innerHeight - 4, behavior: "instant" }));
@@ -456,7 +460,6 @@ test("in Edit component mode, typing in a part scrolled out of view, a press on 
   const r = await title.evaluate((el) => { const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
   const from = { x: box.x + r.x, y: box.y + r.y };
   await clearOfScrollBands(page, from);
-  const release = await holdRenders(page);
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(from.x, from.y + 10, { steps: 2 });
@@ -493,8 +496,9 @@ test("after the editor refuses typed text, a click on other text still types the
   let at = await afterWord(page, ".hero h1", "native");
   await page.mouse.click(at.x, at.y);
   await expect(heading).toBeFocused();
-  await page.keyboard.type("!");
-  // Meanwhile the heading's source text changes: the typed text no longer fits and is refused.
+  // The heading's source text changes before the page shows it (its renders held): the letter typed over the old text
+  // no longer fits and is refused.
+  const release = await holdRenders(page);
   await page.evaluate(async () => {
     const editor = await import("/src/components/code-editor.ts");
     const text = "A native browser preview";
@@ -502,9 +506,11 @@ test("after the editor refuses typed text, a click on other text still types the
     editor.replaceActiveRange({ path: "index.html", start: from, end: from + text.length, expected: text, text: "Other" });
   });
   await expect.poll(() => source(page)).toContain(`<h1 data-key="hero-title">Other</h1>`);
+  await page.keyboard.type("!");
+  await expect(page.getByText("That text change could not be placed in the source.", { exact: false }).first()).toBeVisible();
   at = await afterWord(page, ".hero p.lead", "place");
   await page.mouse.click(at.x, at.y);
-  await expect(page.getByText("That text change could not be placed in the source.", { exact: false }).first()).toBeVisible();
+  expect(await release()).toBeGreaterThan(0);
   // The refresh render that follows leaves the clicked text selected and typed in.
   await expect(heading).toHaveText("Other");
   await expect(lead).toHaveAttribute("contenteditable", /plaintext-only|true/);
@@ -585,9 +591,10 @@ test("a drag released before the render its typed text asked for is a click: no 
   let at = await afterWord(page, filler(2), "Paragraph");
   await page.mouse.click(at.x, at.y);
   await expect(frame(page).locator(filler(2))).toHaveAttribute("contenteditable", /.+/);
-  await page.keyboard.type(" typed");
+  // The letters are written as they are typed (ticket am-23); their renders are held.
   const release = await holdRenders(page);
-  // Pressed on filler-3 and moved 10 px: the typed text is written, the start waits for the held render; then released.
+  await page.keyboard.type(" typed");
+  // Pressed on filler-3 and moved 10 px: the start waits for the held render; then released.
   at = await afterWord(page, filler(3), "three");
   await page.mouse.move(at.x, at.y);
   await page.mouse.down();
@@ -651,4 +658,85 @@ test("one click on an image selects it; a double-click opens the Image popup", a
   await expect(page.getByRole("dialog", { name: "Choose image", exact: true })).toHaveCount(0);
   await image.dblclick();
   await expect(page.getByRole("dialog", { name: "Choose image", exact: true })).toBeVisible();
+});
+
+type Seen = typeof window & { seen?: (string | null)[] };
+
+// Typing goes out letter by letter (ticket am-23): letters typed while the page's file is still opening (its code editor
+// held on its way) wait for it in order, and the page keeps showing them meanwhile: no render takes them away before
+// they are written.
+test("letters typed while the page's file opens stay on the page and land in the order typed", async ({ page }) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(/\/src\/components\/code-editor\.ts/, async (route) => { await held; await route.continue(); });
+  // The stylesheet open, the page's file not: the click opens it.
+  await page.evaluate(() => { location.hash = "repo=501&branch=main&file=styles%2Fsite.css"; });
+  await page.reload();
+  await expect(page.locator("#current-page")).toHaveAttribute("data-path", "styles/site.css", { timeout: 30_000 });
+  const heading = frame(page).locator(".hero h1");
+  await expect(heading).toHaveText("A native browser preview", { timeout: 30_000 });
+  // Every text the heading shows from here on.
+  await heading.evaluate(el => {
+    const seen: (string | null)[] = (window as Seen).seen = [];
+    new MutationObserver(() => seen.push(el.textContent)).observe(el, { characterData: true, childList: true, subtree: true });
+  });
+  const at = await afterWord(page, ".hero h1", "preview");
+  await page.mouse.click(at.x, at.y);
+  await expect(heading).toHaveAttribute("contenteditable", /.+/);
+  await page.keyboard.type("ab", { delay: 60 });
+  // fixed-wait: the letters wait for the held editor; renders asked for meanwhile come and go with no state to watch.
+  await page.waitForTimeout(600);
+  await expect(heading).toHaveText("A native browser previewab");
+  release();
+  await expect.poll(() => page.evaluate(async () => (await import("/src/components/code-editor.ts")).getMountedSource("index.html")), { timeout: 20_000 })
+    .toContain(">A native browser previewab</h1>");
+  await expect(heading).toHaveText("A native browser previewab");
+  const seen = await heading.evaluate(() => (window as Seen).seen ?? []);
+  // Once "a" showed, it never went, and "b" never came before it.
+  const first = seen.findIndex(text => text?.includes("previewa"));
+  expect(first).toBeGreaterThanOrEqual(0);
+  expect(seen.slice(first).filter(text => !text?.includes("previewa"))).toEqual([]);
+  expect(seen.filter(text => text?.includes("previewb"))).toEqual([]);
+});
+
+// Someone else's text landing before the caret (here a change in the code, as the room's changes land): the page's caret
+// moves along with its words, so the next letter goes where it was typed.
+test("text landing before the caret moves it along: the next letter goes after the word typed at", async ({ page }) => {
+  const heading = frame(page).locator(".hero h1");
+  const at = await afterWord(page, ".hero h1", "native");
+  await page.mouse.click(at.x, at.y);
+  await expect(heading).toBeFocused();
+  await page.keyboard.type("!");
+  await expect.poll(() => source(page)).toContain(">A native! browser preview</h1>");
+  await page.evaluate(async () => {
+    const editor = await import("/src/components/code-editor.ts");
+    const from = editor.getMountedSource("index.html")!.indexOf(">A native! browser") + 1;
+    editor.replaceActiveRange({ path: "index.html", start: from, end: from, expected: "", text: "Anna: " });
+  });
+  await expect(heading).toHaveText("Anna: A native! browser preview");
+  await expect(heading).toBeFocused();
+  await page.keyboard.type("?");
+  await expect.poll(() => source(page)).toContain(">Anna: A native!? browser preview</h1>");
+  await expect(heading).toHaveText("Anna: A native!? browser preview");
+});
+
+// A word an input method composes goes out once it is chosen (ticket am-23): the source never holds the letters being
+// composed, then holds the chosen word, with nothing refused.
+test("a word composed with an input method is written once chosen, never while it is composed", async ({ page }) => {
+  const heading = frame(page).locator(".hero h1");
+  const at = await afterWord(page, ".hero h1", "preview");
+  await page.mouse.click(at.x, at.y);
+  await expect(heading).toBeFocused();
+  const sources: string[] = [];
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+  sources.push((await source(page))!);
+  await cdp.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 });
+  await expect(heading).toHaveText("A native browser previewにほ");
+  sources.push((await source(page))!);
+  await cdp.send("Input.insertText", { text: "日本" });
+  await expect.poll(() => source(page)).toContain(">A native browser preview日本</h1>");
+  await expect(heading).toHaveText("A native browser preview日本");
+  expect(sources.filter(text => /preview[にほ]/.test(text))).toEqual([]);
+  await expect(page.getByText("That text change could not be placed in the source.", { exact: false })).toHaveCount(0);
 });

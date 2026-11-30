@@ -2,12 +2,18 @@ import { button, link, node } from "../ui/dom";
 import { setIcon } from "../icons";
 import { mountDropdown } from "./dropdown";
 import { draftKey, draftStore, type DraftScope, type SavedDraft } from "../drafts";
-import { EMPTY_COMMIT, type PublishFile, type PublishResult } from "../../shared/types";
-import { diffCounts, diffHunks, sideBySideRows, type SideCell } from "../text-diff";
+import { EMPTY_COMMIT, type PublishFile, type PublishResult, type SaveAuthor } from "../../shared/types";
+import { diffCounts } from "../text-diff";
 import { CHANGE_WORDS, listChanges, publishFiles, type FileChange } from "../file-changes";
 import { formatBytes, postUpload, sendUploads, uploadBytes } from "../uploads";
 import { deployStatus, onDeployStatus, setDeployStatus, type DeployStatus } from "../deploy-status";
+import { saveAuthors, type SaveAuthors, type SentAuthors } from "../save-authors";
+import { liveSaves } from "../live-saves";
+import { lazyModule } from "../lazy-module";
 import "./publish-menu.css";
+
+// The comparison and its look load on first use: they stay out of the editor's boot.
+const loadComparison = lazyModule(() => import("./publish-diff"));
 
 // Paths a save was refused for, by draft key: GitHub changed them (or
 // deleted them, `gone`) since their drafts began. Each is said until its
@@ -55,8 +61,12 @@ export function createPublishMenu(options: {
   head?: () => string | undefined;
   /** GitHub refused some files as changed or deleted since their drafts began. */
   onRefused?: () => void;
+  /** A save starts; the returned function runs once it ended, after `onPublished` when it went through (ticket am-32). */
+  saving?: () => () => void;
   /** The branch's drafts as Save sends them (the editor's draft store); the persisted ones by default. */
   drafts?: () => SavedDraft[];
+  /** Who changed each file, named in the commit (src/save-authors.ts `saveAuthors` by default). */
+  authors?: SaveAuthors;
 }) {
   const drafts = options.drafts ?? (() => draftStore().list(options.scope));
   // Publish commits the selected changes to the branch in one go; hovering it shows them.
@@ -77,12 +87,7 @@ export function createPublishMenu(options: {
   trigger.append(label);
   function showProgress(text: string) {
     label.textContent = text;
-    count.hidden = text !== "Publish";
   }
-  // How many changes wait; the button keeps its name, the count is seen.
-  const count = node("span", "publish-menu__count");
-  count.setAttribute("aria-hidden", "true");
-  trigger.append(count);
   // The grand total of the selected changes, unfolding to the changes themselves.
   const total = node("details", "publish-menu__total");
   const totalSummary = node("summary", "publish-menu__total-summary");
@@ -114,7 +119,6 @@ export function createPublishMenu(options: {
   function refresh(resetMessage = true) {
     if (pending) return;
     records = listChanges(drafts());
-    count.textContent = records.length ? String(records.length) : "";
     list.replaceChildren();
     for (const change of records) {
       const label = node("label", "publish-menu__file");
@@ -245,7 +249,7 @@ export function createPublishMenu(options: {
   function showButton(path: string, before: string, after: string, isNew = false) {
     const { added, deleted } = diffCounts(before, after);
     const summary = isNew ? `New file, ${after.split("\n").length} lines` : `${added} added, ${deleted} removed`;
-    const show = button(summary, () => openComparison(path, before, after, show), "publish-menu__show-changes");
+    const show = button(summary, () => void openComparison(path, before, after, show), "publish-menu__show-changes");
     show.setAttribute("aria-label", `${summary}. Show changes in ${path}`);
     show.setAttribute("aria-haspopup", "dialog");
     show.dataset.path = path;
@@ -289,74 +293,46 @@ export function createPublishMenu(options: {
     opener = null;
     target?.focus();
   });
-  function openComparison(path: string, before: string, after: string, from: HTMLButtonElement) {
+  async function openComparison(path: string, before: string, after: string, from: HTMLButtonElement) {
+    // The menu closed or its list changed while the comparison loaded: it no longer opens, nor says anything.
+    const stale = () => disposed || !from.isConnected || !panel.matches(":popover-open");
+    let view: Awaited<ReturnType<typeof loadComparison>>;
+    try {
+      view = await loadComparison();
+    } catch {
+      if (!stale()) message.textContent = "Couldn't open the comparison. Try again.";
+      return;
+    }
+    if (stale()) return;
+    const { splitView, unifiedView } = view;
     opener = from;
     dialogTitle.textContent = path;
     dialogBody.replaceChildren(splitView(before, after), unifiedView(before, after));
     dialog.showModal();
     dialogBody.scrollTop = 0;
   }
-  // GitHub's version on the left, the draft on the right.
-  function splitView(before: string, after: string) {
-    const table = node("table", "publish-diff__split");
-    const head = node("thead"), headRow = node("tr");
-    const leftHead = node("th", "", "GitHub"), rightHead = node("th", "", "Draft");
-    leftHead.colSpan = rightHead.colSpan = 2;
-    leftHead.scope = rightHead.scope = "col";
-    // Fixed layout takes its widths from the columns: narrow numbers, even code halves.
-    const columns = node("colgroup");
-    for (const kind of ["num", "code", "num", "code"]) columns.append(node("col", `publish-diff__col-${kind}`));
-    table.append(columns);
-    headRow.append(leftHead, rightHead);
-    head.append(headRow);
-    const body = node("tbody");
-    const cells = (cell: SideCell | null) => {
-      const number = node("td", "publish-diff__num", cell ? String(cell.line) : "");
-      const code = node("td", `publish-diff__code is-${cell?.kind ?? "empty"}`);
-      if (cell) code.append(node("span", "publish-diff__sign", cell.kind === "add" ? "+" : cell.kind === "del" ? "−" : " "), node("span", "", cell.text));
-      return [number, code];
-    };
-    for (const row of sideBySideRows(before, after)) {
-      const tr = node("tr", `publish-diff__row is-${row.kind}`);
-      if (row.kind === "gap") {
-        const cell = node("td", "publish-diff__gap", `${row.count} unchanged ${row.count === 1 ? "line" : "lines"}`);
-        cell.colSpan = 4;
-        tr.append(cell);
-      } else tr.append(...cells(row.left), ...cells(row.right));
-      body.append(tr);
-    }
-    table.append(head, body);
-    return table;
-  }
-  // The narrow fallback: the changed lines in one column.
-  function unifiedView(before: string, after: string) {
-    const pre = node("pre", "publish-menu__diff publish-diff__unified");
-    diffHunks(before, after, 3).forEach((hunk, index) => {
-      if (index) pre.append(node("span", "publish-menu__diff-gap", "⋯\n"));
-      for (const line of hunk.lines) {
-        const row = node("span", `publish-menu__diff-line is-${line.kind}`);
-        row.append(
-          node("span", "publish-menu__diff-number", String(line.line)),
-          node("span", "publish-menu__diff-sign", line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "),
-          node("span", "publish-menu__diff-text", line.text),
-          "\n",
-        );
-        pre.append(row);
-      }
-    });
-    return pre;
-  }
   async function send() {
+    if (pending) return;
+    // A page just opened again catches up with its live room first (at most about 5 s; Lex's choice A, ticket am-59), so
+    // the room's copy notes the save; the button says so meanwhile. The drafts are read after: catching up can change them.
+    const wait = liveSaves.ready?.(options.scope, listChanges(drafts()).filter(selected).flatMap(change => change.drafts).map(draft => draft.path));
+    if (wait) {
+      pending = trigger.disabled = true;
+      showProgress("Catching up…");
+      await wait;
+      pending = false;
+      if (disposed) return;
+    }
     const chosen = listChanges(drafts()).filter(selected);
     const submitted: SavedDraft[] = chosen.flatMap(change => change.drafts);
-    if (pending) return;
-    if (!submitted.length) { message.textContent = "Nothing selected to publish."; return; }
+    if (!submitted.length) { message.textContent = "Nothing selected to publish."; showState(); return; }
     pending = true; trigger.disabled = true;
     if (discard) discard.disabled = true;
     list.querySelectorAll("input").forEach(input => input.disabled = true);
     message.textContent = pendingText;
     showingDeploy = false;
     showProgress("Publishing…");
+    const settled = options.saving?.();
     // Uploaded files go up first; the button says so, then goes back to saving.
     const upload = async (blob: Blob, sha: string) => {
       showProgress("Uploading…");
@@ -365,9 +341,12 @@ export function createPublishMenu(options: {
     };
     // One commit of `files` on top of `base`; resolves to nothing when the
     // session expired or GitHub changed files (said in the menu).
-    async function post(files: PublishFile[], base: string | undefined): Promise<PublishResult | undefined> {
+    async function post(files: PublishFile[], base: string | undefined, authors: SaveAuthor[]): Promise<PublishResult | undefined> {
+      // A page typed on together notes the save in its live room's copy, and the commit names that copy (ticket am-59):
+      // the others in the room then take the commit as the room's own save, not as an outside change.
+      const liveCopies = liveSaves.note?.(options.scope, files) ?? [];
       // Gzipped, a commit of many pages stays a small request.
-      const body = await gzip(JSON.stringify({ branch: options.scope.branch, ...(base ? { head: base } : {}), files }));
+      const body = await gzip(JSON.stringify({ branch: options.scope.branch, ...(base ? { head: base } : {}), files, ...(authors.length ? { authors } : {}), liveCopies }));
       const response = await fetch(`/api/publish?${new URLSearchParams({ repo: options.scope.repo })}`, {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" },
@@ -389,6 +368,13 @@ export function createPublishMenu(options: {
     }
     try {
       const head = options.head?.();
+      // Everyone else whose changes these files carry is named in the commit (ticket am-26); once saved, those names go.
+      // A commit names only the authors of the files it holds.
+      const names = options.authors ?? saveAuthors();
+      const gather = (drafts: SavedDraft[]) =>
+        names.collect(drafts.map((draft) => ({ key: draftKey(options.scope, draft.path), baseSha: draft.baseSha })), options.scope.account);
+      const settle = (result: PublishResult, sent: SentAuthors) =>
+        names.settle(sent, new Map(result.files.map((file) => [draftKey(options.scope, file.path), file.sha])));
       const files = publishFiles(chosen);
       let data: PublishResult | undefined;
       if (head === EMPTY_COMMIT) {
@@ -399,17 +385,25 @@ export function createPublishMenu(options: {
           files.find((file) => file.path === "index.html" && !file.sha && !file.delete) ??
           files.find((file) => !file.sha && !file.delete && file.baseSha === null);
         if (!first) throw new Error("The first save to an empty repository needs a new text file, such as index.html. Select one too.");
-        const started = await post([first], head);
+        const saved = chosen.filter((change) => change.path === first.path).flatMap((change) => change.drafts);
+        const firstNames = await gather(saved);
+        const started = await post([first], head, firstNames.authors);
         if (!started) return;
         const rest = files.filter((file) => file !== first);
         // When the rest is not saved, the first commit stands: its file is GitHub's now.
-        const keepFirst = () => options.onPublished(started, chosen.filter((change) => change.path === first.path).flatMap((change) => change.drafts));
-        if (!rest.length) data = started;
+        const keepFirst = () => {
+          settle(started, firstNames.sent);
+          options.onPublished(started, saved);
+        };
+        if (!rest.length) { settle(started, firstNames.sent); data = started; }
         else {
           try {
             await sendUploads(uploadBytes(), options.scope, submitted, upload);
-            const after = await post(rest, started.commit);
+            const restNames = await gather(submitted.filter((draft) => !saved.includes(draft)));
+            const after = await post(rest, started.commit, restNames.authors);
             if (!after) { keepFirst(); return; }
+            settle(started, firstNames.sent);
+            settle(after, restNames.sent);
             data = { ...after, files: [...started.files, ...after.files], deleted: after.deleted ?? [] };
           } catch (error) {
             keepFirst();
@@ -418,9 +412,11 @@ export function createPublishMenu(options: {
         }
       } else {
         // Uploaded files become GitHub blobs first; the commit names them.
+        const { authors, sent } = await gather(submitted);
         await sendUploads(uploadBytes(), options.scope, submitted, upload);
-        data = await post(files, head);
+        data = await post(files, head, authors);
         if (!data) return;
+        settle(data, sent);
       }
       // Reconcile even if the user navigated away while the request was in flight.
       options.onPublished(data as PublishResult, submitted);
@@ -437,6 +433,7 @@ export function createPublishMenu(options: {
       if (!disposed) message.textContent = error instanceof Error ? error.message : "Publishing failed. Your drafts are kept.";
     } finally {
       pending = false;
+      settled?.();
       if (!disposed) {
         refresh(false);
       }

@@ -1,4 +1,4 @@
-import type { SetupWizardOptions, createSetupWizard } from "../components/setup-wizard";
+import type { SetupWizardOptions, createSetupWizard, holdEditorBehind } from "../components/setup-wizard";
 import { openingStep, type Connection, type WizardMemory } from "../setup-wizard";
 
 export interface SetupEntryPorts {
@@ -10,15 +10,17 @@ export interface SetupEntryPorts {
   readMemory(): WizardMemory | undefined;
   writeMemory(change: Partial<WizardMemory>): WizardMemory;
   clearMemory(): void;
-  loadWizard(): Promise<{ createSetupWizard: typeof createSetupWizard }>;
+  loadWizard(): Promise<{ createSetupWizard: typeof createSetupWizard; holdEditorBehind: typeof holdEditorBehind }>;
+  /** Shows the wizard over the editor, which takes no input while it is open (holdEditorBehind). */
   append(root: HTMLElement): void;
-  actions: Pick<SetupWizardOptions, "loadOwners" | "create" | "findRepository" | "loadPreview" | "agentPrompt" | "finish">;
+  actions: Pick<SetupWizardOptions, "loadOwners" | "create" | "findRepository" | "listRepositories" | "accessUrl" | "loadPreview" | "agentPrompt" | "finish">;
   onExit(): void;
 }
 
 /** Full-screen setup presentation; repository transactions remain in the host. */
 export function createSetupEntryController(ports: SetupEntryPorts) {
   let wizard: ReturnType<typeof createSetupWizard> | undefined;
+  let release: (() => void) | undefined;
   let dismissed = false;
   let mounts = 0;
   let pending: { key: string; promise: Promise<void> } | undefined;
@@ -28,6 +30,8 @@ export function createSetupEntryController(ports: SetupEntryPorts) {
     pending = undefined;
     wizard?.destroy();
     wizard = undefined;
+    release?.();
+    release = undefined;
   }
   function complete() {
     remove();
@@ -54,7 +58,7 @@ export function createSetupEntryController(ports: SetupEntryPorts) {
     dismissed = false;
     return run(`account:${login}`, async mount => {
       const live = () => mount === mounts && !wizard && !dismissed && ports.login() === login && !ports.repositoryCount();
-      const { createSetupWizard } = await ports.loadWizard();
+      const { createSetupWizard, holdEditorBehind } = await ports.loadWizard();
       if (!live()) return;
       const memory = ports.readMemory();
       const connection = ports.connectionHint() ?? await ports.connection();
@@ -65,17 +69,18 @@ export function createSetupEntryController(ports: SetupEntryPorts) {
         login, connected: connection === "installed", step, memory: kept,
         connectUrl: "/auth/install", ...ports.actions,
         remember: change => { if (mount === mounts) ports.writeMemory(change); },
-        finish: repo => { if (mount === mounts) ports.actions.finish(repo); },
+        finish: (repo, made) => { if (mount === mounts) ports.actions.finish(repo, made); },
         exit: () => { if (mount === mounts) close(); },
       });
       ports.append(wizard.root);
+      release = holdEditorBehind(wizard.root);
       wizard.focus();
     });
   }
   function openOwner(ownerSetupUrl: string) {
     if (wizard || dismissed) return Promise.resolve();
     return run(`owner:${ownerSetupUrl}`, async mount => {
-      const { createSetupWizard } = await ports.loadWizard();
+      const { createSetupWizard, holdEditorBehind } = await ports.loadWizard();
       if (mount !== mounts || wizard || dismissed || ports.login() || ports.ownerSetupUrl() !== ownerSetupUrl) return;
       wizard = createSetupWizard({
         login: "", connected: false, step: "connect", connectUrl: ownerSetupUrl,
@@ -86,6 +91,7 @@ export function createSetupEntryController(ports: SetupEntryPorts) {
         exit: () => { if (mount === mounts) { remove(); dismissed = true; } },
       });
       ports.append(wizard.root);
+      release = holdEditorBehind(wizard.root);
       wizard.focus();
     });
   }

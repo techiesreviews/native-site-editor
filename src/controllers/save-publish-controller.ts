@@ -19,8 +19,12 @@ export interface SavePublishPorts {
   /** Whether the tab is shown; the head is checked only then. */
   visible(): boolean;
   reload(): Promise<void>;
+  /** Folds the branch's new head `commit` in place (ticket am-33, src/outside-merge.ts); false: `reload` instead. */
+  foldIn?(commit: string, live: () => boolean): Promise<boolean>;
   findEntry(path: string): Promise<TreeEntry | undefined>;
   forget(scope: DraftScope, path: string): void;
+  /** The draft of `path` went (discarded, or found to be GitHub's version): no one is named for it (src/save-authors.ts). */
+  forgetAuthors(scope: DraftScope, path: string): void;
   /** The drafts' listings, the file tree and the native preview, drawn again. */
   redraw(): void;
   /** The host's views after files changed (src/main.ts changed). */
@@ -103,8 +107,9 @@ export function createSavePublishController(ports: SavePublishPorts) {
     return was.stamp.holds() && (!same || was.snapshot === ports.snapshot());
   }
 
-  function seeHead(commit: string) {
-    headSeen = { commit, at: Date.now() };
+  // `at`: when the head was learned, for one learned before now (a kept copy's, src/warm-copy.ts).
+  function seeHead(commit: string, at = Date.now()) {
+    headSeen = { commit, at };
   }
   const trustedHead = () => (headSeen && Date.now() - headSeen.at < headTrust ? headSeen.commit : undefined);
   // Whether `scope` is the workspace open now (src/workspace-session.ts: the repository by id).
@@ -118,23 +123,93 @@ export function createSavePublishController(ports: SavePublishPorts) {
   // Whether GitHub moved the branch on (a pull request merged, a save in
   // another tab): checked when the tab is shown or focused again, at most
   // every 15 seconds, and after a save was refused. A new head loads as
-  // Refresh does, the open file opening again.
-  async function checkHead(force = false) {
+  // Refresh does, the open file opening again, unless it folds in (am-33). `pushed`: the commit a push
+  // notice named, asked about so a GitHub read lagging behind it still gives
+  // it. A trusted head other than the one on show (this tab's own newer save)
+  // is asked about instead: a delayed notice may name an older commit. Every
+  // load trusts the commit it shows, which says nothing newer than the push.
+  // Resolves to the head GitHub named once the check is done (the fold or load after it included); null when a
+  // newer check or another snapshot took over, whose outcome stands; undefined when it got no answer (not checked
+  // while hidden, or the read failed).
+  // The check under way, if any, until it settles (its fold or load included).
+  let checking: Promise<unknown> | undefined;
+  function checkHead(force = false, pushed?: string): Promise<string | null | undefined> {
+    const run = headCheckRun(force, pushed);
+    if (run) {
+      const done = checking = run.finally(() => { if (checking === done) checking = undefined; });
+    }
+    return run ?? Promise.resolve(undefined);
+  }
+  function headCheckRun(force: boolean, pushed?: string) {
     const was = proof(), seen = was.snapshot, scope = ports.scope();
-    if (!scope || !seen || !ports.visible() || (!force && Date.now() - headCheckedAt < 15_000)) return;
+    if (!scope || !seen || !ports.visible() || (!force && Date.now() - headCheckedAt < 15_000)) return undefined;
     headCheckedAt = Date.now();
-    const token = ++headCheck, known = trustedHead();
+    return headCheckAnswer(was, seen, scope, pushed);
+  }
+  async function headCheckAnswer(was: SaveProof, seen: Snapshot, scope: DraftScope, pushed?: string): Promise<string | null | undefined> {
+    const token = ++headCheck, trusted = trustedHead();
+    const known = trusted && trusted !== seen.commit ? trusted : pushed ?? trusted;
     try {
       const { commit } = await ports.api<{ commit: string }>("head", {
         repo: scope.repo, branch: seen.branch,
         ...(known ? { commit: known } : {}),
       });
-      if (token !== headCheck || !live(was) || commit === seen.commit) return;
+      if (token !== headCheck || !live(was)) return null;
+      if (commit === seen.commit) return commit;
       seeHead(commit);
-      await ports.reload();
+      // Changed pages and stylesheets fold in where they are; anything else loads the branch again.
+      // A failed fold loads the branch again only while this check's load still holds.
+      const holds = () => token === headCheck && live(was);
+      if (!await ports.foldIn?.(commit, holds)?.catch(() => !holds())) {
+        if (token !== headCheck) return null;
+        await ports.reload();
+      }
+      // A newer check took over during the fold or load: its outcome stands.
+      return token === headCheck ? commit : null;
     } catch {
       // Checked again on the next focus.
+      return undefined;
     }
+  }
+
+  // A GitHub push reached this tab through the live relay (ticket am-32,
+  // src/live-text.ts): `scope`'s branch is now at `commit`, and the head is
+  // checked with this tab's own sign-in. Every save of this tab sends such a
+  // notice back to it, often before the save's own answer. One outcome each:
+  // - no save of this tab running: checked at once, unless the commit is the
+  //   one on show or this tab's trusted head (its own save, answered already);
+  // - a save running (`beginSave`): held, a newer notice replacing it; when
+  //   the last save settles (answered, refused or failed), a held notice whose
+  //   commit that save's answer named (seeHead in `published`) is dropped, any
+  //   other is checked as above;
+  // - disposed: dropped, nothing read.
+  // A hidden tab reads nothing (checkHead) and checks on its next focus.
+  // The snapshot after this tab's save (`refreshAfterPublish`): a notice taken up meanwhile waits for it, so a head
+  // answer never meets the snapshot before the save and loads the branch a second time.
+  let saving = 0, heldPush: { scope: DraftScope; commit: string } | undefined, disposed = false;
+  let refreshing: Promise<void> | undefined;
+  function takeUpPush(scope: DraftScope, commit: string) {
+    if (refreshing) { const after = refreshing; void after.then(() => takeUpPush(scope, commit)); return; }
+    const seen = ports.snapshot();
+    if (disposed || !seen || !isOpen(scope) || commit === seen.commit || commit === headSeen?.commit) return;
+    void checkHead(true, commit);
+  }
+  function pushed(scope: DraftScope, commit: string) {
+    if (saving) heldPush = { scope, commit };
+    else takeUpPush(scope, commit);
+  }
+  /** A save of this tab starts. The returned settle runs once it ended, whatever the outcome, after its answer reached `published`; again does nothing. */
+  function beginSave() {
+    saving++;
+    let settled = false;
+    return () => {
+      if (settled) return;
+      settled = true;
+      if (--saving) return;
+      const held = heldPush;
+      heldPush = undefined;
+      if (held) takeUpPush(held.scope, held.commit);
+    };
   }
 
   // Drafts of files GitHub deleted since they began, found when a snapshot
@@ -172,7 +247,7 @@ export function createSavePublishController(ports: SavePublishPorts) {
     const dropped = await pruneUnchanged(store, scope, left, (path) => entries.get(path)).catch(() => []);
     // A save's refresh may adopt a snapshot meanwhile; pruned drafts are gone either way.
     if (!live(was, false)) return;
-    for (const path of dropped) ports.forget(scope, path);
+    for (const path of dropped) { ports.forget(scope, path); ports.forgetAuthors(scope, path); }
     if (dropped.length || deletedUpstream.size || missing.size) ports.redraw();
   }
   // Run after the first paint, or at once by a file opened before then that needs it.
@@ -187,7 +262,7 @@ export function createSavePublishController(ports: SavePublishPorts) {
     if (!scope) return;
     const opened = ports.release(new Set([path]));
     if (keep) keepAsNewFile(ports.drafts(), scope, path);
-    else ports.drafts().remove(scope, path);
+    else { ports.drafts().remove(scope, path); ports.forgetAuthors(scope, path); }
     deletedUpstream.delete(path);
     ports.changed();
     if (opened) void ports.openAfter(keep ? path : undefined);
@@ -221,6 +296,8 @@ export function createSavePublishController(ports: SavePublishPorts) {
       if (!store.get(scope, path)) continue;
       // The model kept for the file goes with its draft.
       if (!ports.drop(scope, path)) store.remove(scope, path);
+      // A draft the editor's store held is forgotten again by its `dropped` event (src/live-text.ts); this covers one it never held.
+      ports.forgetAuthors(scope, path);
       deletedUpstream.delete(path);
       count++;
     }
@@ -280,7 +357,8 @@ export function createSavePublishController(ports: SavePublishPorts) {
     const shown = live(was, false) || isOpen(scope) && !!was.snapshot && ports.snapshot()?.commit === was.snapshot.commit;
     if (shown) {
       seeHead(result.commit);
-      void refreshAfterPublish(scope, result.commit);
+      const done: Promise<void> = refreshAfterPublish(scope, result.commit).finally(() => { if (refreshing === done) refreshing = undefined; });
+      refreshing = done;
     }
     ports.saved(scope, result, submitted, shown);
   }
@@ -305,6 +383,8 @@ export function createSavePublishController(ports: SavePublishPorts) {
 
   const unwake = ports.onWake(() => void checkHead());
   function dispose() {
+    disposed = true;
+    heldPush = undefined;
     unwake();
     headCheck++;
     refresh++;
@@ -312,7 +392,11 @@ export function createSavePublishController(ports: SavePublishPorts) {
   }
 
   return {
-    proof, seeHead, trustedHead, headFor, checkHead, checkDeleted, settleDeleted,
+    proof, seeHead, trustedHead, headFor, checkHead, pushed, beginSave,
+    /** The head this tab last learned and when, trusted or not. */
+    headSeen: () => headSeen && { ...headSeen },
+    /** Resolves once no head check is under way (a fold or load after it included). */
+    headSettled: async () => { while (checking) await checking.catch(() => undefined); }, checkDeleted, settleDeleted,
     discard, discardFile, discardAll, published, dispose,
     isDeleted: (path: string) => deletedUpstream.has(path),
     /** A new snapshot loads: nothing is known deleted until it is checked. */

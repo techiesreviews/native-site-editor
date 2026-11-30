@@ -10,6 +10,7 @@ import type {
 } from "../shared/types";
 import { GitHub, HttpError } from "./github";
 import { touchesGithubConfig } from "../shared/protected-paths";
+import { liveCopiesOf } from "../shared/live-copy";
 
 const pageSize = 20;
 const maxPage = 50;
@@ -105,20 +106,24 @@ export async function history(
     throw new HttpError(502, "GitHub returned an unexpected history.");
   return {
     head,
-    commits: rows.slice(0, pageSize).map((row) => ({
-      sha: row.sha,
-      message: row.commit.message.split("\n", 1)[0],
-      author:
-        row.author?.login ??
-        row.commit.author?.name ??
-        row.commit.committer?.name ??
-        "Unknown",
-      ...(row.author?.avatar_url?.startsWith("https://")
-        ? { avatar: row.author.avatar_url }
-        : {}),
-      date: row.commit.author?.date ?? row.commit.committer?.date ?? "",
-      url: row.html_url,
-    })),
+    commits: rows.slice(0, pageSize).map((row) => {
+      const copies = liveCopiesOf(row.commit.message);
+      return {
+        sha: row.sha,
+        message: row.commit.message.split("\n", 1)[0],
+        author:
+          row.author?.login ??
+          row.commit.author?.name ??
+          row.commit.committer?.name ??
+          "Unknown",
+        ...(row.author?.avatar_url?.startsWith("https://")
+          ? { avatar: row.author.avatar_url }
+          : {}),
+        date: row.commit.author?.date ?? row.commit.committer?.date ?? "",
+        url: row.html_url,
+        ...(copies.length ? { copies } : {}),
+      };
+    }),
     nextPage: rows.length === pageSize && page < maxPage ? page + 1 : null,
   };
 }
@@ -174,6 +179,8 @@ export async function commitFiles(
     throw new HttpError(400, "Choose a valid commit.");
   const data = await github.get<{
     files?: { filename: string; status: string; previous_filename?: string }[];
+    author?: { login?: unknown } | null;
+    commit?: { author?: { name?: unknown } };
   }>(`${github.base(repo)}/commits/${input.sha}`, 4 * 1024 * 1024);
   const files = (data.files ?? []).flatMap((file): CommitFile[] => {
     const kind = commitFileKinds[file.status];
@@ -184,7 +191,8 @@ export async function commitFiles(
         : { path: file.filename, kind },
     ];
   });
-  return { files, truncated: (data.files?.length ?? 0) >= 300 };
+  const author = [data.author?.login, data.commit?.author?.name].find((name): name is string => typeof name === "string" && name.trim() !== "");
+  return { files, truncated: (data.files?.length ?? 0) >= 300, ...(author ? { author: author.trim().slice(0, 60) } : {}) };
 }
 
 /** A file's text at a commit of the repository, to show that version. */

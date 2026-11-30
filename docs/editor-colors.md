@@ -24,10 +24,52 @@ The six `--color-primary-lightest` through `--color-primary-darkest` shades refe
 
 WCAG sets no minimum text size. It asks for 4.5:1 text contrast and 3:1 for focus indicators. `--text`, `--muted` and `--link` stay above 5:1 on panels and the sidebar under `--hover` and `--current` in both schemes, and the focus ring above 3.5:1.
 
+## Motion, layers and elevation
+
+`src/theme.css` also names the other shared values. They are tokens only for now; components switch to them as the replacement slices land, and nothing looks different yet.
+
+- **Motion.** Durations `--dur-hover` 120ms (a tint), `--dur-press` 150ms, `--dur-tooltip` 180ms, `--dur-menu` 200ms (menus and popovers), `--dur-sheet` 300ms and `--dur-fly` 600ms. `--ease-out` is the browser's own `ease-out` curve (`cubic-bezier(0, 0, 0.58, 1)`), so the three places that already wrote `var(--ease-out, ease-out)` keep their look (the plain `ease-out` keyword is what every transition uses today). Move only `transform`, `opacity` and colours, and switch the motion off under `prefers-reduced-motion`.
+- **Layers.** `--layer-raised` 1 (inside one part), `--layer-canvas` 20, `--layer-pins` 25, `--layer-bar` 30, `--layer-popover` 40, `--layer-dialog` 90, `--layer-tooltip` 95, `--layer-wizard` 1000, `--layer-drag` 1050, `--layer-celebration` 1100 and `--layer-note` 10000 (the refusal note). `tests/theme-tokens.test.ts` keeps the steps in this order. Where a raw `z-index` moves when its part is replaced:
+  - 0 to 6, -1 and -2: stay local numbers inside their part, or `--layer-raised`.
+  - 19, 20 and 21 (the page builder's canvas layer, carets, the insert layer, the card-grid controls) to `--layer-canvas`; they now share a step, so the DOM order decides between them.
+  - 25 and 26 (the agent pins and their tray) to `--layer-pins`; the tray now shares the step.
+  - 29 (the flashing canvas layer) to `--layer-pins`: it moves below the bar, as before, and now shares a step with the pins.
+  - 30 (the edit bar, the collapsed code split) to `--layer-bar`.
+  - 31 and 32 (the bar's popovers and note, the pin card, the card-link picker and card looks, the insert layer with an occluded focus) and 40 (the row menu, the add panel) to `--layer-popover`; they now share a step, all still above the bar and below dialogs.
+  - 90 (the image popup) to `--layer-dialog`; 95 (the block rail's tooltip) to `--layer-tooltip`, still above the dialog.
+  - 1000 (the setup wizard) to `--layer-wizard` and 1000 (the add panel's drag ghost) to `--layer-drag`; the ghost now sits above the wizard, so a drag is never hidden. 1100 to `--layer-celebration` and 10000 to `--layer-note`.
+  - The preview runtime's 2147483646 and 2147483647 live inside the page being edited and stay as they are.
+  Moves that merge steps change which of two parts wins where they overlap; check the screen when a part moves.
+- **Elevation.** Four steps. Step 1 is the existing `--shadow-small` (a pin or round button), step 2 `--elevation-2` (a small card), step 3 the existing `--shadow` (a floating panel) and step 4 `--elevation-4` (a dialog). There is no `--elevation-1` or `--elevation-3`; the two existing names keep working. All use `--semantic-shadow`, so they follow light and dark.
+
+## Writing a themed colour
+
+`:root` has `color-scheme: light dark`. Write a colour that differs between light and dark once, with both values side by side, in `src/theme.css`:
+
+```css
+:root {
+  --semantic-text: light-dark(var(--color-primary-darkest), var(--color-primary-lighter));
+}
+```
+
+Do not add a `@media (prefers-color-scheme: dark)` block. `light-dark()` picks its value from the `color-scheme` of the element that uses the colour, so a part set to `color-scheme: dark` (a board tile, a preview of the dark theme) shows the dark palette inside a light page, and `color-scheme: light` the light palette inside a dark one. A component adds no colour rules for dark mode; it uses the tokens.
+
+`light-dark()` takes colours only. A shadow whose offsets differ by theme lists each theme's layers and makes the other theme's layers transparent (`--structure-edit-drop`); a shadow only one theme shows makes its colour transparent in the other (`--shadow-light-only`, the media library's sheets). Other values that must change by theme have no tool yet; ask before adding one.
+
 Dark mode changes semantic roles, retaining the same base palette. Warning and success have separate central base tokens (`--color-warning` and `--color-success`) so changing the brand does not change their meanings. Syntax highlighting and code diagnostics retain Monaco's language/status colors.
 
-Monaco requires sRGB hex values. `src/theme.ts` resolves CSS colors through the browser and updates Monaco when root overrides, stylesheets or system light/dark preferences change. The preview receives only the editor's selection-outline color; the connected website's own framework, source and page colors are unchanged. Rebuild the connected project's preview integration to receive the themed outline.
+Monaco requires sRGB hex values. `src/theme.ts` resolves CSS colors through the browser and updates Monaco when root overrides, stylesheets or system light/dark preferences change. Monaco follows the system setting (`matchMedia` in `src/theme.ts`), not a part's own `color-scheme`. The preview receives only the editor's selection-outline color; the connected website's own framework, source and page colors are unchanged. Rebuild the connected project's preview integration to receive the themed outline.
 
-Browser tests verify light/dark surface distinction, text and focus contrast, live primary changes, draft preservation, and preview isolation. Custom semantic overrides still need their own contrast check. Relative colors use the [CSS Color 5 relative OKLCH syntax](https://www.w3.org/TR/css-color-5/#relative-OKLCH).
+Browser tests verify light/dark surface distinction, a part's own `color-scheme` choosing its palette (`tests/native-save/native-theme-scheme.spec.ts`), text and focus contrast, live primary changes, draft preservation, and preview isolation. Custom semantic overrides still need their own contrast check. Relative colors use the [CSS Color 5 relative OKLCH syntax](https://www.w3.org/TR/css-color-5/#relative-OKLCH).
 
 The app imports this palette after `src/style.css`, which no longer carries colours of its own. The frozen A prototype continues to load its recorded styles independently; its reference files and screenshots are not rewritten to accept the new app palette.
+
+## Shared spacing and the pill corner
+
+The editor's spacing steps and `--radius-full` come from a separate "editor" set of the techies.tools Framework (manual mode, fixed sizes), not from hand-written values. The top of `src/theme.css` holds a generated block between two `/* ---- generated ... ---- */` markers: `--space-4xs` to `--space-l` (2, 4, 6, 8, 12, 16 and 24px) and `--radius-full` (999px). Do not edit it by hand. The 6px `--radius`, the 11/12/13/15/20px type sizes and all colours stay editor-owned steps in the hand-written part.
+
+- `src/tokens/framework-editor.settings.json` holds the set's settings (names and sizes in rem at the Framework's 16px).
+- `src/tokens/framework-editor.css` is the Framework's own `tokens.css` export of those settings.
+- `scripts/tokens-from-framework.mjs` has three commands. `export` runs the Framework's compiler from `~/Projects/TechiesTools` (or `FRAMEWORK_DIR`; read only) on the settings and writes the export. `build` rewrites the generated block from the export, converting the Framework's 16px rem to pixels (so the editor's 14px root does not change them), and fails on a fluid or non-rem value. `check` (the default) fails when the block and the export disagree, or when a name from the block is declared again elsewhere in `theme.css`.
+- To change a step: edit the settings, then run `export` and `build`, and commit all three files. `check` runs in `npm run check` and in `kit pr`'s css tier (`checks.css` in `scripts/agents/kit.json`), so a hand edit of the block fails. It reads only files in this repo, so CI and self-hosted copies can run it.
+- The export's header records the Framework version and content hash. The hash is in the block's first comment line, so a re-export shows in review.

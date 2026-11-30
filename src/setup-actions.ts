@@ -1,18 +1,21 @@
-import type { CreateChoice, CreateOutcome } from "./components/get-started";
-import type { WizardCreateOutcome } from "./components/setup-wizard";
+import "./ui/confirm-dialog/confirm-dialog.css";
+import type { CreateChoice, WizardCreateOutcome } from "./components/setup-wizard";
 import type { WizardRepo } from "./setup-wizard";
 import { createConfirmDialog } from "./components/confirm-dialog";
-import { siteNameFromRepository, blankSiteFiles, startingConfig, type StartingPoint } from "../shared/starting-point";
-import { nativePageBody, nativePageStylesheets, NATIVE_CONFIG_PATH, nativeSitePrefix } from "../shared/native-project";
+import { blankSiteFiles, startingConfig, type StartingPoint } from "../shared/starting-point";
+import { nativeComponentCssPath, nativePageBody, nativePageStylesheets, NATIVE_CONFIG_PATH, nativeSitePrefix, resolveNativeProject, siteNameFromRepository } from "../shared/native-project";
+import { startTags } from "../shared/html-source";
+import { expandComponents } from "./page-builder/thumbnail-doc";
 import { expandStyleImports, resolveImportPath, rewriteCssUrls } from "../shared/css-imports";
 import { assetType } from "../shared/asset-types";
 import { fileInTheWay, foldersAbove } from "../shared/site-rules";
 import { dataUrlOf } from "./native-assets";
 import { withSiteSettings } from "./setup-checklist";
+import { siteNameShownEdits } from "./page-builder/site-name-shown";
 import { addUpload, uploadBytes, uploadImageType } from "./uploads";
 import type { Repository, Snapshot, StarterFile, SessionInfo } from "../shared/types";
 import type { AppStore } from "./app-store";
-import type { GuardedEdits } from "./guarded-edit";
+import type { GuardedEdits, Reads } from "./guarded-edit";
 import type { DraftScope, draftStore } from "./drafts";
 import type { createBootController } from "./controllers/boot-controller";
 import type { createRepositoryMenu } from "./components/repository-menu";
@@ -40,6 +43,8 @@ interface SetupPorts {
   readFile: (repo: string, sha: string) => Promise<string>;
   readBlob: (repo: string, sha: string, path?: string) => Promise<Blob>;
   branchText: (path: string) => Promise<{ text: string } | undefined>;
+  /** Every text file of the site read into the editor (src/pages-and-files-host.ts); a problem to show, else undefined. */
+  readSite: () => Promise<string | undefined>;
   draftScope: () => DraftScope | undefined;
   draftStore: typeof draftStore;
   pathNow: (path: string) => "file" | "folder" | "deleted" | undefined;
@@ -123,7 +128,28 @@ export function createSetupActions(ports: SetupPorts) {
       const home = (await ports.readFiles(repo.fullName, [homeSha]))[homeSha];
       if (typeof home !== "string") return undefined;
       const body = nativePageBody(home);
-      if (/<[a-z][a-z\d]*-[a-z\d-]*[\s/>]/i.test(home.slice(body.start, body.end))) return undefined;
+      // Components (the Starter's header, hero and cards): their templates and styles, then the ones they use, round by round.
+      const resolved = resolveNativeProject(byPath.keys());
+      const site = resolved.ok ? resolved.site : { routes: {}, components: {} };
+      const isComponent = (tag: string) => Object.hasOwn(site.components, tag);
+      // A custom element that is not one of the site's components is drawn by a script: no preview.
+      if (startTags(home.slice(body.start, body.end)).some((tag) => tag.name.includes("-") && !isComponent(tag.name))) return undefined;
+      const sources: Record<string, string> = {};
+      const componentStyles: Record<string, string> = {};
+      let using = [home.slice(body.start, body.end)];
+      for (let round = 0; round < 12 && using.length; round++) {
+        const tags = [...new Set(using.flatMap((source) => startTags(source).map((tag) => tag.name)))].filter((tag) => isComponent(tag) && !(site.components[tag] in sources));
+        const paths: string[] = [];
+        for (const tag of tags) {
+          const css = nativeComponentCssPath(site.components[tag]);
+          if (byPath.has(css)) componentStyles[tag] = css;
+          paths.push(site.components[tag], ...(byPath.has(css) ? [css] : []));
+        }
+        const contents = paths.length ? await ports.readFiles(repo.fullName, paths.map((path) => byPath.get(path)!)) : {};
+        for (const path of paths) sources[path] = contents[byPath.get(path)!] ?? "";
+        using = tags.map((tag) => sources[site.components[tag]]);
+      }
+      const templates = Object.values(site.components).filter((path) => path in sources).map((path) => sources[path]);
       // Stylesheets: the linked ones, then every file they import, round by round.
       const sheets: Record<string, string> = {};
       const linked = nativePageStylesheets(home, "index.html");
@@ -148,10 +174,11 @@ export function createSetupActions(ports: SetupPorts) {
           if (path) wanted.add(path);
           return undefined;
         });
-      for (const match of home.matchAll(/<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi)) {
-        const path = imagePath("index.html", match[1]);
-        if (path) wanted.add(path);
-      }
+      for (const source of [home, ...templates])
+        for (const match of source.matchAll(/<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi)) {
+          const path = imagePath("index.html", match[1]);
+          if (path) wanted.add(path);
+        }
       const images = new Map<string, string>();
       for (const path of [...wanted].slice(0, 12)) {
         images.set(path, await dataUrlOf(await ports.readBlob(repo.fullName, byPath.get(path)!, path), assetType(path)!));
@@ -162,14 +189,17 @@ export function createSetupActions(ports: SetupPorts) {
           return path ? images.get(path) : undefined;
         }))
         .join("\n");
-      let html = home.replace(/<script\b[\s\S]*?<\/script>/gi, "");
+      // Each component as a declarative shadow root, as the site's loader draws it (src/page-builder/thumbnail-doc.ts).
+      const inputs = { site, sources, componentStyles, assets: Object.fromEntries(images), route: "/" };
+      let html = expandComponents(home, inputs, [css]).replace(/<script\b[\s\S]*?<\/script>/gi, "");
       for (const tag of home.match(/<link\b[^>]*>/gi) ?? []) if (/rel\s*=\s*["']?stylesheet/i.test(tag)) html = html.replace(tag, "");
       html = html.replace(/(<img\b[^>]*?\bsrc\s*=\s*["'])([^"']+)(["'])/gi, (whole, before: string, url: string, after: string) => {
         const path = imagePath("index.html", url);
         const data = path ? images.get(path) : undefined;
         return data ? `${before}${data}${after}` : whole;
       });
-      const style = `<style>${css.replace(/<\/style/gi, "<\\/style")}</style>`;
+      // No script defines the components here, so a site's "hide until defined" rule would hide them for good.
+      const style = `<style>${css.replace(/<\/style/gi, "<\\/style")}</style><style>:not(:defined){visibility:visible!important}</style>`;
       return /<\/head>/i.test(html) ? html.replace(/<\/head>/i, () => `${style}</head>`) : `${style}${html}`;
     } catch {
       return undefined;
@@ -189,6 +219,11 @@ export function createSetupActions(ports: SetupPorts) {
     };
   }
 
+  /** "Use a site you have": the repositories the editor can open, listed afresh (access may have just been given on GitHub). */
+  async function wizardRepositories(): Promise<WizardRepo[]> {
+    return (await ports.boot.fetchList(true)).map((repository) => wizardRepository(repository, true));
+  }
+
   /** The repository the user was told to make on GitHub (or retried the name of), looked up afresh; its starting point waits for it to open. */
   async function findWizardRepository(choice: CreateChoice): Promise<WizardRepo | undefined> {
     const owner = (choice.owner ?? ports.info.user?.login ?? "").toLowerCase();
@@ -204,46 +239,11 @@ export function createSetupActions(ports: SetupPorts) {
   }
 
 
-  async function createSite(choice: CreateChoice): Promise<CreateOutcome> {
-    let response: Response;
-    try {
-      response = await fetch("/api/repositories", {
-        method: "POST",
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: choice.name, ...(choice.owner ? { owner: choice.owner } : {}), private: choice.private, description: "A website edited with Native Site Editor" }),
-      });
-    } catch {
-      return { ok: false, message: "GitHub could not be reached. Try again." };
-    }
-    const data = await response.json().catch(() => ({}));
-    if (response.status === 403 || response.status === 404) {
-      ports.rememberStartingPoint(choice.owner, choice.name, choice.point);
-      return { ok: false, fallback: true, message: data.error || "The editor cannot create repositories on your account yet." };
-    }
-    if (!response.ok) return { ok: false, message: data.error || "The repository could not be created. Try again." };
-    const repo = data as Repository;
-    ports.waitingForRepositories = false;
-    ports.repositories = [...ports.repositories.filter((known) => known.id !== repo.id), repo];
-    ports.rememberRepositories(ports.repositories);
-    ports.repositoryOptions();
-    ports.repositorySelect.disabled = false;
-    ports.repositorySelect.value = String(repo.id);
-    ports.repositoryMenu?.setRepositories(ports.repositories);
-    await ports.chooseRepository();
-    if (ports.appStore.repository.value?.id === repo.id) {
-      const problem = await writeStartingPoint(choice.point);
-      if (problem) ports.errorMessage(new Error(problem));
-    }
-    return { ok: true };
-  }
-
-
   async function writeSiteSettings(change: { name?: string; url?: string }): Promise<string | undefined> {
     // The file is read for this repository and branch; if the user moves on meanwhile, nothing is
     // written (it would land in the other one). The branch's file is read first, so the plan reads it.
     const since = ports.guardedEdits.stamp("repository"), changed = "The repository changed meanwhile. Try again.";
+    const unreadPages = "The site's pages could not be read, so the name was not set. Try again.";
     if (ports.guardedEdits.peek.source(NATIVE_CONFIG_PATH) === undefined) {
       try {
         const base = await ports.branchText(NATIVE_CONFIG_PATH);
@@ -253,15 +253,43 @@ export function createSetupActions(ports: SetupPorts) {
         return error instanceof Error ? error.message : `${NATIVE_CONFIG_PATH} could not be read.`;
       }
     }
+    // A new name also shows where the pages show the old one (titles, header, eyebrow): every page
+    // and template is read first. When they cannot be, nothing is set, so the old name is not left
+    // on the pages behind a done row; Save name stays to try again.
+    if (change.name !== undefined) {
+      // The port answers a failed read with its message (nativeSiteReadForCreate); a thrown error counts the same.
+      const unread = await ports.readSite().then(problem => problem !== undefined, () => true);
+      if (!since.holds()) return changed;
+      if (unread) return unreadPages;
+    }
     const what = change.name !== undefined ? "name" : "address";
     const done = `Site ${what} set as a draft. Publish to keep it.`, undone = `Undid setting the site ${what}.`;
     const outcome = await ports.guardedEdits.run(r => {
       const text = r.source(NATIVE_CONFIG_PATH), next = withSiteSettings(text, change);
       if ("error" in next) return { refuse: next.error };
-      return text === undefined ? { creates: [{ path: NATIVE_CONFIG_PATH, content: next.text }], done, undone }
-        : { edits: new Map([[NATIVE_CONFIG_PATH, next.text]]), done, undone };
+      const edits = change.name === undefined ? new Map<string, string>() : shownNameEdits(r, change.name);
+      if (!edits) return { refuse: unreadPages };
+      if (text !== undefined) edits.set(NATIVE_CONFIG_PATH, next.text);
+      return { ...text === undefined ? { creates: [{ path: NATIVE_CONFIG_PATH, content: next.text }] } : {}, edits, done, undone };
     }, { since });
     return outcome.ok ? outcome.message : outcome.reason === "stale" ? changed : outcome.message;
+  }
+
+  /**
+   * The site's pages and templates that show its old name, with `name` in its place (src/page-builder/site-name-shown.ts);
+   * undefined when one of them has no text read (the site read skips a file GitHub refuses), so nothing is set.
+   */
+  function shownNameEdits(r: Reads, name: string): Map<string, string> | undefined {
+    const site = r.site();
+    if (!site) return new Map();
+    const read = (paths: string[]) => {
+      const sources = new Map(paths.map(path => [path, r.source(path)] as const));
+      return [...sources.values()].includes(undefined) ? undefined : sources as Map<string, string>;
+    };
+    // The home page first: with no shared title ending, its og:site_name is the old name.
+    const routes = Object.entries(site.routes).sort(([a], [b]) => (a === "/" ? -1 : b === "/" ? 1 : 0)).map(([, path]) => path);
+    const pages = read(routes), templates = read(Object.values(site.components));
+    return pages && templates && siteNameShownEdits({ pages, templates }, name);
   }
 
   // A starting point's files as drafts: the files of `point` (the blank page,
@@ -402,5 +430,5 @@ export function createSetupActions(ports: SetupPorts) {
     if (problems.length) ports.errorMessage(new Error(problems.join(" ")));
     return undefined;
   }
-  return { createSiteInWizard, findWizardRepository, wizardPreview, createSite, writeSiteSettings, writeStartingPoint };
+  return { createSiteInWizard, findWizardRepository, wizardRepositories, wizardPreview, writeSiteSettings, writeStartingPoint };
 }

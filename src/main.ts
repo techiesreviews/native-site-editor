@@ -5,15 +5,16 @@ import { createBootController } from "./controllers/boot-controller";
 import { batch } from "@preact/signals-core";
 import { createAppStore } from "./app-store";
 import { handleChunkLoadFailure, hasEditableRecoveryState, installChunkRecovery } from "./chunk-recovery";
-import "./utilities.css";
 import "./style.css";
 import "./theme.css";
+import "./ui/parts.css";
 import { node } from "./ui/dom";
 import { options } from "./ui/select-options";
 import { setErrorReporter } from "./ui/report-failure";
 import { retainWorkspaceLink, resumeWorkspaceLink } from "./workspace-state";
 import { createSetupHost, EDITOR_LOGIN } from "./setup-host";
 import { createRepositoryList } from "./repository-list";
+import { onWarmCopyForgotten } from "./warm-copy";
 import { createVersionView } from "./version-view";
 import { draftKey, draftStore } from "./drafts";
 import type { createNativePreview } from "./components/native-preview";
@@ -39,33 +40,37 @@ import { createNativeSiteRuntime } from "./native-site-runtime";
 import { createLinkedStylesController } from "./controllers/linked-styles-controller";
 import { createSourcePaneController } from "./controllers/source-pane-controller";
 import type { ComponentTools } from "./page-builder/components";
-import { createAgentCommands } from "./agent-site-host";
-import { createAgentMenuHost } from "./agent-menu-host";
+import { createAgentHost } from "./agent-host";
+import { createBlockMoves } from "./page-builder/block-move";
 import { createPagesAndFilesHost } from "./pages-and-files-host";
 import { createPageBuilderHost } from "./page-builder-host";
 import { createSiteLoading } from "./site-loading";
-import { createSiteTextIndex, isNativeTextFile } from "./site-text-index";
+import { createSiteTextIndex } from "./site-text-index";
 import { createGuardedEdits } from "./guarded-edit";
 import { createParkedSteps, parkedTransitions } from "./guarded-edit/parked";
 import { createEditorWorkspace } from "./editor-workspace";
 import { createFinishedElsewhere, openLink } from "./finished-elsewhere";
 import { createAgentPresence } from "./agent-presence";
-import { createWorkspaceSession, draftScopeOf, holdsDraftScope, type SessionStamp, type WorkspaceScope } from "./workspace-session";
+import { participants } from "./participant";
+import { createWorkspaceShares } from "./workspace-shares";
+import { createInbox } from "./inbox/inbox-host";
+import { agentStops, STOPPED_AGENTS_KEY } from "./agent-stops";
+import { createWorkspaceSession, draftScopeOf, holdsDraftScope, sameBranch, type SessionStamp, type WorkspaceScope } from "./workspace-session";
 import type { Repository, SessionInfo, TreeEntry } from "../shared/types";
+import type { Notices, Repo, Session, View } from "./host-modules";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
-const element = <T extends HTMLElement>(id: string) =>
-  document.getElementById(id) as T;
-// #status and the toast with its Undo (src/announce.ts).
-const { announce, showToast, undoAction } = createAnnounce({ element, editorModule: sourceEditor });
+const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+// #status and the Undo of a step (src/announce.ts).
+const { announce, undoAction } = createAnnounce({ element, editorModule: sourceEditor });
 // #status, the notice bar and the GitHub reads.
 const { status, settleStatus, clearError, placeNotice, errorMessage, api, apiResponse, postApi } = createGitHubReads({
   app, element, explorer: () => workspace.explorerDropdown, trackRead: (read) => codePanes.trackRead(read), handleChunkLoadFailure,
   expired: () => renderLogin("expired"),
-  // As say() in src/components/toast.ts, which loads on first use.
-  say: (text, action) => { element("status").textContent = text; showToast(text, action); },
 });
 setErrorReporter(errorMessage);
+// The shared host modules (src/host-modules.ts): made once here, each handed whole to the hosts that need it.
+const notices: Notices = { status, settleStatus, clearError, errorMessage, announce };
 // The source editor without Monaco (src/components/source-editor.ts): drafts,
 // Undo/Redo and edits from the preview work from its draft store at once;
 // Monaco is only the code pane's view, loaded later.
@@ -75,12 +80,21 @@ const appStore = createAppStore(editorModule.sourceStore());
 // What is open and which load of it (src/workspace-session.ts): signing out and each load below start the next.
 const workspaceSession = createWorkspaceSession();
 function currentLoad() { return workspaceSession.current().load; }
-// Ticket 33 (src/agent-presence.ts): an agent at work on a section of the page shown, drawn while its workspace is.
+const session: Session = { begin: () => workspaceSession.begin(), current: () => workspaceSession.current(), visits: scope => workspaceSession.visits(scope),
+  nextLoad, currentLoad, stampOf, draftScope, shownScope };
+// Tickets 33, am-11 (src/agent-presence.ts): the agents at work on the site's pages, drawn while their workspace is.
 const agentPresence = createAgentPresence({
   pages: () => Object.values(runtime.site?.routes ?? {}), source: path => runtime.source(path), begin: () => workspaceSession.begin(),
-  paint: target => { nativePreview?.agentPresence(target); pageStructure?.agentPresence(target); },
+  sectionTags: () => new Set(nativeSectionChoices().map(choice => choice.tag)),
+  shows: at => { const scope = shownScope(); return scope?.kind === "github" && sameBranch(scope, { repoId: at.repoId, branch: at.branch ?? scope.branch }); },
+  workspace: () => { const scope = shownScope(); return scope?.kind === "github" ? { repoId: scope.repoId, branch: scope.branch } : undefined; },
+  paint: marks => { nativePreview?.agentPresence(marks); pageStructure?.agentPresence(marks); pagesAndFiles.agents(marks); },
+  stops: agentStops, participants,
 });
-function nextLoad(scope?: WorkspaceScope) { workspaceSession.next(scope); finishedWork.loading(scope); agentPresence.refresh(); workingPart.left(); return workspaceSession.begin(); }
+// An agent stopped in another tab of this browser (ticket am-12) goes from this one's views too.
+window.addEventListener("storage", event => { if (event.key === STOPPED_AGENTS_KEY) { agentStops.reread(); agentPresence.stopsChanged(); } });
+function nextLoad(scope?: WorkspaceScope) { workspaceSession.next(scope); finishedWork.loading(scope); agentPresence.loaded(); workingPart.left(); share.check(); previewShare.sync(); return workspaceSession.begin(); }
+const { share, preview: previewShare } = createWorkspaceShares({ shown: shownScope, siteOpen: () => Boolean(runtime.site), login: () => info?.user?.login, begin: () => workspaceSession.begin(), preview: () => nativePreview, previewLinks: () => Boolean(info?.previewLinks), files: () => nativeSiteFiles() }); // Share to edit (slice 30), Share preview (slice 35)
 const cleanSources = new CleanSourceCache(() => info?.user?.login);
 // The open native site's state (src/native-site-runtime.ts); its preview adapter is the site preview below.
 const runtime = createNativeSiteRuntime({
@@ -103,8 +117,8 @@ const sitePreview = createSitePreview({
   runtime, appStore, get nativePreview() { return nativePreview; }, get versions() { return versions; }, get previewSelection() { return previewSelection; },
   nativePreviewUnreadable: () => nativePreviewUnreadable(), loadNativeAssets: () => loadNativeAssets(), loadNativeStyleFiles: () => loadNativeStyleFiles(), loadNativeShownFiles: () => loadNativeShownFiles(),
 });
-const { nativeModeActive, nativeRouteForPath, nativeRouteInfo, nativeTitles, nativeLinkedSheets, nativePageStyles, withSiteConfig, updateNativePreview,
-  updateNativePreviewSources, updateNativePreviewAssets, nativeComponentTagForPath, nativeFallbackPage } = sitePreview;
+const { nativeModeActive, nativeRouteForPath, nativeRouteInfo, nativeLinkedSheets, nativePageStyles, withSiteConfig, updateNativePreview,
+  updateNativePreviewSources, updateNativePreviewAssets, nativeComponentTagForPath } = sitePreview;
 // Work finished on another project or branch, counted in the repository menu until it is opened (src/finished-elsewhere.ts).
 const finishedWork = createFinishedElsewhere({ draw: (notes) => workspace.repositoryMenu?.setNotes(notes), open: (scope) => openLink(scope), showing: (scope) => holdsDraftScope(workspaceSession.current().scope, scope), follow: (commit, scope) => { if (runtime.engaged) workspace.siteActions?.track(commit, () => holdsDraftScope(workspaceSession.current().scope, scope)); } });
 // Reading and opening the native site, its assets, the file readers and warnings (src/site-loading.ts).
@@ -118,15 +132,20 @@ const { readFile, readFiles, readBlob, readNativeTexts, noteNativeUnreadable, na
   get previewSelection() { return previewSelection; }, get versions() { return versions; },
   startNativeTextIndex: (...args) => startNativeTextIndex(...args),
 });
+const repo: Repo = { api, apiResponse, readFile, readFiles, entryAt, findEntry };
+// What the editor shows, a shared host module: later functions go in as arrows, the file counter as accessors.
+const view: View = { setCurrentPage, updateAgentContext, updateCurrentPageLabel, openNewDraft: (...args) => openNewDraft(...args), showDirectory: (...args) => showDirectory(...args),
+  openEntry: (...args) => openEntry(...args), mountSource: (...args) => mountSource(...args), restoreFile: (...args) => restoreFile(...args), loadSnapshot: (...args) => loadSnapshot(...args),
+  get fileGeneration() { return fileGeneration; }, set fileGeneration(value) { fileGeneration = value; } };
 // The site's text index, the first-paint wait and the Pages titles held back while a row is in use (src/site-text-index.ts).
-const { nativeTextIndexScopeKey, startNativeTextIndex, wantNativeTextIndex, nativeTextIndexGate, afterNativePaint, noteNativePainted,
-  flushPendingNativePageTitles, ensureNativeTextIndex, clearPendingTitles } = createSiteTextIndex({
+const textIndex = createSiteTextIndex({
   runtime, appStore, workspaceSession, element, currentLoad, draftScope, findEntry, updateNativePreviewSources, updateAgentContext,
-  readNativeTexts, noteNativeUnreadable, updateCurrentPageLabel,
+  readNativeTexts, noteNativeUnreadable, updateCurrentPageLabel, indexed: () => inbox.changed(),
   get mediaController() { return mediaController; }, get pagesAndFiles() { return pagesAndFiles; }, get pagesController() { return pagesController; },
   get componentTools() { return componentTools; }, get nativePreview() { return nativePreview; }, get pageStructure() { return pageStructure; },
   get nativePreviewBehind() { return sitePreview.nativePreviewBehind; }, set nativePreviewBehind(value) { sitePreview.nativePreviewBehind = value; },
 });
+const { nativeTextIndexScopeKey, startNativeTextIndex, clearPendingTitles } = textIndex;
 // A controller's load number as a stamp (until the follow-ups in ticket 22's Done section); once that load moved on, a deny-all stand-in that says the scope changed.
 function stampOf(epoch: number): SessionStamp {
   const stamp = workspaceSession.begin();
@@ -158,13 +177,13 @@ const lazyLoaders = createLazyLoaders({
     get waitingForRepositories() { return setup.waitingForRepositories; }, set waitingForRepositories(value) { setup.waitingForRepositories = value; },
     get repositorySelect() { return workspace.repositorySelect; }, get repositoryMenu() { return workspace.repositoryMenu; },
     boot, appStore, guardedEdits, nativeBaseSources: runtime.base.sources, repositoryIndex, setupController,
-    api, readFiles, readFile, readBlob, branchText, draftScope, draftStore, pathNow,
+    api, readFiles, readFile, readBlob, branchText, readSite: () => nativeSiteReadForCreate(), draftScope, draftStore, pathNow,
     rememberStartingPoint, rememberPartialStart, rememberRepositories, repositoryOptions,
     chooseRepository, forgetPartialStart, removeFinishStarter, loadSnapshot, announce, errorMessage,
   }),
 });
-const { loadConfirmDialog, loadHistory, loadMediaWorkspace, loadMedia, loadSetupActions, loadChecklist, loadAgentPrompts, loadWizard, loadGetStarted,
-  loadStartSite, loadSpotlight, loadAgentMenu, loadSiteSettings, loadAgentSite } = lazyLoaders;
+const { loadConfirmDialog, loadHistory, loadMediaWorkspace, loadMedia, loadSetupActions, loadAgentPrompts, loadWizard,
+  loadStartSite, loadAgentMenu, loadSiteSettings, loadAgentSite } = lazyLoaders;
 
 // Components as first-class page builder objects (src/page-builder/components.ts).
 let componentTools: ComponentTools | undefined;
@@ -181,9 +200,7 @@ const editorWorkspace = createEditorWorkspace({
   route: () => nativePreview?.route(),
   editModeEntry: () => componentTools?.mode.entry(),
   agentActing: () => agentCommands.acting(),
-  site: () => runtime.site,
-  files: () => runtime.files(),
-  store: draftStore,
+  site: () => runtime.site, files: () => runtime.files(), store: draftStore,
   source: path => runtime.textSource(path),
   exists: path => nativePathExists(path) || (!runtime.site && (pathNow(path, treeState()) === "file" || pathNow(path, treeState()) === "folder")),
   base: path => runtime.base.sources.get(path),
@@ -205,7 +222,7 @@ const editorWorkspace = createEditorWorkspace({
   closePane: () => linkedStyles.closeSecondary(),
   afterFileChanges: () => afterFileChanges(),
   openAfter: (path, keepExplorer) => openAfter(path, keepExplorer, true),
-  showRow: focus => { if (workspace.explorerDropdown?.isOpen() && pagesController.explorerTab() === "pages") pagesController.renderTree(focus); },
+  showRow: (focus, files) => { if (files) filesTreeController.reveal(files); if (workspace.explorerDropdown?.isOpen() && pagesController.explorerTab() === "pages") pagesController.renderTree(focus); },
   status: () => element("status").textContent ?? "",
   select: (request, reveal) => nativePreview?.selectAfterUpdate(request, reveal ? { reveal: "center" } : undefined),
   flash: request => nativePreview?.flashInsert(request),
@@ -222,26 +239,16 @@ const parkedSteps = createParkedSteps({ transitions: step => parkedTransitions(e
 // preview selection, the edit bar and Page Structure controller, page meta and settings, and the card grids.
 // By value: consts and hoisted functions declared above; `let` state and later consts go in as getters, later functions as arrows.
 const pageBuilder = createPageBuilderHost({
-  app, appStore, runtime, workspaceSession, editorModule, guardedEdits, element, lazyModule, loadSiteSettings, errorMessage, announce,
-  currentLoad, draftScope, stampOf, nativeRouteInfo, nativeRouteForPath, nativeComponentTagForPath,
-  nativePageStyles, nativeImagePaths: (...args) => nativeImagePaths(...args), ensureNativeTextIndex, wantNativeTextIndex, showNativeWarnings, updateCurrentPageLabel,
-  updateNativePreviewSources, updateAgentContext,
-  get workspace() { return workspace; }, get codePanes() { return codePanes; }, get nativeHistoryShares() { return nativeHistoryShares; },
-  get nativePreview() { return nativePreview; },
+  app, appStore, runtime, editorModule, guardedEdits, element, lazyModule, loadSiteSettings, showNativeWarnings,
+  notices, session, repo, view, preview: sitePreview, textIndex,
+  get nativeHistoryShares() { return nativeHistoryShares; }, get nativePreview() { return nativePreview; },
   get pageStructure() { return pageStructure; }, get componentTools() { return componentTools; },
-  get fileGeneration() { return fileGeneration; }, set fileGeneration(value) { fileGeneration = value; },
-  get versions() { return versions; }, get linkedStyles() { return linkedStyles; }, get mediaController() { return mediaController; },
-  get pagesController() { return pagesController; }, get pagesAndFiles() { return pagesAndFiles; }, get agentController() { return agentController; },
+  get versions() { return versions; }, get linkedStyles() { return linkedStyles; }, get agentController() { return agentController; },
   // Declared further down: read at call time.
+  get panels() { return workspace; }, get media() { return media; }, get pagesAndFiles() { return pagesAndFiles; },
   setupScope: () => setupScope(), nativeHistorySession: (scope, path) => nativeHistorySession(scope, path),
-  restoreFile: (...args) => restoreFile(...args), ensureExplorer: () => ensureExplorer(), openCreate: (...args) => openCreate(...args),
-  nativeSiteReadForCreate: () => nativeSiteReadForCreate(),
 });
-const { paletteController, mountComponentTools, componentPorts, nativeSectionChoices, nativeAddPoints, nativeElementAddPoint, nativeComponentLoaderPlan,
-  insertNativeComponent, finishRailTyping, blockMoves, blockInsertPorts, loadBlockDrag, structureDrop, dragPageBlock, loadBlockInsert,
-  previewSelection, nativeVariantFiles, nativeCssWorkspace, pageStructureController, nativeComponentFieldsRevision, elementMenuItems,
-  nativePageMeta, writeNativePageMeta, nativeNavigationTarget, openNativePageSettings, openNativeSiteSettings, openNativeNavigation,
-  refreshNativeRoutes, nativeMoveItems, cards } = pageBuilder;
+const { nativeSectionChoices, previewSelection, nativeVariantFiles, nativeCssWorkspace, openNativePageSettings } = pageBuilder;
 
 const versions = createVersionView({
   appStore, workspaceSession, guardedEdits, editorModule,
@@ -284,14 +291,13 @@ function draftScope() { return draftScopeOf(shownScope()); }
 // Media's wiring: image paths, uploads, media text, the media controller and its batches (src/controllers/media-host.ts).
 // Made before Pages & files and the workspace, which take its functions: later consts and `let` state go in as getters, later functions as arrows.
 const media = createMediaHost({
-  runtime, appStore, workspaceSession, editorModule, mediaHistoryHome, guardedEdits, parkedSteps, finishedWork, pageStructureController,
-  repositoryIndex, versions, cleanSources, api, element, lazyModule, loadMediaWorkspace, loadMedia, draftScope, currentLoad, stampOf,
-  nativeTextIndexScopeKey, entryAt, findEntry, readFile, readBlob, listRepositoryFiles, loadNativeAssets, updateNativePreviewSources,
-  imagesSignature, announce, undoAction, errorMessage,
-  get nativePreview() { return nativePreview; }, get pagesController() { return pagesController; }, get workspace() { return workspace; },
-  setupScope: () => setupScope(), afterFileChanges: () => afterFileChanges(), openAfter: (...args) => openAfter(...args), restoreFile: (...args) => restoreFile(...args),
+  notices, session, repo, view, preview: sitePreview, textIndex, pageBuilder,
+  runtime, appStore, editorModule, mediaHistoryHome, guardedEdits, parkedSteps, finishedWork, repositoryIndex, versions, cleanSources,
+  element, lazyModule, loadMediaWorkspace, loadMedia, readBlob, listRepositoryFiles, loadNativeAssets, imagesSignature, undoAction,
+  get nativePreview() { return nativePreview; }, get panels() { return workspace; }, get pagesAndFiles() { return pagesAndFiles; },
+  setupScope: () => setupScope(),
 });
-const { mediaPorts, mediaController, nativeImagePaths, uploadFilesTo, discardUpload, readMediaText, mediaOrigins } = media;
+const { mediaPorts, mediaController, discardUpload, readMediaText } = media;
 
 // `away`: another workspace is opening, so a picker's Use under way still lands in its own (ticket 27); closing the workspace cancels it.
 let deactivatingAway = false;
@@ -324,22 +330,27 @@ let repositories: Repository[] = [];
 let info: SessionInfo;
 let fileGeneration = 0;
 
-// Login, Start your site, the Setup checklist and wizard, and Get started (src/setup-host.ts).
+// The welcome page, Start your site, the wizard and setup in the Inbox (src/setup-host.ts).
 const setup = createSetupHost({
-  app, element, appStore, workspaceSession, closeWorkspace: () => closeWorkspace(), setupScope: () => setupScope(), draftScope, draftStore, nativeEffectiveSource: (path, scope) => runtime.source(path, scope), api,
+  app, element, appStore, workspaceSession, closeWorkspace: () => closeWorkspace(), setupScope: () => setupScope(), draftScope, nativeEffectiveSource: (path, scope) => runtime.source(path, scope), api,
   get info() { return info; }, get repositories() { return repositories; }, get content() { return workspace.content; },
-  get repositoryMenu() { return workspace.repositoryMenu; }, get nativeEngaged() { return runtime.engaged; },
-  get agentPrompts() { return lazyLoaders.agentPrompts; }, get onboardingCopy() { return lazyLoaders.onboardingCopy; },
+  get repositoryMenu() { return workspace.repositoryMenu; }, get agentPrompts() { return lazyLoaders.agentPrompts; },
   get boot() { return boot; }, get agentController() { return agentController; },
   loadRepositories: (prefetched) => loadRepositories(prefetched),
-  loadSetupActions, loadWizard, loadChecklist, loadSpotlight, loadGetStarted, loadStartSite, loadAgentPrompts,
-  status, errorMessage, refuse,
+  loadSetupActions, loadWizard, loadStartSite, loadAgentPrompts, status, errorMessage,
 });
 const {
-  renderLogin, setupController, setupEntry, showGetStarted, checkNewRepositories,
-  rememberRepositories, knownRepositories, rememberStartingPoint, takeStartingPoint,
-  rememberPartialStart, readPartialStart, forgetPartialStart, offerFinishStarter, removeFinishStarter, writeStartingPoint,
+  renderLogin, setupController, setupEntry, checkNewRepositories,
+  rememberRepositories, knownRepositories, rememberStartingPoint, rememberPartialStart, forgetPartialStart, removeFinishStarter,
 } = setup;
+const inbox = createInbox({ appStore, pages: () => Object.values(runtime.site?.routes ?? {}), source: path => runtime.source(path), indexed: () => runtime.state.textIndexed, // The Inbox (TOOLS-222)
+  files: () => runtime.files(), stamp: () => workspaceSession.begin(),
+  label: file => pagesController.pageLabel(file), route: file => nativeRouteForPath(file), showing: () => nativePreview?.route(), picture: (...args) => mediaController.placeState(...args)?.state, open: page => openAfter(page),
+  select: (request, later) => later ? nativePreview?.selectAfterUpdate(request, { reveal: "center" }) : nativePreview?.selectNode(request, false), error: errorMessage,
+  pageDetails: page => void openNativePageSettings(page), media: () => mediaController.workspaceContext(), site: () => runtime.site ?? undefined, // TOOLS-253: shared parts, Fix with AI
+  agent: () => agentController, edits: guardedEdits, announce: message => announce(message), tools: () => workspace.loadComponentTools(),
+  editComponent: (tag, instance, notes) => componentTools?.editComponent(tag, undefined, instance, notes) ?? Promise.resolve(undefined),
+  setup: setupController }); // TOOLS-188: setup rows
 
 function imagesSignature() {
   const scope = draftScope();
@@ -356,62 +367,39 @@ const { openNewDraft, showDeletedFile } = createDraftViews({
 // Pages & files: the trees and explorer tabs, Create, file operations, resync and save/publish (src/pages-and-files-host.ts).
 // By value: consts and hoisted functions declared above; `let` state goes in as getters (tests/main-ts-ceiling.test.ts).
 const pagesAndFiles = createPagesAndFilesHost({
-  app, element, appStore, runtime, workspaceSession, editorModule, guardedEdits, mediaController, cards, linkedStyles, versions,
-  previewSelection, repositoryIndex, finishedWork, lazyModule, loadConfirmDialog, api, status, clearError, errorMessage, announce,
-  currentLoad, stampOf, draftScope, entryAt, findEntry, readFile, readFiles, readMediaText, mediaOrigins, ensureNativeTextIndex,
-  nativeRouteForPath, nativeRouteInfo, nativeTitles, nativeNavigationTarget, writeNativePageMeta, refreshNativeRoutes, forgetDraftedAssets,
-  loadNativeComponentStyles, updateAgentContext, updateCurrentPageLabel, updateNativePreviewSources, updatePreview: updateNativePreview, setCurrentPage,
-  showDirectory: (...args) => showDirectory(...args), openNewDraft, discardUpload, uploadFilesTo, nativeFallbackPage, nativeModeActive, nativeComponentTagForPath,
-  startNativeTextIndex, openNativePageSettings, openNativeNavigation, flushPendingNativePageTitles,
+  app, element, appStore, runtime, editorModule, guardedEdits, agentPresence, nativeHistorySession: (scope, path) => nativeHistorySession(scope, path), linkedStyles, versions,
+  previewSelection, repositoryIndex, finishedWork, lazyModule, loadConfirmDialog, forgetDraftedAssets, loadNativeComponentStyles,
+  notices, session, repo, view, preview: sitePreview, textIndex, media, pageBuilder,
   // Declared further down: read at call time.
-  restoreFile: (...args) => restoreFile(...args), loadSnapshot: (...args) => loadSnapshot(...args), openEntry: (...args) => openEntry(...args),
-  get explorerDropdown() { return workspace.explorerDropdown; }, get files() { return workspace.files; }, get pageStructure() { return pageStructure; },
-  get siteActions() { return workspace.siteActions; }, clearPendingTitles,
-  get fileGeneration() { return fileGeneration; }, set fileGeneration(value) { fileGeneration = value; },
+  get panels() { return workspace; }, get pageStructure() { return pageStructure; },
 });
-const { loadPagesActions, loadFileOps, pagesController, savePublish, filesTreeController, ensureExplorer,
-  openCreate, treeState, pathNow, nativePathExists, nativeSiteReadForCreate, branchText, branchPathProblem, discardedNewPages, afterFileChanges,
-  openAfter, undoFileChanges, discardFileChange } = pagesAndFiles;
+const { loadPagesActions, loadFileOps, pagesController, savePublish, filesTreeController, treeState, pathNow, nativePathExists, nativeSiteReadForCreate,
+  branchText, branchPathProblem, afterFileChanges, openAfter, undoFileChanges } = pagesAndFiles;
 
 // The workspace's screen, the code panes and the source editor, a folder's summary, and closing it all (src/workspace-mount.ts).
 // By value: consts declared above and hoisted functions; `let` state goes in as accessors (tests/main-ts-ceiling.test.ts).
 const workspace = createWorkspaceMount({
-  app, element, appStore, editorModule, workspaceSession, runtime, finishedWork, mediaHistoryHome, parkedSteps, guardedEdits, mediaController,
-  paletteController, previewSelection, pageStructureController, linkedStyles, versions, cards, pagesAndFiles, setup, repositoryIndex, cleanSources,
-  draftScope, shownScope, nextLoad, setCurrentPage, errorMessage, announce,
-  site: { active: nativeModeActive, deactivate: deactivateNative, update: updateNativePreviewSources, painted: noteNativePainted, assets: loadNativeAssets,
-    shown: loadNativeShownFiles, routeSources: nativeRouteShownSources, styles: loadNativeComponentStyles, files: nativeSiteFiles, route: nativeRouteForPath },
-  builder: { choices: nativeSectionChoices, addPoint: nativeElementAddPoint, addPoints: nativeAddPoints, insert: insertNativeComponent, drag: dragPageBlock,
-    dropTree: structureDrop, loadDrag: loadBlockDrag, loadInsert: loadBlockInsert, insertPorts: blockInsertPorts, finishTyping: finishRailTyping,
-    menuItems: elementMenuItems, fields: nativeComponentFieldsRevision, moveItems: nativeMoveItems, tools: mountComponentTools },
-  page: { meta: nativePageMeta, writeMeta: writeNativePageMeta, settings: openNativePageSettings, navigation: openNativeNavigation, siteSettings: openNativeSiteSettings },
+  app, element, appStore, editorModule, runtime, finishedWork, mediaHistoryHome, parkedSteps, guardedEdits, linkedStyles, versions, pagesAndFiles, setup, repositoryIndex, cleanSources,
+  notices, session, view, preview: sitePreview, textIndex, media, pageBuilder, share, previewShare,
+  site: { deactivate: deactivateNative, assets: loadNativeAssets, shown: loadNativeShownFiles, routeSources: nativeRouteShownSources, styles: loadNativeComponentStyles, files: nativeSiteFiles },
   get info() { return info; }, get repositories() { return repositories; }, set repositories(value) { repositories = value; },
-  get fileGeneration() { return fileGeneration; }, set fileGeneration(value) { fileGeneration = value; },
   get nativePreview() { return nativePreview; }, set nativePreview(value) { nativePreview = value; },
   get pageStructure() { return pageStructure; }, set pageStructure(value) { pageStructure = value; },
   get componentTools() { return componentTools; }, set componentTools(value) { componentTools = value; },
-  get nativePreviewBehind() { return sitePreview.nativePreviewBehind; }, get nativeMountListener() { return nativeMountListener; },
+  get nativeMountListener() { return nativeMountListener; },
   // Declared further down: read at call time.
-  get boot() { return boot; }, get agentController() { return agentController; }, get workspaceBoot() { return workspaceBoot; },
+  get boot() { return boot; }, get agentController() { return agentController; }, get workspaceBoot() { return workspaceBoot; }, get agentCommands() { return agentCommands; },
   account: { reload: () => refreshRepositoryList(), switchTo: (login) => switchAccount(login), signOut: () => disconnect(),
-    choose: () => chooseRepository(), load: () => loadSnapshot() },
+    choose: (resume) => chooseRepository(resume), load: () => loadSnapshot(), overview: () => { void loadRepositories(); } },
 });
-const { codePanes, nativeHistoryAliases, nativeHistoryShares, nativeHistorySession, closeEditor, openCodeEditor, mountWorkspace, closeWorkspace,
+const { codePanes, nativeHistoryAliases, nativeHistoryShares, nativeHistorySession, closeEditor, mountWorkspace, closeWorkspace,
   setupScope, showDirectory } = workspace;
 
-// Opening a file in the source pane (src/controllers/source-pane-controller.ts).
+// Opening a file in the source pane (src/controllers/source-pane-controller.ts): the shared host modules and the hosts above, by value.
 const sourcePane = createSourcePaneController({
-  appStore, workspaceSession, editorModule, linkedStyles, savePublish, versions, previewSelection, nativeBaseSources: runtime.base.sources, nativeVariantFiles,
-  get info() { return info; }, get content() { return workspace.content; }, get explorerDropdown() { return workspace.explorerDropdown; },
-  get nativeSite() { return runtime.site; }, get nativePreview() { return nativePreview; },
-  get componentTools() { return componentTools; }, get pageStructure() { return pageStructure; },
-  fileGeneration: () => fileGeneration, nextFileGeneration: () => ++fileGeneration,
-  setActiveFileContext: (value) => { workspace.activeFileContext = value; },
-  openCodeEditor, element, status, settleStatus, errorMessage, readFile, entryAt, draftScope, draftStore, openAfter, setCurrentPage, showDeletedFile,
-  isNativeTextFile, nativeModeActive, nativeRouteForPath, nativeComponentTagForPath, nativeFallbackPage, nativeCssWorkspace,
-  updateNativePreviewSources, discardedNewPages, showDirectory, updateAgentContext, updateCurrentPageLabel, discardFileChange,
-  restoreFile: (path, at) => restoreFile(path, at),
-  refreshFiles: () => filesTreeController.refresh(),
+  notices, session, repo, view, preview: sitePreview, panels: workspace, pageBuilder, pagesAndFiles, runtime,
+  appStore, editorModule, linkedStyles, versions, element, draftStore, showDeletedFile,
+  get info() { return info; }, get nativePreview() { return nativePreview; }, get componentTools() { return componentTools; }, get pageStructure() { return pageStructure; },
 });
 const { openEntry, mountSource } = sourcePane;
 
@@ -420,50 +408,36 @@ function updateAgentContext() {
   setupController.refresh();
 }
 
-// The agent's commands, run through the editor's own actions (src/agent-site-host.ts).
+// The agent menu's controller; the agent's commands and the menu's wiring load with the menu (src/agent-host.ts, src/agent-path.ts).
 // By value: consts declared above and hoisted functions; `let` state goes in as getters (tests/main-ts-ceiling.test.ts).
-const agentCommands = createAgentCommands({
-  appStore, runtime, workspaceSession, guardedEdits, editorModule, editorWorkspace, versions, finishedWork, parkedSteps, repositoryIndex,
-  mediaController, mediaPorts, blockMoves, agentPresence, pagesAndFiles, api, loadAgentSite, draftScope, shownScope, openNewDraft,
-  nativeComponentLoaderPlan, writeNativePageMeta, nativeSectionChoices, componentPorts, refreshNativeRoutes, updateCurrentPageLabel, updateAgentContext,
-  // Declared further down: read at call time.
-  restoreFile: (...args) => restoreFile(...args),
+const { agentController, agentCommands } = createAgentHost({
+  notices, session, repo, view, preview: sitePreview, textIndex, panels: workspace, pageBuilder, media, pagesAndFiles,
+  appStore, runtime, guardedEdits, editorModule, editorWorkspace, versions, finishedWork, parkedSteps, repositoryIndex,
+  createBlockMoves, agentPresence, loadAgentSite, cleanSources, setupController, loadAgentMenu,
+  // Read at call time.
+  loadComponentTools: () => workspace.loadComponentTools(),
   get info() { return info; }, get componentTools() { return componentTools; }, get pageStructure() { return pageStructure; },
   get nativePreview() { return nativePreview; },
 });
-// The agent menu, the context agents are shown and the files they read (src/agent-menu-host.ts).
-const { agentController } = createAgentMenuHost({
-  appStore, runtime, guardedEdits, cleanSources, agentCommands, setupController, pageStructureController, mediaPorts, workspace, nativeTextIndexGate,
-  api, readFile, readFiles, loadAgentSite, loadAgentMenu, draftScope, nativeRouteInfo, pathNow, errorMessage,
-  get info() { return info; }, get nativePreview() { return nativePreview; },
-});
 // Opening a repository, its snapshot and the remembered boot's guess (src/workspace-boot.ts).
 const workspaceBoot = createWorkspaceBoot({
-  appStore, savePublish, repositoryIndex, cleanSources, filesTreeController, pagesController, previewSelection, mediaHistoryHome,
-  get user() { return info?.user; },
-  get fileGeneration() { return fileGeneration; }, set fileGeneration(value) { fileGeneration = value; },
-  get repositories() { return repositories; },
-  get content() { return workspace.content; }, get files() { return workspace.files; }, get refreshButton() { return workspace.refreshButton; },
-  get branchSelect() { return workspace.branchSelect; }, get repositorySelect() { return workspace.repositorySelect; },
-  get repositoryMenu() { return workspace.repositoryMenu; }, get explorerDropdown() { return workspace.explorerDropdown; }, get siteActions() { return workspace.siteActions; },
-  get nativeSite() { return runtime.site; }, get nativeSourcesRequest() { return runtime.state.request; },
-  get nativePaintedRequest() { return runtime.state.paintedRequest; }, get nativePaintedPaths() { return runtime.state.paintedPaths; },
+  appStore, savePublish, repositoryIndex, cleanSources, filesTreeController, pagesController, previewSelection, mediaHistoryHome, runtime, setup,
+  notices, session, repo, view, preview: sitePreview, textIndex, panels: workspace,
+  get user() { return info?.user; }, get repositories() { return repositories; },
   source: () => location.origin + location.pathname,
   sessionTag: () => boot.sessionTag(),
+  opening: { show: (repo, branch) => workspace.showOpening(repo, branch), finish: () => workspace.finishOpening() },
   draftsReady: () => boot.draftsReady(),
-  nextLoad, api, apiResponse, readFile, storage, element, node, options, status, settleStatus, clearError, errorMessage,
-  draftScope, entryAt, setCurrentPage, openNewDraft, openEntry, mountSource, deactivateNative, activateNativeSite, afterNativePaint,
-  updateAgentContext, updatePreview: updateNativePreview, showDirectory, takeStartingPoint, writeStartingPoint, readPartialStart, offerFinishStarter,
-  removeFinishStarter: () => removeFinishStarter(),
+  storage, element, node, options, draftsOf: (scope) => draftStore().list(scope), deactivateNative, activateNativeSite,
 });
 const { restoreFile, loadSnapshot, chooseRepository } = workspaceBoot;
 
-// Coming back to the tab lists the repositories again for Get started (src/setup-host.ts).
+// Coming back to the tab lists the repositories again for the welcome page (src/setup-host.ts).
 window.addEventListener("focus", () => void checkNewRepositories());
 document.addEventListener("visibilitychange", () => void checkNewRepositories());
 
 // The repository list, account switching and sign-out (src/repository-list.ts).
-const { loadRepositories, repositoryOptions, refreshRepositoryList, switchAccount, disconnect } = createRepositoryList({
+const { loadRepositories, repositoryOptions, refreshRepositoryList, switchAccount, disconnect, forgetProjects } = createRepositoryList({
   appStore, repositoryIndex, mediaHistoryHome, cleanSources, workspaceBoot, setup, setupEntry, setupController,
   get boot() { return boot; }, get user() { return info?.user; },
   get repositories() { return repositories; }, set repositories(value) { repositories = value; },
@@ -471,9 +445,11 @@ const { loadRepositories, repositoryOptions, refreshRepositoryList, switchAccoun
   get content() { return workspace.content; }, get files() { return workspace.files; }, get refreshButton() { return workspace.refreshButton; },
   get branchSelect() { return workspace.branchSelect; }, get repositorySelect() { return workspace.repositorySelect; },
   get repositoryMenu() { return workspace.repositoryMenu; }, get siteActions() { return workspace.siteActions; },
-  nextLoad, chooseRepository, storage, options, status, clearError, errorMessage, announce, setCurrentPage, openExplorer: () => workspace.explorerDropdown?.open(),
-  removeFinishStarter, showGetStarted, knownRepositories, rememberRepositories,
+  nextLoad, stopProjectMemory: () => workspace.stopProjectMemory(), chooseRepository, storage, options, status, clearError, errorMessage, announce, setCurrentPage,
+  removeFinishStarter, knownRepositories, rememberRepositories,
+  showProjects: (list, message, failed) => workspace.showProjects(list, message, failed),
 });
+onWarmCopyForgotten(forgetProjects);
 
 // A draft written with GitHub's text of its file, as this tab holds it, is no change (src/drafts.ts).
 draftStore().baseline = (scope, path) => {
@@ -482,6 +458,8 @@ draftStore().baseline = (scope, path) => {
     : undefined;
 };
 
+/** Legacy and damaged drafts are rare: the store fetches their code only when it finds one. */
+const loadDraftRecovery = () => import("./drafts-recovery");
 const boot = createBootController({
   begin: () => workspaceSession.begin(),
   source: () => `${location.origin}${location.pathname}`,
@@ -489,10 +467,10 @@ const boot = createBootController({
   replaceUrl: (url) => history.replaceState(null, "", url),
   redirect: (url) => location.replace(url),
   assign: (url) => location.assign(url),
-  readSession: () => apiResponse<SessionInfo>("session"),
-  readRepositories: (refresh) => apiResponse<Repository[]>("repositories", refresh ? { refresh: "1" } : undefined),
-  loadDrafts: (login) => draftStore().load(login),
-  onDraftError: () => { draftStore().onError = (message) => errorMessage(new Error(message)); },
+  readSession: (early) => apiResponse<SessionInfo>("session", undefined, early),
+  readRepositories: (refresh, early) => apiResponse<Repository[]>("repositories", refresh ? { refresh: "1" } : undefined, early),
+  loadDrafts: (login) => draftStore().load(login, loadDraftRecovery), warmCopy: (login) => workspaceBoot.takeWarmCopy(login),
+  onDraftError: () => { draftStore().onError = (message) => errorMessage(new Error(message)); workspace.showProjects(); },
   session: () => info,
   // The source cache keys by account and drops another account's entries itself.
   adoptSession: (session) => { info = session; },
@@ -519,10 +497,7 @@ const boot = createBootController({
   },
 });
 
-document.addEventListener("click", (event) => {
-  if ((event.target as Element).closest?.(`a[href="${EDITOR_LOGIN}"]`))
-    retainWorkspaceLink();
-});
+document.addEventListener("click", (event) => { if ((event.target as Element).closest?.(`a[href="${EDITOR_LOGIN}"]`)) retainWorkspaceLink(); });
 // A fragment change before the session has loaded is not lost: once signed
 // in, the repositories load from the location as it is then.
 window.addEventListener("hashchange", () => { workspaceBoot.dropGuess(); boot.onHashChange(); });

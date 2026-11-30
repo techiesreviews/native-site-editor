@@ -12,16 +12,19 @@ import { expandStyleImports } from "../shared/css-imports";
 import { touchesGithubConfig, GITHUB_CONFIG_REFUSED, touchesMediaRecords, MEDIA_RECORDS_REFUSED } from "../shared/protected-paths";
 import { nativePageRoute } from "../shared/native-routes";
 import { isNewDraft, newDraftPaths } from "../shared/site-overlay";
-import { NATIVE_CONFIG_PATH, minimalTextEdit, nativeComponentCssPath, nativePageStylesheets, nativeSiteSettings, type NativeSite } from "../shared/native-project";
+import { NATIVE_CONFIG_PATH, minimalTextEdit, rebaseTextEdit, nativeComponentCssPath, nativePageStylesheets, nativeSiteSettings, type NativeSite } from "../shared/native-project";
 import { agentMediaArgsProblem } from "../shared/agent-media-args";
 import { mediaChanges, type MediaTool } from "../shared/agent-media";
 import { isAtomicOperation } from "../shared/agent-tool-table";
-import { isMediaUploadWrite, OUTSIDE_MEDIA_REFUSED, AGENT_TEXT_LIMIT, INSPECTION_LIMIT, isPreviewablePicture, picturePreviewRefusal, REQUEST_HTML_LIMIT, WORKING_NOTE, outlineId, parseOutlineId, textBytes, textHash, type AgentCommand, type AgentElement, type AgentWorking } from "../shared/agent";
+import { agentName, agentWho, type AgentWho, isMediaUploadWrite, OUTSIDE_MEDIA_REFUSED, AGENT_TEXT_LIMIT, INSPECTION_LIMIT, isPreviewablePicture, picturePreviewRefusal, REQUEST_HTML_LIMIT, WORKING_NOTE, outlineId, PICTURE_PHONE_HEIGHT, PICTURE_PHONE_WIDTH, WORKING_HERE_MS, parseOutlineId, textBytes, textHash, type AgentCommand, type AgentElement, type AgentWorking } from "../shared/agent";
 import { lineOf, type WorkingPart } from "./working-part";
 import type { AgentOutlineSection, AgentPageOutline, AgentSiteContext, EditorContext } from "../shared/types";
 import { draftKey, type DraftScope, type DraftStore, type SavedDraft } from "./drafts";
 import { payloadIdentity, workspaceKey, type JsonValue } from "../shared/agent-command";
 import { changedSinceRead } from "../shared/agent-edit";
+import { findPageRef } from "../shared/agent-read";
+import { discardedMessage, discardPlan, keptChange, noteAgentChange } from "./agent-changes";
+import { writeAs } from "./live-author";
 import { applyReplacements } from "../shared/agent-replacements";
 import { toPageAddress } from "../shared/site-rules";
 import type { AgentTextCommit } from "./editor-workspace";
@@ -35,6 +38,7 @@ import { removeEdit } from "./native-structure";
 import type { createGuardedEdits, EditorWorkspace, GuardedEdits, NodeRef, Outcome, Reads } from "./guarded-edit";
 import { addSectionStep, type LoaderPlanner, type SectionPlanned } from "./page-builder/component-plans";
 import { readSource, type SourceNode } from "./page-builder/source-tree";
+import { presenceWithin, sectionLike as isSection } from "./agent-presence";
 import type { AgentCommandOutcome } from "./components/agent-menu";
 import type { MediaPin } from "./controllers/media-controller";
 
@@ -383,6 +387,22 @@ export function agentElement(input: ElementInput, site: NativeSite, source: stri
   return element;
 }
 
+/** The element `id` (get_page's) of the page `ref` (its URL or file), as an agent's question is pinned on it (ask_user, ticket am-15); or why not. */
+export function agentElementAt(site: NativeSite, ref: string, id: string, source: (file: string) => string | undefined): { element: AgentElement } | { refuse: string } {
+  const page = findPageRef(Object.entries(site.routes).map(([route, file]) => ({ route, file })), ref);
+  if (!page?.file) return { refuse: `${ref} is not a page of this site (get_site lists them).` };
+  const node = parseOutlineId(id), text = source(page.file), missing = { refuse: `${page.file} has no element ${id}; get_page lists its ids.` };
+  if (!node || text === undefined) return missing;
+  let element: Element | undefined, parent: ParentNode = parseMarked(text).root;
+  for (const index of node) {
+    element = parent.children[index];
+    if (!element) return missing;
+    parent = element;
+  }
+  const about = agentElement({ path: page.file, node, route: page.route, tag: element!.localName, text: element!.textContent ?? "" }, site, text);
+  return about ? { element: about } : missing;
+}
+
 // ---- Where the user is working (ticket 52) ----
 
 type Span = { start: number; end: number };
@@ -451,6 +471,18 @@ function commandSpan(command: AgentCommand, source: string): Span | "file" | und
     case "remove_section": return element(args.section);
   }
   return undefined;
+}
+
+/**
+ * A file write's text as the agent's change was made on it (ticket am-25): the text its `expectedHash` names, while this
+ * tab keeps it (src/agent-tools-edit.ts sets it before each run). With it, the change lands on what the user typed since,
+ * apart from it, like typing; a change where they typed is still refused.
+ */
+export const preparedOn = new WeakMap<AgentCommand, string>();
+/** `command`'s change made on `now` instead of the text it was made on; undefined on a clash or without that text. */
+export function agentTextOn(command: AgentCommand, now: string) {
+  const read = preparedOn.get(command);
+  return read === undefined ? undefined : rebaseTextEdit(read, command.content, now);
 }
 
 /** An edit_file that waited for the user (ticket 52): its replacements, made again on the text it lands on. */
@@ -658,7 +690,8 @@ export interface AgentSiteActions {
   /** Plans the component loader a page needs once it holds `next` (a section added). */
   loaderPlan?: LoaderPlanner;
   /** Writes `path` as a draft (a new file when `create`), as one operation Undo takes back; an error message, or nothing. */
-  writeDraft(path: string, content: string, create: boolean, expected?: string): Promise<string | undefined>;
+  /** `onto`: the text to write when the file is no longer `expected` (ticket am-25); none refuses then. */
+  writeDraft(path: string, content: string, create: boolean, expected?: string, onto?: (now: string | undefined) => string | undefined): Promise<string | undefined>;
   /** Opens the file (a page shows in the preview); whether it is open now. */
   open(path: string): Promise<boolean>;
   /** The Pages tab's New page; an error message, or the page made. */
@@ -677,19 +710,31 @@ export interface AgentSiteActions {
   deleteFile(path: string): Promise<string | undefined>;
   /** The preview's inspection of the page `path` shows (see native-preview.ts `inspect`). */
   inspect(request: { path: string; node?: number[]; selector?: string; limit?: number }): Promise<unknown>;
+  /** A picture of the page `path` shows (ticket am-14, native-preview.ts `picture`): drawn `width` × `height` (none: the preview's own size), of its section `node` (none: its first screen). */
+  picture(request: { path: string; width?: number; height?: number; node?: number[] }): Promise<{ data: string; mimeType: string; width: number; height: number; viewport: number }>;
   listMedia(request: { folder?: string; offset: number; limit: number }): Promise<string>;
   previewMedia(path: string): Promise<{ data: string; mimeType: string; width: number; height: number; originalWidth: number; originalHeight: number }>;
   media(command: AgentCommand): Promise<void | { message: string; result: Record<string, string> }>;
   /** The Astro-era active-file operations. */
   legacy(command: AgentCommand): Promise<void>;
   /**
-   * An agent at work on the page `path` (ticket 33): `find` names the element it works on in that page's
-   * text now (its section), which shows the agent's presence while that page is shown; ended by the returned call.
+   * The agent `who` at work on the file `path` (tickets 33, am-11): `find` names the element it works on in
+   * that page's text now (its section), which shows the agent's presence while that page is shown; ended by the returned call.
    */
-  presence?: (path: string, find: (source: string) => number[] | undefined) => () => void;
+  presence?: (path: string, find: (source: string) => number[] | undefined, who?: AgentWho) => () => void;
+  /**
+   * "I'm working here" (ticket am-14), taken as the command arrives: the returned call shows `who` on the page `path`'s
+   * element `node` (none: the page alone) until it says otherwise, in the workspace shown as it arrived; no path: nowhere.
+   * It answers why nothing shows, if nothing does.
+   */
+  workingHere?: (who: AgentWho) => (path: string | undefined, node: number[] | undefined) => Promise<string | undefined> | string | undefined;
+  /** discard_change (ticket am-15): the workspace shown, its drafts now and the file open there. */
+  shown?(): { scope: DraftScope; draft(path: string): SavedDraft | undefined; openFile?: string } | undefined;
 }
 
 export class Conflict extends Error {}
+const gone = (path: string) => `${path} is not there any more.`;
+const notShown = (path: string) => `${path} could not be shown in the preview.`;
 
 interface InspectionReport {
   error?: string;
@@ -716,16 +761,17 @@ function fitReport(report: InspectionReport) {
   return json;
 }
 
-/** The page or file text now must be what was read (the agent's hash for a page, the tab's own read for a file edit). */
-async function expectHash(actions: AgentSiteActions, path: string, expected: string | null | undefined) {
+/** The page or file text now must be what was read (the agent's hash for a page, the tab's own read for a file edit), or
+ * one `typedInto` takes (a file write landing on what the user typed since, ticket am-25). */
+async function expectHash(actions: AgentSiteActions, path: string, expected: string | null | undefined, typedInto?: (now: string) => boolean) {
   const text = await actions.text(path);
   if (expected === undefined) return text;
   if (expected === null) {
     if (text !== undefined) throw new Conflict(`${path} exists now. Read it and edit it instead.`);
     return text;
   }
-  if (text === undefined) throw new Conflict(`${path} is not there any more.`);
-  if ((await textHash(text)) !== expected) throw new Conflict(changedSinceRead(path));
+  if (text === undefined) throw new Conflict(gone(path));
+  if ((await textHash(text)) !== expected && !typedInto?.(text)) throw new Conflict(changedSinceRead(path));
   return text;
 }
 
@@ -745,10 +791,20 @@ async function openPage(actions: AgentSiteActions, path: string, expected: strin
   return read();
 }
 
-const hashOf = async (actions: AgentSiteActions, path: string) => {
-  const text = await actions.text(path).catch(() => undefined);
-  return text === undefined ? null : await textHash(text);
-};
+/**
+ * A changed file read back, with its hash: null when there is no such file. A read that fails is not a missing
+ * file (TOOLS-444): its `hashError` says why, and that the change stays applied, so it is not made twice.
+ */
+async function readBack(actions: AgentSiteActions, path: string): Promise<{ text?: string; result: { hash: string | null; hashError?: string } }> {
+  try {
+    const text = await actions.text(path);
+    return { text, result: { hash: text === undefined ? null : await textHash(text) } };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return { result: { hash: null, hashError: `The change is applied, but reading ${path} back failed (${reason}), so its hash is unknown. Do not apply it again; read ${path} for its hash.` } };
+  }
+}
+const hashOf = async (actions: AgentSiteActions, path: string) => (await readBack(actions, path)).result;
 
 /** Why `tag` cannot go between the sections of the site `r` reads, or nothing. */
 function sectionComponentProblem(r: Reads, tag: string) {
@@ -800,6 +856,9 @@ function refuseProtected(command: AgentCommand) {
 
 // ---- Agent presence (ticket 33) ----
 
+/** Commands that show no presence of their own while they run (ticket am-14). */
+const UNSHOWN = new Set<string>(["screenshot_preview", "working_here"]);
+
 /**
  * The element of the page `source` an agent's change works on, as its presence shows it (ticket 33):
  * the section the change is in (a section moved or removed, the section of an element it changes, of a
@@ -809,13 +868,9 @@ function refuseProtected(command: AgentCommand) {
  */
 export function agentPresenceTarget(command: AgentCommand, source: string, sectionTags: ReadonlySet<string>): number[] | undefined {
   const args = command.args ?? {}, tree = readSource(source, { page: true });
-  const sectionLike = (el: SourceNode | undefined) => el?.type === "element" && (el.name === "section" || sectionTags.has(el.name));
+  const sectionLike = (el: SourceNode | undefined) => isSection(el, sectionTags);
   // The deepest section holding the element at `node` (or being it), else that element.
-  const within = (node: number[] | undefined) => {
-    if (!node?.length || !tree.at(node)) return undefined;
-    for (let depth = node.length; depth > 0; depth--) if (sectionLike(tree.at(node.slice(0, depth)))) return node.slice(0, depth);
-    return node;
-  };
+  const within = (node: number[] | undefined) => presenceWithin(tree, node, sectionTags);
   switch (command.operation) {
     case "move_section":
     case "remove_section": return within(parseOutlineId(String(args.section ?? "")));
@@ -865,10 +920,12 @@ export async function applySiteCommand(actions: AgentSiteActions, command: Agent
   if (mediaProblem) throw new Conflict(mediaProblem);
   for (const candidate of [args.file, args.with, ...args.files ?? []])
     if (candidate && touchesMediaRecords(candidate)) throw new Error(MEDIA_RECORDS_REFUSED);
-  // Admitted: the agent is at work from here until the change lands or stops.
+  // Admitted: the agent is at work from here until the change lands or stops. A picture changes nothing, so it shows
+  // nothing (an agent holding a section stays there); working_here shows the agent itself, held.
   let end = () => {};
-  try {
-    const started = actions.presence?.(command.path, source => agentPresenceTarget(command, source, actions.sectionTags()));
+  if (!UNSHOWN.has(command.operation)) try {
+    const started = actions.presence?.(command.path, source => agentPresenceTarget(command, source, actions.sectionTags()),
+      { grant: command.grantId ?? "", name: agentName(command.agent) });
     if (typeof started === "function") end = started;
   } catch { /* Presence is a picture of the work: it never stops it. */ }
   try { return await applyAdmitted(actions, command); }
@@ -880,28 +937,39 @@ async function applyAdmitted(actions: AgentSiteActions, command: AgentCommand): 
   const path = command.path;
   switch (command.operation) {
     case "write_file": {
-      const before = await expectHash(actions, path, command.expectedHash);
+      // Typed into since it was read, apart from the change: the change lands on the text now (ticket am-25).
+      let content = command.content;
+      const before = await expectHash(actions, path, command.expectedHash, now => {
+        const merged = agentTextOn(command, now);
+        if (merged !== undefined) content = merged;
+        return merged !== undefined;
+      });
+      const onto = (now: string | undefined) => now === before ? content : now === undefined ? undefined : agentTextOn(command, now);
       if (before !== undefined && actions.atomicText?.()) {
-        const error = await actions.writeDraft(path, command.content, false, before);
+        const error = await actions.writeDraft(path, content, false, before, onto);
         if (error) throw new Error(error);
       } else if (before !== undefined && actions.isMounted(path)) {
-        const edit = minimalTextEdit(before, command.content);
-        if (edit) await guarded(actions.edits.run(r => r.source(path) !== before ? { refuse: changedSinceRead(path) }
-          : { edits: new Map([[path, [edit]]]), done: `An agent changed ${path}.`, undone: `Undid the agent's change to ${path}.` }));
+        if (minimalTextEdit(before, content)) await guarded(actions.edits.run(r => {
+          const now = r.source(path), text = onto(now), edit = text === undefined ? null : minimalTextEdit(now!, text);
+          return !edit ? { refuse: changedSinceRead(path) }
+            : { edits: new Map([[path, [edit]]]), onto: (at, now) => at === path ? onto(now) : undefined,
+              done: `An agent changed ${path}.`, undone: `Undid the agent's change to ${path}.` };
+        }));
       } else {
-        const error = await actions.writeDraft(path, command.content, before === undefined);
+        // Landing on what the user typed since (ticket am-25) proves that text and makes the change again on it if it moves.
+        const error = before === undefined ? await actions.writeDraft(path, content, true) : await actions.writeDraft(path, content, false, before, onto);
         if (error) throw new Error(error);
       }
       return {
         message: `${before === undefined ? "Created" : "Changed"} ${path} in the editor as an unsaved draft.`,
-        result: { path, hash: await hashOf(actions, path) },
+        result: { path, ...await hashOf(actions, path) },
       };
     }
     case "create_page": {
       const title = String(args.title ?? "").trim();
       const made = await actions.createPage({ parent: String(args.parent ?? "/"), title, slug: args.slug ?? toPageAddress(title) });
       if (typeof made === "string") throw new Error(made);
-      return { message: `Created the page ${title} at ${made.route} (${made.file}), unsaved.`, result: { file: made.file, route: made.route, hash: await hashOf(actions, made.file) } };
+      return { message: `Created the page ${title} at ${made.route} (${made.file}), unsaved.`, result: { file: made.file, route: made.route, ...await hashOf(actions, made.file) } };
     }
     case "set_page_details": {
       if (actions.setPageDetails) {
@@ -913,7 +981,7 @@ async function applyAdmitted(actions: AgentSiteActions, command: AgentCommand): 
         const error = await actions.setPageDetail(path, field, value);
         if (error) throw new Error(error);
       }
-      return { message: `Page details of ${path} updated, unsaved.`, result: { path, hash: await hashOf(actions, path) } };
+      return { message: `Page details of ${path} updated, unsaved.`, result: { path, ...await hashOf(actions, path) } };
     }
     case "make_component": {
       // A malformed id is refused before the page opens; the element and the name are the editor's Make component's, on the page as it is now.
@@ -925,9 +993,21 @@ async function applyAdmitted(actions: AgentSiteActions, command: AgentCommand): 
         message: `Made <${made.tag}> from element ${args.element} on ${path}; the page has the instance, unsaved.`,
         result: {
           tag: made.tag, files: made.files.join(", "), slots: made.slots.map((name) => name || "(unnamed)").join(", "),
-          cards: made.cards.join(", "), notes: made.notes.join("\n"), hash: await hashOf(actions, path),
+          cards: made.cards.join(", "), notes: made.notes.join("\n"), ...await hashOf(actions, path),
         },
       };
+    }
+    case "discard_change": {
+      // The agent's own change, kept in this tab (src/agent-changes.ts): its files' drafts before it, put back while
+      // each is as it left them, as one step of the editor's own Undo.
+      // Its undo runs where the change is shown, never in another site or branch.
+      const id = String(args.change ?? ""), shown = actions.shown?.();
+      if (!shown || !sameBranch(shown.scope, { repoId: command.repoId, branch: command.branch }))
+        throw new Conflict("Show this site and branch in the editor, then undo the change again.");
+      const change = keptChange(shown.scope, id);
+      if (!change || change.grant !== command.grantId) throw new Conflict(`No change ${id} of yours is kept in this editor tab any more. Change it back with the edit tools.`);
+      await guarded(actions.edits.run(r => discardPlan([change], r, path => shown.draft(path), shown.openFile)));
+      return { message: discardedMessage(id), result: { files: [...change.after.keys()].join(", ") } };
     }
     case "add_section":
     case "move_section":
@@ -969,13 +1049,13 @@ async function applyAdmitted(actions: AgentSiteActions, command: AgentCommand): 
           if (!("refuse" in plan)) planned = plan;
           return plan;
         }, { anchor: path }));
-        return { message: `${componentLabel(tag)} added to ${path} as section ${outlineId([...parent, index])}, unsaved.${planned?.added ? ` ${planned.added}` : ""}`, result: { section: outlineId([...parent, index]), hash: await hashOf(actions, path) } };
+        return { message: `${componentLabel(tag)} added to ${path} as section ${outlineId([...parent, index])}, unsaved.${planned?.added ? ` ${planned.added}` : ""}`, result: { section: outlineId([...parent, index]), ...await hashOf(actions, path) } };
       }
       if (command.operation === "remove_section") {
         const label = componentLabel(section!.tag), located = range!;
         await guarded(actions.edits.run(r => r.source(path) !== source ? { refuse: changedSinceRead(path) }
           : { edits: new Map([[path, [removeEdit(source, located)]]]), done: `${label} removed`, undone: `Undid removing the ${label}.` }, { anchor: path }));
-        return { message: `Section ${section!.id} removed from ${path}, unsaved.`, result: { hash: await hashOf(actions, path) } };
+        return { message: `Section ${section!.id} removed from ${path}, unsaved.`, result: { ...await hashOf(actions, path) } };
       }
       // Among its own siblings only: the Block move decides, as for a drag in the page structure.
       const moving = actions.moveSection({ path, node: node!, painted: source }, at);
@@ -988,7 +1068,7 @@ async function applyAdmitted(actions: AgentSiteActions, command: AgentCommand): 
       const id = outlineId(outcome.status === "moved" ? outcome.node : node!);
       return {
         message: outcome.status === "stayed" ? "The section is already there." : `Section moved to ${id}, unsaved.`,
-        result: { section: id, hash: await hashOf(actions, path) },
+        result: { section: id, ...await hashOf(actions, path) },
       };
     }
     case "move_file": {
@@ -1013,7 +1093,7 @@ async function applyAdmitted(actions: AgentSiteActions, command: AgentCommand): 
       const range = locateNativeElementRange(source, node);
       if (!range || range.tag.name !== "img") throw new Conflict("That element is not an image; place_media fills an existing image. Add a section or component with an image first.");
       const outcome = (await actions.media(command))!;
-      return { ...outcome, result: { ...outcome.result, hash: await hashOf(actions, path) } };
+      return { ...outcome, result: { ...outcome.result, ...await hashOf(actions, path) } };
     }
     case "place_media": {
       // Loaded first, so nothing awaits between the page's hash check and the placement's own proof.
@@ -1023,15 +1103,17 @@ async function applyAdmitted(actions: AgentSiteActions, command: AgentCommand): 
       const range = locatePageElement(source, node);
       if (!range) throw new Conflict("That element is no longer on the page.");
       const outcome = await actions.media(command);
-      if (outcome) return { ...outcome, result: { ...outcome.result, hash: await hashOf(actions, path) } };
-      const placedSource = await actions.text(path) ?? "";
+      if (outcome) return { ...outcome, result: { ...outcome.result, ...await hashOf(actions, path) } };
+      // Placed already: a failed read-back leaves the alt out (unknown, not empty), never the placement unsaid.
+      const { text: placedSource, result } = await readBack(actions, path), message = `Placed ${args.file} in ${args.element} on ${path}, unsaved.`;
+      if (placedSource === undefined) return { message, result };
       const placed = locateNativeElement(placedSource, node);
-      return { message: `Placed ${args.file} in ${args.element} on ${path}, unsaved.`, result: { hash: await hashOf(actions, path), alt: decodeHtmlEntities(placed ? startTagAttribute(placedSource, placed, "alt")?.value ?? "" : "", true) } };
+      return { message, result: { ...result, alt: decodeHtmlEntities(placed ? startTagAttribute(placedSource, placed, "alt")?.value ?? "" : "", true) } };
     }
     case "describe_media":
       if (args.page) await openPage(actions, args.page, command.expectedHash);
       await actions.media(command);
-      return { message: `Changed description of ${args.file}, unsaved.`, result: { hash: await hashOf(actions, args.page ?? ".editor/media.json") } };
+      return { message: `Changed description of ${args.file}, unsaved.`, result: { ...await hashOf(actions, args.page ?? ".editor/media.json") } };
     case "loop_video":
       if (args.looping !== undefined) await openPage(actions, path, command.expectedHash);
       else await expectHash(actions, path, command.expectedHash);
@@ -1057,9 +1139,34 @@ async function applyAdmitted(actions: AgentSiteActions, command: AgentCommand): 
       if (!isPreviewablePicture(path)) throw new Error(picturePreviewRefusal(path));
       return { message: `Previewed ${path}.`, result: { ...await actions.previewMedia(path) } };
     }
+    case "screenshot_preview": {
+      const node = args.section !== undefined ? elementOf(args.section) : undefined;
+      if (!(await actions.open(path))) throw new Conflict(notShown(path));
+      const picture = await actions.picture({ path, ...(args.width === "phone" ? { width: PICTURE_PHONE_WIDTH, height: PICTURE_PHONE_HEIGHT } : {}), ...(node ? { node } : {}) });
+      return {
+        message: `A picture of ${node ? `section ${args.section} of ` : ""}${path}, ${picture.viewport} px wide.`,
+        result: { data: picture.data, mimeType: picture.mimeType, width: picture.width, height: picture.height, viewport: picture.viewport },
+      };
+    }
+    case "working_here": {
+      // Taken before the page is read: a site or branch shown meanwhile gets no hold (its same-named page is another).
+      const hold = actions.workingHere?.({ grant: command.grantId ?? "", name: agentName(command.agent) });
+      if (args.done) {
+        await hold?.(undefined, undefined);
+        return { message: "You show nowhere now." };
+      }
+      const node = args.section !== undefined ? elementOf(args.section) : undefined;
+      const source = await actions.text(path);
+      if (source === undefined) throw new Conflict(gone(path));
+      const tree = readSource(source, { page: true });
+      if (node && !tree.at(node)) throw new Conflict(noSection(args.section!));
+      const unheld = await hold?.(path, node && presenceWithin(tree, node, actions.sectionTags()));
+      if (unheld) throw new Conflict(unheld);
+      return { message: `The user sees you at work on ${node ? `section ${args.section} of ` : ""}${path} for ${WORKING_HERE_MS / 60_000} minutes, or until you call working_here again.` };
+    }
     case "inspect_preview": {
       const node = args.element !== undefined ? elementOf(args.element) : undefined;
-      if (!(await actions.open(path))) throw new Conflict(`${path} could not be shown in the preview.`);
+      if (!(await actions.open(path))) throw new Conflict(notShown(path));
       const report = (await actions.inspect({
         path,
         ...(node ? { node } : {}),
@@ -1110,6 +1217,8 @@ async function structuralOutcome(command: AgentCommand, after: Map<string, Saved
     case "move_file": return { message: `Moved ${path} to ${String(args.to ?? "")}, unsaved.`, result: { path: String(args.to ?? "") } };
     case "delete_file": return { message: `Deleted ${path}, unsaved (Restore brings it back).` };
     case "remove_section": return { message: `Section ${args.section} removed from ${path}, unsaved.`, result: { ...await hash(path) } };
+    case "discard_change": return { message: discardedMessage(String(args.change ?? "")),
+      result: { files: [...after.keys()].join(", "), ...await hash(path) } };
     case "add_section": case "move_section": {
       if (!plan?.after) break;
       const section = outlineId(plan.after.node);
@@ -1182,7 +1291,7 @@ export async function prepareAgentText(command: AgentCommand, scope: DraftScope,
       if (!current()) throw new Error("The repository changed meanwhile.");
       return { duplicate: result.receipt.outcome as AgentCommandOutcome };
     }
-    let expectedRevision = 0, committed = false;
+    let expectedRevision = 0, committed = false, unwritten = false;
     let lastAfter = new Map<string, SavedDraft | undefined>();
     const check = async () => {
       signal?.throwIfAborted();
@@ -1212,8 +1321,17 @@ export async function prepareAgentText(command: AgentCommand, scope: DraftScope,
           // The recorded outcome is the reply: a duplicate delivery gets the same files, route and hash.
           outcome = await structuralOutcome(command, after, plan);
           receipt.outcome = JSON.parse(JSON.stringify(outcome)) as JsonValue;
+        } else {
+          // Landed on what the user typed since it was read (ticket am-25): the hash it records is the text it left.
+          const landed = after.get(command.path);
+          if (landed && !landed.deleted) {
+            outcome = { ...outcome, result: { ...outcome.result, hash: landed.content === command.content ? contentHash : await textHash(landed.content) } };
+            receipt.outcome = JSON.parse(JSON.stringify(outcome)) as JsonValue;
+          }
         }
         signal?.throwIfAborted();
+        unwritten = false;
+        if (current() && !valid()) unwritten = true;
         if (!current() || !valid()) throw new Error("The repository or source changed meanwhile.");
         try {
           const result = await owner.commit({ workspace, fence: owner.fence, expectedRevision,
@@ -1221,11 +1339,25 @@ export async function prepareAgentText(command: AgentCommand, scope: DraftScope,
             drafts: [...after].map(([path, record]) => [draftKey(scope, path), record ?? null]), receipt });
           lastAfter = after;
           committed = true;
+          // Kept for its undo (ticket am-15); an undo is not undone in its turn by an agent.
+          if (!result.duplicate && command.grantId && command.operation !== "discard_change")
+            noteAgentChange({ id: command.id, grant: command.grantId, agent: agentName(command.agent), operation: command.operation, scope, page: command.path, before, after });
           return !result.duplicate;
-        } catch (error) { return refuse(error); }
+        } catch (error) {
+          // The drafts it proves changed under it: the transaction aborted, nothing was written.
+          unwritten = error instanceof Error && error.name === "AgentRecordsError" && (error as Error & { code?: string }).code === "conflict";
+          return refuse(error);
+        }
       },
+      unwritten: () => unwritten,
       publish: (changes, apply) => {
-        const result = store.publishAgent(scope, changes, apply);
+        // Written as the agent: the open file's shared copy takes its text change under the agent's own name (am-25).
+        const result = writeAs(agentWho(command), () => store.publishAgent(scope, changes, apply));
+        store.announceAgent(scope, [...changes.keys()]);
+        return result;
+      },
+      late: (changes, apply) => {
+        const result = writeAs(agentWho(command), apply);
         store.announceAgent(scope, [...changes.keys()]);
         return result;
       },
@@ -1270,7 +1402,7 @@ export function pinnedMediaActions(actions: AgentSiteActions, command: AgentComm
     open: async path => left() ? true : actions.open(path),
     isMounted: path => left() || actions.isMounted(path),
     // Its presence shows only on its own page shown (ticket 33).
-    presence: (path, find) => left() ? () => {} : actions.presence?.(path, find) ?? (() => {}),
+    presence: (path, find, who) => left() ? () => {} : actions.presence?.(path, find, who) ?? (() => {}),
   };
 }
 
@@ -1346,8 +1478,10 @@ export async function applyStructural(command: AgentCommand, kept: PreparedText,
   try {
     const detail = await run(() => applySiteCommand(scoped.actions, command));
     await kept.finish!(() => scoped.current(), scoped.readDrafts);
-    // The recorded reply wins (a duplicate delivery gets exactly it); live-only detail adds result fields.
-    outcome = { ...kept.outcome!, result: { ...detail.result, ...kept.outcome!.result } };
+    // The recorded reply wins (a duplicate delivery gets exactly it); live-only detail adds result fields. The receipt
+    // answers for the live read-back, so that read's failure (TOOLS-444) is not told beside it.
+    const { hashError: _unread, ...live } = detail.result ?? {};
+    outcome = { ...kept.outcome!, result: { ...live, ...kept.outcome!.result } };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error), unchanged = "Nothing was changed; your drafts are as they were.";
     if (!kept.applied) throw new Error(message.includes(unchanged) ? message : `${message} ${unchanged}`);
@@ -1375,7 +1509,7 @@ export interface AgentAwayPorts {
  * the agent records with its receipt, then into the draft store, as another tab's would. A page or
  * file command runs in its background site (src/background-site.ts, `away`): the editor's own
  * controllers over the workspace it held as it arrived, its step parked for its own page's Undo.
- * Only a command that needs the page on screen (open_page, inspect_preview) refuses.
+ * Only a command that needs the page on screen (open_page, inspect_preview, screenshot_preview, working_here) refuses.
  */
 export async function finishAgentTextElsewhere(command: AgentCommand, shown: () => DraftScope | undefined, account: string | undefined, store: DraftStore,
   find: (files: AgentReadFiles, path: string) => Promise<{ sha: string } | undefined>, away?: AgentAwayPorts): Promise<AgentCommandOutcome | undefined> {

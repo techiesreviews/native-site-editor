@@ -1,9 +1,10 @@
 # Agents
 
-Start here: `docs/agents/kitchen.md` (the kitchen rulebook) gives every station from idea to release, who decides, and the builder and reviewer pins.
+Start here: `docs/agents/kitchen.md` (the kitchen rulebook) gives every station from idea to release, who decides, and the builder and reviewer pins; `scripts/agents/kit rulebook` prints the shared rulebook with this repo's extras.
 Finding code: read `docs/agents/code-map.md`.
+Building or changing UI: read the parts list `docs/agents/parts.md` first. Reuse before new: use a part that fits, extend one that nearly fits (a new option or variant in its own files), and add a new part only with a reason in the PR. A screen may place and size a part, never give it a look of its own. Copies of a part's look may only go down (`node scripts/agents/copies.mjs`). Target shape: `docs/agents/parts-plan.md`.
 Running a build slice: follow `docs/agents/runner.md` (order of steps: build, review, `kit pr`, report).
-Agent commands: `scripts/agents/kit <command> --help`; one line each in `docs/agents/agent-scripts.md#kit`.
+Agent commands: `scripts/agents/kit --help`; `scripts/agents/kit <command> --help` for one; one line each in `docs/agents/agent-scripts.md#kit`.
 
 ## Agent skills
 
@@ -29,3 +30,14 @@ The repo's review and model-routing rules in docs/agents/ take priority over glo
 Running a review: `scripts/agents/kit review` (see `docs/agents/agent-scripts.md#kit`).
 Reviewing a diff: apply `CODING_STANDARDS.md`.
 UX: `docs/agents/ux-rulebook.md`.
+
+Review loop: `scripts/agents/kit rulebook`, section "Review loop" (3 fix rounds, 5 only for risk; stop when only nits are left; one reviewer; a findings ledger in the PR).
+
+## Messages to Lex
+<!-- messages-to-lex:start v1 -->
+- Only what matters to him. Start with the question, or what he must do (test, do or answer).
+- Add a recommendation when it fits.
+- Caveman style, short bullets, plain words (he is not technical). He asks if he wants more context.
+- Leave out internal process (review rounds, waivers, SHAs, file paths) unless he must act on it.
+- Example: "Keep the old export button or remove it?" / "Both do the same." / "Recommend: remove it."
+<!-- messages-to-lex:end -->

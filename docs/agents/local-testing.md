@@ -22,19 +22,24 @@ run timing through `timing.sh`. Stop only processes you started.
 
 ## Which tests
 
-- Nightly (`browser-tests.yml`): default fixture in 4 shards plus the `@actual`
-  and `@native-static` groups. Pull requests (`ci.yml`, **CI / checks**) and
-  pushes to `dev` (`deploy-preview.yml`): only `@smoke`.
+- Full suite (`browser-tests.yml`): default fixture in 4 shards plus the `@actual`
+  and `@native-static` groups, nightly on `main` and on pushes to `dev` (a dev
+  run always finishes; pushes made meanwhile are tested together by the next
+  run); the run summary lists each failure. Pull requests (`ci.yml`, **CI / checks**) and
+  the dev preview (`deploy-preview.yml`): only `@smoke`.
 - Specs a change reaches: `scripts/agents/kit specs --affected` picks them and
   their fixture groups; the commands below run groups by hand.
-- Default group: `port.sh npx playwright test --project=native-save --workers=1 <files>`.
+- Default group: `port.sh npx playwright test --project=native-save --grep-invert "@actual|@native-static" --workers=1 <files>`
+  (a file can mix plain and tagged tests; each tagged test runs in its own group, and a
+  fixture check sits inside the tagged test or describe, never at file level).
 - Tagged groups need their own fixture and command:
   `port.sh bash -c 'npm run test:browser:native-static -- --port $ASE_TEST_PORT --workers=1'`,
-  and the same with `test:browser:actual`. A tagged spec run in the default
-  group shows as skipped, not as passed.
+  and the same with `test:browser:actual`. A bare `npx playwright test` run of
+  a tagged spec without its fixture shows it as skipped, not as passed.
 - Smoke: `port.sh npm run test:browser:smoke -- --workers=1`.
 - Visible changes: `scripts/agents/kit ux` tries the features a diff touches on the real starter (their `kit shots --steps` files) and packs the scripted UX findings into a small bundle.
-- CI fonts (DejaVu Sans, wider than the local Noto Sans): put
+- CI fonts (DejaVu and Liberation, both measuring text differently from the local Noto fonts; needs the
+  `fonts-liberation` package, as fontconfig skips a missing folder without a word): put
   `FONTCONFIG_FILE=$PWD/scripts/agents/ci-fonts.conf` (run from the worktree root) in front of the
   `port.sh` command; specs must pass with both fonts.
 - Full suite before merging shared plumbing: `scripts/agents/full-suite.sh 3`;
@@ -57,11 +62,15 @@ Playwright logs as binary; use `grep -a` or the JSON results.
 fresh `npm run build:ui`; check that `<outprefix>.served` names the built
 `dist/assets/index-*.js`. Compare before and after in one sitting, alternating
 builds: runs from different sittings differ by about 30 ms.
-For boot bytes against dev (the 362 KB budget), `scripts/agents/kit size` is
+For boot bytes against dev (the 355 KB budget), `scripts/agents/kit size` is
 enough; it caches results per commit.
 
 ## Preview and CI deploys
 
 The lead deploys the preview with `kit preview`, which also checks the live
-bundle. CI deploys `dev` by itself only once Lex adds the Cloudflare secret:
-[github-settings.md](github-settings.md).
+bundle. The preview builds with `npm run build:preview`, which adds every
+`docs/wayfinder/*/prototypes/` mock-up at `/mockups/` and the catalogue board
+that `/mockups/` opens on; `build:ui` has none. A mock-up whose feature is released (Live or On preview) shows its picture
+on its board card: when a ticket closes the last open link to a mock-up, run
+`node scripts/mockup-pictures.mjs` and commit the picture (`npm test` fails until it is there). CI deploys `dev` by itself only once Lex adds the
+Cloudflare secret: [github-settings.md](github-settings.md).

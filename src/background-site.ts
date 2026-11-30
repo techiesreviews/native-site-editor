@@ -49,6 +49,8 @@ export interface BackgroundSitePorts {
 }
 
 const none = () => {};
+/** What a command that needs the page on screen is told there. */
+const ON_SCREEN = "The editor shows another site or branch now; this needs the page on screen. Nothing was changed.";
 const holds: Stamp = { holds: () => true, changed: () => undefined };
 
 /** The pinned workspace's files and their places: its tree, deletions and new drafts. */
@@ -124,7 +126,7 @@ export function backgroundSite(pin: MediaPin, ports: BackgroundSitePorts, opened
     origins: () => mediaOwnOrigins(nativeSiteSettings(read(NATIVE_CONFIG_PATH)).url, read("CNAME")),
     branchPathProblem: tree.branchPathProblem, onBranchHere: path => pageOnBranchHere(path, tree.baseFiles(), tree.drafts()),
     readNativeRedirects: readRedirects, undoFileChanges: none, afterFileChanges: none, announce: none, refuse: none, errorMessage: none,
-    requestAnimationFrame: task => { setTimeout(task, 0); }, openFolder: none, fileRow: () => undefined, renderFileTree: none, filesTabOpen: () => false,
+    requestAnimationFrame: task => { setTimeout(task, 0); }, openFolder: none, fileRow: () => undefined, revealFile: () => undefined, rowsBeside: () => [], focusFiles: none, filesSearch: () => "", renderFileTree: none, filesTabOpen: () => false,
   };
   const entries = ports.factories.createLazyFileOperationsController({ ...files, edits: { stamp: () => holds, run: () => Promise.reject(new Error("Reads only.")), peek: { source: read, exists, template: () => undefined, site: () => site } } },
     () => import("./controllers/file-operations-controller"));
@@ -196,7 +198,8 @@ export function backgroundSite(pin: MediaPin, ports: BackgroundSitePorts, opened
     isMounted: () => true,
     open: async () => true,
     sectionTags: () => new Set(Object.entries(site?.components ?? {}).filter(([, path]) => isSectionTemplate(read(path) ?? "")).map(([tag]) => tag)),
-    inspect: () => Promise.reject(new Error("The editor shows another site or branch now; this needs the page on screen. Nothing was changed.")),
+    inspect: () => Promise.reject(new Error(ON_SCREEN)),
+    picture: () => Promise.reject(new Error(ON_SCREEN)),
   });
   return { workspace, pages, files, components, actions, loader, home };
 }

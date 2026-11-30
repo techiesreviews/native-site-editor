@@ -5,7 +5,7 @@ import { createLazyFileOperationsController } from "../src/controllers/file-oper
 import { createGuardedEdits } from "../src/guarded-edit";
 import { createMemoryWorkspace, deferred } from "./fakes/memory-workspace";
 import { forEachAwait } from "./support/await-race";
-import { DraftStore } from "../src/drafts";
+import { DraftStore, memoryDrafts } from "../src/drafts";
 import { resolveNativeProject, nativePageMovedUrl, nativeSiteSettings, NATIVE_CONFIG_PATH } from "../shared/native-project";
 import type { TreeEntry } from "../shared/types";
 import { MEDIA_RECORDS_PATH, parseMediaRecords } from "../shared/media-records";
@@ -16,7 +16,7 @@ function fixture(native = false, extra: Record<string, string> = {}) {
   Object.assign(branch, extra);
   const parsed = resolveNativeProject(Object.keys(branch));
   const memory = createMemoryWorkspace({ branch, open: native ? "index.html" : "open.txt", site: native && parsed.ok ? parsed.site : undefined });
-  const edits = createGuardedEdits(memory.workspace), errors: string[] = [], refused: string[] = [], restored: string[][] = [], focused: string[] = [];
+  const edits = createGuardedEdits(memory.workspace), errors: string[] = [], refused: string[] = [], restored: string[][] = [], focused: string[] = [], revealed: string[] = [];
   const store = new DraftStore({ getItem: () => null, setItem: () => {}, removeItem: () => {}, key: () => null, length: 0 });
   const entries: TreeEntry[] = Object.keys(branch).map((path, n) => ({ path, type: "blob", sha: `sha-${n}`, mode: "100644" }));
   let copied = 0;
@@ -42,8 +42,10 @@ function fixture(native = false, extra: Record<string, string> = {}) {
     undoFileChanges: ({ restore }: { restore?: string[] }) => { restored.push(restore ?? []); }, duplicateFile: () => { copied++; return true; },
     afterFileChanges: () => {}, announce: (message: string) => memory.announced.push(message), refuse: (message: string) => refused.push(message), errorMessage: (error: unknown) => errors.push((error as Error).message),
     requestAnimationFrame: (callback: () => void) => callback(), openFolder: () => {}, fileRow: (path: string) => ({ focus: () => focused.push(path) }), renderFileTree: () => {}, filesTabOpen: () => true,
+    revealFile: (path: string) => { revealed.push(path); return { focus: () => focused.push(path) }; }, focusFiles: () => focused.push("(files)"),
+    rowsBeside: () => [], filesSearch: () => "",
   } satisfies FileOperationsPorts;
-  return { ports, memory, errors, refused, restored, focused, copied: () => copied, controller: createFileOperationsController(ports) };
+  return { ports, memory, errors, refused, restored, focused, revealed, copied: () => copied, controller: createFileOperationsController(ports) };
 }
 const target = { path: "a.txt", name: "a.txt", folder: false };
 const page = { path: "about/index.html", name: "index.html", folder: false };
@@ -83,6 +85,64 @@ test("plain rename records one receipt; undo refuses an edit to the moved file",
   h.memory.writeDraft("b.txt", "edited after rename");
   const draft = h.memory.draft("b.txt");
   assert.equal(h.memory.undo(), false); assert.ok(h.memory.refusals.length); assert.deepEqual(h.memory.draft("b.txt"), draft);
+});
+
+test("only a rename the person makes in Files reveals and focuses the file; an agent's rename leaves search and focus alone", async () => {
+  const h = fixture();
+  assert.equal(await h.controller.moveFileTarget(target, "b.txt", "rename"), undefined);
+  assert.deepEqual(h.revealed, []);
+  assert.deepEqual(h.focused, []);
+  assert.equal(await h.controller.moveFileTarget({ path: "b.txt", name: "b.txt", folder: false }, "c.txt", "rename", { reveal: true }), undefined);
+  assert.deepEqual(h.revealed, ["c.txt"]);
+  assert.deepEqual(h.focused, ["c.txt"]);
+});
+
+test("an agent's delete moves no focus; the person's delete focuses what is left", async () => {
+  const h = fixture();
+  assert.equal(await h.controller.deleteFileTarget(target, undefined, true), undefined);
+  assert.deepEqual(h.focused, []);
+  const other = fixture();
+  assert.equal(await other.controller.deleteFileTarget(target), undefined);
+  assert.equal(other.focused.length, 1);
+});
+
+test("a person's delete focuses the row still showing the file, else the next row, else the one before, else its folder", async () => {
+  const cases: [FileOperationsPorts["rowsBeside"], string[], string][] = [
+    [() => ["b.txt", "0.txt"], ["a.txt", "b.txt", "0.txt"], "a.txt"],
+    [() => ["b.txt", "0.txt"], ["b.txt", "0.txt"], "b.txt"],
+    [() => ["b.txt", "0.txt"], ["0.txt"], "0.txt"],
+    [() => [], [], "(files)"],
+  ];
+  for (const [rowsBeside, shown, expected] of cases) {
+    const h = fixture();
+    h.ports.rowsBeside = rowsBeside;
+    h.ports.fileRow = path => shown.includes(path) ? { focus: () => h.focused.push(path) } : undefined;
+    assert.equal(await h.controller.deleteFileTarget(target), undefined);
+    assert.deepEqual(h.focused, [expected]);
+  }
+  const nested = fixture(false, { "folder/x.txt": "x" });
+  nested.ports.fileRow = path => path === "folder" ? { focus: () => nested.focused.push(path) } : undefined;
+  assert.equal(await nested.controller.deleteFileTarget({ path: "folder/x.txt", name: "x.txt", folder: false }), undefined);
+  assert.deepEqual(nested.focused, ["folder"]);
+  // A folder only new files were in goes with its last one: the nearest folder shown takes the focus.
+  const deep = fixture(false, { "a/b/x.txt": "x" });
+  deep.ports.fileRow = path => path === "a" ? { focus: () => deep.focused.push(path) } : undefined;
+  assert.equal(await deep.controller.deleteFileTarget({ path: "a/b/x.txt", name: "x.txt", folder: false }), undefined);
+  assert.deepEqual(deep.focused, ["a"]);
+});
+
+test("a person's rename or copy that finishes after another search was typed leaves that search and the focus alone", async () => {
+  for (const action of ["rename", "copy"] as const) {
+    const h = fixture();
+    let search = "a";
+    h.ports.filesSearch = () => search;
+    const find = h.ports.findEntry.bind(h.ports);
+    h.ports.findEntry = async path => { search = "other"; return find(path); };
+    if (action === "rename") assert.equal(await h.controller.moveFileTarget(target, "b.txt", "rename", { reveal: true }), undefined);
+    else await h.controller.duplicateFileTarget(target);
+    assert.deepEqual(h.revealed, [], action);
+    assert.deepEqual(h.focused, [], action);
+  }
 });
 
 test("plain delete goes through the module and undoes as one step", async () => {
@@ -160,9 +220,32 @@ test("duplicate refuses a repository switch before making its draft copy", async
   assert.equal(h.copied(), 0); assert.match(h.refused[0], /repository changed meanwhile/);
 });
 
-test("duplicate stays a draft copy outside operation history", async () => {
+test("duplicate stays a draft copy outside operation history, and the copy is revealed and focused", async () => {
   const h = fixture(); await h.controller.duplicateFileTarget(target);
   assert.equal(h.copied(), 1); assert.deepEqual(h.memory.steps(), []);
+  assert.equal(h.revealed.length, 1); assert.deepEqual(h.focused, h.revealed);
+});
+
+test("duplicate refreshes and reveals its saved copy while old draft recovery is incomplete", async () => {
+  const h = fixture(), data = new Map([["astro-site-editor:draft:v1:damaged", "{"]]);
+  const store = new DraftStore({
+    getItem: key => data.get(key) ?? null, setItem: (key, value) => { data.set(key, value); },
+    removeItem: key => { data.delete(key); }, key: index => [...data.keys()][index] ?? null,
+    get length() { return data.size; },
+  }, memoryDrafts());
+  await store.load(h.memory.scope.account, () => import("../src/drafts-recovery.ts"));
+  h.ports.draftStore = () => store;
+  h.ports.duplicateFile = (scope, file, path) => store.save({ ...scope, version: 1, path,
+    baseSha: null, original: "", content: file.text ?? "", updatedAt: 1 });
+  let refreshed = 0;
+  h.ports.afterFileChanges = () => { refreshed++; };
+  await h.controller.duplicateFileTarget(target);
+  await store.flush();
+  assert.equal(refreshed, 1);
+  assert.deepEqual(h.errors, []);
+  assert.deepEqual(h.revealed, ["a-copy.txt"]);
+  assert.equal(store.get(h.memory.scope, "a-copy.txt")?.content, "source");
+  assert.match(store.notice!, /Some drafts could not be recovered/);
 });
 
 test("a changed file list refuses a URL move", async () => {
@@ -594,6 +677,22 @@ test("lazy file validation and Restore need no action chunk", () => {
 });
 
 
+test("a person's first rename or copy keeps a search typed while its action chunk loads", async () => {
+  const module = await import("../src/controllers/file-operations-controller");
+  for (const action of ["rename", "copy"] as const) {
+    const f = fixture(), held = deferred<typeof module>();
+    let search = "a";
+    f.ports.filesSearch = () => search;
+    const controller = createLazyFileOperationsController(f.ports, () => held.promise);
+    const pending = action === "rename" ? controller.moveFileTarget(target, "b.txt", "rename", { reveal: true }) : controller.duplicateFileTarget(target);
+    search = "other";
+    held.resolve(module);
+    await pending;
+    assert.deepEqual(f.revealed, [], action);
+    assert.deepEqual(f.focused, [], action);
+  }
+});
+
 test("lazy file actions retain the target draft proof from before their chunk load", async () => {
   const module = await import("../src/controllers/file-operations-controller");
   for (const action of ["move", "delete"] as const) {
@@ -710,7 +809,8 @@ test("confirming a plain move's link-note dialog moves once and Undo restores th
     ask: async question => { questions.push(question); return true; },
     choose: async () => { assert.fail("a plain move uses ask, not choose"); },
   });
-  assert.equal(await h.controller.moveFileTarget(page, "page.txt", "move"), undefined);
+  // The person's move in Files (`reveal`): the moved file takes the focus.
+  assert.equal(await h.controller.moveFileTarget(page, "page.txt", "move", { reveal: true }), undefined);
   assert.equal(questions.length, 1);
   assert.equal(questions[0].title, "Move about/index.html to page.txt?");
   assert.equal(questions[0].action, "Move");

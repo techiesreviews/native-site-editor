@@ -60,6 +60,15 @@ export function nativeSiteSettings(text: string | undefined): NativeSiteSettings
   return out;
 }
 
+/**
+ * A repository name as a site name: "my-site" → "My site". It lives here, not with the starting points, so the editor's
+ * first load (setup-host.ts) need not carry the blank-site template to name a site.
+ */
+export function siteNameFromRepository(name: string): string {
+  const words = name.replace(/[-_.]+/g, " ").trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : name;
+}
+
 /** The address of the page at `route` on the site at `siteUrl` (`https://x.example` and `/about/` give `https://x.example/about/`). */
 export function nativePageUrl(siteUrl: string | undefined, route: string): string | undefined {
   return siteUrl ? `${siteUrl.replace(/\/index\.html?\/?$/i, "").replace(/\/+$/, "")}${route}` : undefined;
@@ -259,6 +268,24 @@ export function minimalTextEdit(before: string, after: string): NativeTextEdit |
   let tail = 0;
   while (tail < limit - start && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
   return { start, end: before.length - tail, text: after.slice(start, after.length - tail) };
+}
+
+/**
+ * The change from `read` to `written`, made on `now` instead (ticket am-25): an agent's change lands like typing on a
+ * text someone changed since the agent's read, while what they changed lies apart from it. Each side is taken as its one
+ * smallest range; ranges that overlap, or two insertions at the same place, are a clash and give undefined. Where the
+ * same characters repeat around the change, an insertion just before it can read as just after it: the text is the same,
+ * the agent's words may sit on the other side of what was typed.
+ */
+export function rebaseTextEdit(read: string, written: string, now: string): string | undefined {
+  if (now === read) return written;
+  const theirs = minimalTextEdit(read, written), others = minimalTextEdit(read, now)!;
+  if (!theirs) return now;
+  const apart = theirs.end <= others.start || others.end <= theirs.start;
+  const samePlace = theirs.start === theirs.end && others.start === others.end && theirs.start === others.start;
+  if (!apart || samePlace) return undefined;
+  const shift = others.start >= theirs.end ? 0 : others.text.length - (others.end - others.start);
+  return now.slice(0, theirs.start + shift) + theirs.text + now.slice(theirs.end + shift);
 }
 
 /** `html` with the attribute `name` (`content` of a meta tag) of the start tag `tag` set to `value`. */

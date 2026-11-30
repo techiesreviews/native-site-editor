@@ -4,8 +4,8 @@
 // wiring. The host (src/main.ts) keeps the session, the site runtime, the
 // editor and the preview, and hands them in as live ports.
 
-import type { Directory, Repository, TreeEntry } from "../shared/types";
-import { NATIVE_CONFIG_PATH, NATIVE_HOME_PAGE, NATIVE_REDIRECTS_PATH, nativePageMovedUrl, nativeSiteSettings, type NativeSite } from "../shared/native-project";
+import type { Directory, Snapshot, TreeEntry } from "../shared/types";
+import { NATIVE_CONFIG_PATH, NATIVE_HOME_PAGE, NATIVE_REDIRECTS_PATH, nativePageMovedUrl, nativeSiteSettings } from "../shared/native-project";
 import { nativePageRoute } from "../shared/native-routes";
 import { isNewDraft, newDraftPaths } from "../shared/site-overlay";
 import { newFilePath, newFolderPath, renamedPath } from "./native-create";
@@ -17,10 +17,10 @@ import type { mountDropdown } from "./components/dropdown";
 import type { createFileRowActions } from "./components/file-row-actions";
 import type { createPagePicker } from "./components/page-picker";
 import type { createPagesTree } from "./components/pages-tree";
+import type { AgentMark, createAgentPresence } from "./agent-presence";
 import { refuse } from "./components/refusal-note";
 import type { mountSiteActions } from "./components/site-actions";
 import type * as sourceEditor from "./components/source-editor";
-import type { AnnounceAs } from "./components/toast-rules";
 import type { createLazyFileOperationsController } from "./controllers/file-operation-checks";
 import type { createFilesTreeController } from "./controllers/files-tree-controller";
 import type { createLinkedStylesController } from "./controllers/linked-styles-controller";
@@ -29,8 +29,7 @@ import type { createPagesController } from "./controllers/pages-controller";
 import { createPagesState, explorerTabNames, NATIVE_HOME_UNREAD, type ExplorerTab, type PagesPorts, pageOnBranchHere } from "./controllers/pages-state";
 import type { PreviewSelectionController } from "./controllers/preview-selection-controller";
 import { createSavePublishController } from "./controllers/save-publish-controller";
-import type { createSourcePaneController } from "./controllers/source-pane-controller";
-import { draftStore, type DraftScope, type SavedDraft } from "./drafts";
+import { draftKey, draftStore, type DraftScope, type SavedDraft } from "./drafts";
 import { duplicateFile, listChanges, restoreFile as restoreDraftFile, type FileChange } from "./file-changes";
 import type { createFinishedElsewhere } from "./finished-elsewhere";
 import type { GuardedEdits, Reads } from "./guarded-edit";
@@ -39,9 +38,10 @@ import type { createNativeSiteRuntime } from "./native-site-runtime";
 import type { Cards } from "./page-builder/cards";
 import type { RepositoryIndex } from "./repository-loading";
 import { button, node } from "./ui/dom";
+import { iconButton } from "./ui/icon-button/icon-button";
 import { sweepUploads, uploadBytes } from "./uploads";
-import type { createWorkspaceBoot } from "./workspace-boot";
-import { holdsDraftScope, type SessionStamp, type WorkspaceSession } from "./workspace-session";
+import type { Notices, Preview, Repo, Session, TextIndex, View } from "./host-modules";
+import { holdsDraftScope } from "./workspace-session";
 
 type FilePorts = Parameters<typeof createLazyFileOperationsController>[0];
 
@@ -50,7 +50,7 @@ export interface ExplorerHost {
   readonly createDialog: ReturnType<typeof createCreateDialog> | undefined;
   readonly fileActions: ReturnType<typeof createFileRowActions> | undefined;
   readonly fileOps: ReturnType<typeof createLazyFileOperationsController> | undefined;
-  filesTreeController: { row(path: string): HTMLElement | undefined; openFolder(path: string): void; render(): void };
+  filesTreeController: { row(path: string): HTMLElement | undefined; openFolder(path: string): void; render(): void; reveal(paths: string[]): unknown };
   treeState(): TreeState;
   undoFileChanges(what: { restore?: string[]; moveBack?: string[] }): void;
   savePublish: Pick<ReturnType<typeof createSavePublishController>, "discardFile">;
@@ -66,20 +66,47 @@ export interface ExplorerHost {
 }
 
 export interface PagesAndFilesPorts {
+  // The shared host modules (src/host-modules.ts), read at call time.
+  notices: Pick<Notices, "status" | "clearError" | "errorMessage" | "announce">;
+  session: Pick<Session, "begin" | "current" | "currentLoad" | "stampOf" | "draftScope">;
+  repo: Pick<Repo, "api" | "entryAt" | "findEntry" | "readFile" | "readFiles">;
+  view: Omit<View, "mountSource">;
+  preview: Pick<Preview, "nativeRouteForPath" | "nativeRouteInfo" | "nativeTitles" | "nativeFallbackPage" | "nativeModeActive" | "nativeComponentTagForPath"
+    | "updateNativePreviewSources" | "updateNativePreview">;
+  textIndex: Pick<TextIndex, "ensureNativeTextIndex" | "startNativeTextIndex" | "flushPendingNativePageTitles" | "clearPendingTitles">;
+  /** The workspace screen's parts (src/workspace-mount.ts), made when it mounts. */
+  readonly panels: {
+    readonly explorerDropdown: ReturnType<typeof mountDropdown> | undefined;
+    readonly files: HTMLElement;
+    readonly siteActions: Pick<ReturnType<typeof mountSiteActions>, "track"> | undefined;
+  };
+  /** Media's host (src/controllers/media-host.ts): the gallery, media reads and uploads. */
+  media: {
+    mediaController: Pick<ReturnType<typeof createMediaController>, "requestGalleryRefresh" | "disposeGallery" | "ensureGallery" | "galleryVisible">;
+    readMediaText: NonNullable<FilePorts["readMediaText"]>;
+    mediaOrigins: NonNullable<FilePorts["origins"]>;
+    discardUpload: (path: string) => Promise<void>;
+    uploadFilesTo: (folder: string, files: File[]) => Promise<string[]>;
+  };
+  /** The page builder's host (src/page-builder-host.ts): cards, page meta, navigation and settings. */
+  pageBuilder: {
+    cards: Pick<Cards, "cardOffer" | "cardsLinkingTo" | "createWithCard">;
+    nativeNavigationTarget: (pagePath: string | undefined, r?: Reads) => ReturnType<PagesPorts["navigationTarget"]>;
+    writeNativePageMeta: PagesPorts["writeMeta"];
+    refreshNativeRoutes: () => void;
+    openNativePageSettings: (path: string) => Promise<void>;
+    openNativeNavigation: (path: string) => Promise<void>;
+  };
   app: HTMLElement;
   /** Host state, read at call time. */
-  readonly explorerDropdown: ReturnType<typeof mountDropdown> | undefined;
-  readonly files: HTMLElement;
   readonly pageStructure: { refreshMeta(): void } | undefined;
-  readonly siteActions: Pick<ReturnType<typeof mountSiteActions>, "track"> | undefined;
-  fileGeneration: number;
   appStore: AppStore;
   runtime: Pick<ReturnType<typeof createNativeSiteRuntime>, "site" | "base" | "state" | "engaged" | "files" | "source" | "newDraftPaths" | "adoptSaved">;
-  workspaceSession: Pick<WorkspaceSession, "begin" | "current">;
-  editorModule: Pick<typeof sourceEditor, "isMounted" | "refreshDrafts" | "forgetDraftModel" | "dropDraft" | "clearHistory">;
+  editorModule: Pick<typeof sourceEditor, "isMounted" | "refreshDrafts" | "forgetDraftModel" | "dropDraft" | "clearHistory" | "sourceStore" | "sourceMoved">;
+  /** An outside commit's author on what it changed (ticket am-33). */
+  agentPresence: Pick<ReturnType<typeof createAgentPresence>, "visit">;
+  nativeHistorySession(scope: DraftScope, path: string): string;
   guardedEdits: Pick<GuardedEdits, "run" | "stamp" | "peek">;
-  mediaController: Pick<ReturnType<typeof createMediaController>, "requestGalleryRefresh" | "disposeGallery" | "ensureGallery" | "galleryVisible">;
-  cards: Pick<Cards, "cardOffer" | "cardsLinkingTo" | "createWithCard">;
   linkedStyles: Pick<ReturnType<typeof createLinkedStylesController>, "secondaryPath" | "unlink" | "openComponentLinkedStyle" | "openDefaultLinkedStyle">;
   versions: { history: { refresh(): void } };
   previewSelection: Pick<PreviewSelectionController, "recordIntent">;
@@ -88,50 +115,8 @@ export interface PagesAndFilesPorts {
   element: <T extends HTMLElement>(id: string) => T;
   lazyModule: <T>(load: () => Promise<T>) => () => Promise<T>;
   loadConfirmDialog: () => Promise<typeof import("./components/confirm-dialog")>;
-  api: <T>(action: string, params?: Record<string, string>) => Promise<T>;
-  status: (message: string) => void;
-  clearError: () => void;
-  errorMessage: (error: unknown) => void;
-  announce: (text: string, as?: AnnounceAs) => void;
-  currentLoad: () => number;
-  stampOf: (epoch: number) => SessionStamp;
-  draftScope: () => DraftScope | undefined;
-  entryAt: (path: string) => TreeEntry | undefined;
-  findEntry: FilePorts["findEntry"];
-  readFile: FilePorts["readFile"];
-  readFiles: FilePorts["readFiles"];
-  readMediaText: NonNullable<FilePorts["readMediaText"]>;
-  mediaOrigins: NonNullable<FilePorts["origins"]>;
-  ensureNativeTextIndex: () => Promise<string | undefined>;
-  nativeRouteForPath: (path: string | undefined) => string | undefined;
-  nativeRouteInfo: PagesPorts["routeInfo"];
-  nativeTitles: PagesPorts["titles"];
-  nativeNavigationTarget: (pagePath: string | undefined, r?: Reads) => ReturnType<PagesPorts["navigationTarget"]>;
-  writeNativePageMeta: PagesPorts["writeMeta"];
-  refreshNativeRoutes: () => void;
   forgetDraftedAssets: () => void;
   loadNativeComponentStyles: (tags: string[]) => Promise<void>;
-  updateAgentContext: () => void;
-  updateCurrentPageLabel: () => void;
-  updateNativePreviewSources: () => void;
-  updatePreview: () => void;
-  setCurrentPage: (path?: string) => void;
-  showDirectory: (directory: Directory) => void;
-  openNewDraft: (draft: SavedDraft, options?: { keepExplorer?: boolean }) => Promise<void>;
-  discardUpload: (path: string) => Promise<void>;
-  uploadFilesTo: (folder: string, files: File[]) => Promise<unknown>;
-  nativeFallbackPage: (path: string) => string | undefined;
-  nativeModeActive: () => boolean;
-  nativeComponentTagForPath: (path: string) => string | undefined;
-  startNativeTextIndex: (repo: Repository, site: NativeSite, scope: DraftScope | undefined, at: SessionStamp, request: number) => void;
-  restoreFile: ReturnType<typeof createWorkspaceBoot>["restoreFile"];
-  loadSnapshot: ReturnType<typeof createWorkspaceBoot>["loadSnapshot"];
-  openEntry: ReturnType<typeof createSourcePaneController>["openEntry"];
-  openNativePageSettings: (path: string) => Promise<void>;
-  openNativeNavigation: (path: string) => Promise<void>;
-  flushPendingNativePageTitles: () => void;
-  /** Rendering the Pages tree consumes queued title work. */
-  clearPendingTitles: () => void;
 }
 
 // The drafts as the tree shows them: each path's change (A, M, R, D), the
@@ -145,6 +130,8 @@ interface TreeState {
 const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
 export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
+  // The shared host modules and hosts handed over whole, made once by the host: their members are read at call time.
+  const { notices, session, view, preview, textIndex, media, pageBuilder } = ports;
   let pageActions: ReturnType<typeof createPagesController> | undefined;
   const loadPagesActions = ports.lazyModule(async () => {
     const [module] = await Promise.all([import("./controllers/pages-controller"), loadFileOps()]);
@@ -157,10 +144,10 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
       import("./components/create-dialog"), import("./components/file-row-actions"), ports.loadConfirmDialog(),
       import("./components/page-picker"), import("./controllers/files-tree-controller"), import("./pages-and-files-explorer"), loadPagesActions(), loadFileOps(),
     ]);
-    return { ...create, ...actions, ...confirm, ...picker, ...tree, createExplorerActions: explorer.createExplorerActions };
+    return { ...create, ...actions, ...confirm, ...picker, ...tree, createExplorerActions: explorer.createExplorerActions, findFiles: explorer.findFiles, measureSwitch: explorer.measureSwitch, fileRowNow: explorer.fileRowNow, revealFiles: explorer.revealFiles, rowsBeside: explorer.rowsBeside, focusFiles: explorer.focusFiles };
   });
 
-  function treeState(scope = ports.draftScope()): TreeState {
+  function treeState(scope = session.draftScope()): TreeState {
     const drafts = scope ? draftStore().list(scope) : [];
     const changes = listChanges(drafts);
     return {
@@ -173,20 +160,35 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
   // Folder listings by tree SHA (content-addressed, so never stale) for path checks before the tree loads.
   const spareListings = new Map<string, Directory["entries"]>();
   // Files is on show: its tab, or the only panel of a repository with no site (its tab state stays "pages").
-  const filesShown = () => !!ports.explorerDropdown?.isOpen() && (pagesController.explorerTab() === "files" || !ports.element("explorer-files").hidden);
+  const filesShown = () => !!ports.panels.explorerDropdown?.isOpen() && (pagesController.explorerTab() === "files" || !ports.element("explorer-files").hidden);
   const filesTreeController = {
-    refresh: () => filesTree ? filesTree.refresh() : ports.mediaController.requestGalleryRefresh(), render: () => filesTree?.render(), reset: () => { spareListings.clear(); filesTree?.reset(); },
-    shown: () => filesTree?.shown(), row: (path: string) => filesTree?.row(path),
+    // Files found follow the files: a new or removed file (an agent's too) shows in them without typing again; a closed
+    // explorer draws them on opening.
+    refresh: () => {
+      if (!filesTree) return media.mediaController.requestGalleryRefresh();
+      // Only a tree drawn again (the files changed) draws the found files again, so a rename typed there stays.
+      const drawn = ports.panels.files.firstElementChild;
+      filesTree.refresh();
+      if (ports.panels.files.firstElementChild !== drawn && searchText("files") && filesShown()) search();
+    },
+    render: () => { filesTree?.render(); if (searchText("files")) search(); }, reset: () => { spareListings.clear(); filesTree?.reset(); },
+    // While a search shows found files, a file's row is its found row (src/pages-and-files-explorer.ts).
+    shown: () => filesTree?.shown(), row: (path: string) => rows ? rows.fileRowNow(ports, filesTree, path) : filesTree?.row(path),
+    // Their pages too, for an Undo, Redo, Restore or Move back (src/components/pages-tree.ts revealFiles).
+    reveal: (paths: string[]) => { pagesTree?.revealFiles(paths); return rows?.revealFiles(ports, filesTreeController, paths); },
     openFolder: (path: string) => filesTree?.openFolder(path), listings: () => filesTree?.listings() ?? spareListings, visible: filesShown,
   };
   let explorerMount: Promise<void> | undefined;
+  let rows: Pick<typeof import("./pages-and-files-explorer"), "fileRowNow" | "revealFiles" | "rowsBeside" | "focusFiles"> | undefined;
   function ensureExplorer() {
     if (filesTree) return ensurePagesTree();
     if (explorerMount) return explorerMount;
     const host = ports.element("explorer");
-    const pending = loadExplorerModules().then(async ({ createCreateDialog, createFileRowActions, createConfirmDialog, createPagePicker, createFilesTreeController, createExplorerActions }) => {
+    const pending = loadExplorerModules().then(async ({ createCreateDialog, createFileRowActions, createConfirmDialog, createPagePicker, createFilesTreeController, createExplorerActions, measureSwitch, fileRowNow, revealFiles, rowsBeside, focusFiles }) => {
       if (!host.isConnected || host !== document.getElementById("explorer")) return;
-      const { planCreation, createFromRequest, fileRowItems, renameProblem, renameFileTarget, dropProblem, dropFileTarget } = createExplorerActions(ports, {
+      rows = { fileRowNow, revealFiles, rowsBeside, focusFiles };
+      measureSwitch(host, ports.element("explorer-tabs"));
+      const { planCreation, createFromRequest, fileRowItems, renameProblem, renameFileTarget, dropProblem, dropFileTarget, upload } = createExplorerActions(ports, {
         get createDialog() { return createDialog; }, get fileActions() { return fileActions; }, get fileOps() { return fileOps; },
         filesTreeController, treeState, undoFileChanges, savePublish, branchPathProblem, resyncNativeSite,
         parentOf, nativePageRoute, parentProblem, newFilePath, newFolderPath, renamedPath,
@@ -211,28 +213,25 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
         remove: (target) => void fileOps!.deleteFileTarget(target),
         dropProblem: (source, folder) => dropProblem(source, folder),
         drop: (source, folder) => void dropFileTarget(source, folder),
-        dropFiles: (files, folder) => void ports.uploadFilesTo(folder, files),
-        announce: ports.announce,
+        dropFiles: (files, folder) => upload(folder, files),
+        announce: notices.announce,
       });
-      fileActions.attachRoot(ports.files);
-      fileActions.attachRoot(ports.element("explorer-files").querySelector<HTMLElement>(".files-heading")!);
+      fileActions.attachRoot(ports.panels.files);
+      // The found files' own space (and "No file matches") is the top of the repository too, as the tree's is.
+      fileActions.attachRoot(ports.element("files-found"));
+      // On the Files tab the head row is the top of the repository: a row or files dropped on it go there.
+      // Pages and Media leave a drop on their head row alone.
+      fileActions.attachRoot(host.querySelector<HTMLElement>(".explorer-head")!, undefined, () => host.dataset.tab === "files");
       filesTree = createFilesTreeController({
-        ui: { node, button, setIcon },
+        ui: { node, button, setIcon, iconButton },
         snapshot: () => ports.appStore.snapshot.value, repo: () => ports.appStore.repository.value,
-        openFile: () => ports.appStore.openFile.value, epoch: ports.currentLoad, root: () => ports.files,
-        state: treeState, scope: ports.draftScope, draft: (scope, path) => draftStore().get(scope, path),
-        load: input => ports.api<Directory>("tree", input), images: () => ports.mediaController.requestGalleryRefresh(),
-        clearError: ports.clearError, error: ports.errorMessage, status: ports.status, announce: ports.announce, refuse, intent: (path) => ports.previewSelection.recordIntent(path),
-        openDraft: ports.openNewDraft, openEntry: (entry, path, epoch) => ports.openEntry(entry, path, ports.stampOf(epoch)), restore: target => fileOps!.restoreFileTarget(target),
+        openFile: () => ports.appStore.openFile.value, epoch: session.currentLoad, root: () => ports.panels.files,
+        state: treeState, scope: session.draftScope, draft: (scope, path) => draftStore().get(scope, path),
+        load: input => ports.repo.api<Directory>("tree", input), images: () => media.mediaController.requestGalleryRefresh(),
+        clearError: notices.clearError, error: notices.errorMessage, status: notices.status, announce: notices.announce, refuse, intent: (path) => ports.previewSelection.recordIntent(path),
+        openDraft: view.openNewDraft, openEntry: (entry, path, epoch) => view.openEntry(entry, path, session.stampOf(epoch)), restore: target => fileOps!.restoreFileTarget(target),
         create: openCreate, actions: () => fileActions,
         visible: filesShown,
-        count: (total) => {
-          // The commit the tree shows, in full (set on the hidden #revision before each draw).
-          const count = ports.element("files-count"), commit = ports.element("revision").title;
-          // A number beside the heading, as Pages shows its page count; the tooltip says it in words.
-          count.textContent = total === undefined ? "" : String(total);
-          count.title = [total === undefined ? "" : `${total} ${total === 1 ? "file" : "files"}`, /^[0-9a-f]{40}$/.test(commit) ? `Version ${commit}` : ""].filter(Boolean).join("\n");
-        },
       });
       filesTreeController.render();
       if (filesTreeController.visible()) filesTreeController.shown();
@@ -245,6 +244,8 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
   // The explorer's Pages | Media | Files tabs: tab state and tree rendering
   // live in the Pages controller; the host mounts the DOM and paints the tabs.
   let pagesTree: ReturnType<typeof createPagesTree> | undefined;
+  // The agents at work (src/agent-presence.ts), kept for a tree mounted later.
+  let agentMarks: readonly AgentMark[] = [];
   const loadPagesTree = ports.lazyModule(async () => (await Promise.all([import("./components/pages-tree"), loadPagesActions()]))[0]);
   let pagesTreeMount: Promise<void> | undefined;
   function ensurePagesTree() {
@@ -256,47 +257,62 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
       pagesTree = createPagesTree({
         open: (file) => {
           // The open page chosen again shows in the preview, which a link may have taken elsewhere.
-          if (file === ports.appStore.openFile.value && ports.editorModule?.isMounted(file)) { ports.explorerDropdown?.close(); ports.updatePreview(); }
-          else void ports.restoreFile(file, ports.workspaceSession.begin());
+          if (file === ports.appStore.openFile.value && ports.editorModule?.isMounted(file)) { ports.panels.explorerDropdown?.close(); preview.updateNativePreview(); }
+          else void view.restoreFile(file, session.begin());
         },
         plan: (request) => {
           const planned = pageActions!.planNew(request);
           return planned.ok ? { ok: true, value: { route: planned.value.route, file: planned.value.file, note: planned.value.note } } : planned;
         },
         create: (request) => pageActions!.createNew(request),
-        announce: ports.announce,
-        onInteractionEnd: ports.flushPendingNativePageTitles,
+        announce: notices.announce,
+        onInteractionEnd: textIndex.flushPendingNativePageTitles,
         retitle: (file, title) => pageActions!.retitle(file, title),
-        changed: (file) => Boolean(treeState().changes.get(file)),
-        discard: (file) => void savePublish.discardFile(file),
-        duplicate: (file) => void pageActions!.duplicate(file),
+        changed: (file) => treeState().changes.get(file),
+        discard: (file) => savePublish.discardFile(file),
+        duplicate: (file) => pageActions!.duplicate(file),
         remove: (target) => void pageActions!.remove(target),
-        createPage: (route) => void pageActions!.createFolderPage(route),
-        pageSettings: (path) => { ports.element("explorer-toggle").focus(); void ports.openNativePageSettings(path); },
-        navigation: (path) => { ports.element("explorer-toggle").focus(); void ports.openNativeNavigation(path); },
-        canAddToNavigation: () => Boolean(ports.nativeNavigationTarget(ports.runtime.site?.routes["/"])),
+        createPage: (route) => pageActions!.createFolderPage(route),
+        pageSettings: (path) => { ports.element("explorer-toggle").focus(); void pageBuilder.openNativePageSettings(path); },
+        navigation: (path) => { ports.element("explorer-toggle").focus(); void pageBuilder.openNativeNavigation(path); },
+        canAddToNavigation: () => Boolean(pageBuilder.nativeNavigationTarget(ports.runtime.site?.routes["/"])),
         planUrl: (target, value) => (target.file ? pageActions!.urlPlan(target.file, value) : { ok: false, error: "This row has no page." }),
         typedUrl: (target, text, typing) => (target.file ? pageActions!.typedUrl(target.file, text, typing) : text),
         changeUrl: (target, value, keep) => (target.file ? pageActions!.changeUrl(target.file, value, keep) : Promise.resolve("This row has no page.")),
-        moveTo: (target) => void pageActions!.moveTo(target),
+        moveTo: (target) => pageActions!.moveTo(target),
         dropProblem: (source, parent) => pageActions!.dropProblem(source, parent),
-        drop: (source, parent) => void pageActions!.confirmMove(source, parent),
-        cardOffer: (parent) => ports.cards.cardOffer(parent),
+        drop: (source, parent) => pageActions!.confirmMove(source, parent),
+        cardOffer: (parent) => pageBuilder.cards.cardOffer(parent),
+        searchCleared: () => { ports.element<HTMLInputElement>("explorer-search").value = ""; search(); },
       });
+      pagesTree.agents(agentMarks);
       ports.element("explorer-pages").replaceChildren(pagesTree.root);
+      // + New page sits in the head row, beside the search, on the Pages tab.
+      ports.element("explorer-new").prepend(pagesTree.newButton);
+      pagesTree.filter(searchText("pages"));
 
-      if (ports.explorerDropdown?.isOpen()) pagesController.renderTree();
+      if (ports.panels.explorerDropdown?.isOpen()) pagesController.renderTree();
     }).finally(() => { if (pagesTreeMount === pending) pagesTreeMount = undefined; });
     pagesTreeMount = pending;
     return pending;
   }
 
   function mountExplorerTabs() {
-    const explorer = ports.element("explorer");
+    const explorer = ports.element("explorer"), field = ports.element<HTMLInputElement>("explorer-search");
+    field.addEventListener("input", search);
+    // Opened again, the panel starts afresh (mock-up 05 v2): the search empty, before the panel shows.
+    explorer.addEventListener("beforetoggle", (event) => {
+      if ((event as ToggleEvent).newState === "open" && field.value) { field.value = ""; search(); }
+    });
+    // A click, Enter or Space on its button puts the cursor in the search. A hover that opens the panel leaves the focus
+    // where the person is typing, and so does touch, where the keyboard would cover the list.
+    ports.element("explorer-toggle").addEventListener("click", () => {
+      if (explorer.matches(":popover-open") && !matchMedia("(hover: none), (pointer: coarse)").matches) field.focus({ preventScroll: true });
+    });
     explorer.addEventListener("toggle", () => {
       // Closing a popover queues its toggle; session expiry may detach it before dispatch.
       if (!explorer.isConnected) return;
-      if (ports.mediaController.galleryVisible() && pagesController.explorerTab() === "media") void ensureExplorer().then(() => ports.mediaController.ensureGallery()).catch(ports.errorMessage);
+      if (media.mediaController.galleryVisible() && pagesController.explorerTab() === "media") void ensureExplorer().then(() => media.mediaController.ensureGallery()).catch(notices.errorMessage);
     });
     const tabs = { pages: ports.element<HTMLButtonElement>("explorer-tab-pages"), media: ports.element<HTMLButtonElement>("explorer-tab-media"), files: ports.element<HTMLButtonElement>("explorer-tab-files") };
     for (const [name, tab] of Object.entries(tabs) as [ExplorerTab, HTMLButtonElement][]) {
@@ -312,16 +328,39 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
     }
   }
 
-  function paintExplorerTabs(tab: ExplorerTab, native: boolean) {
+  // One search field in the head row for every tab (mock-up 05 v2); Media's own search takes its place there.
+  // Before the tabs are painted (a repository with no site) the explorer is its Files.
+  const searchText = (tab: ExplorerTab) => ((ports.element("explorer").dataset.tab ?? "files") === tab ? ports.element<HTMLInputElement>("explorer-search").value : "");
+  function search() {
+    pagesTree?.filter(searchText("pages"));
+    const files = searchText("files");
+    // Files found load with the explorer's own actions (src/pages-and-files-explorer.ts).
+    if (!files && ports.element("files-found").hidden && !ports.panels.files.querySelector("li[hidden]")) return;
+    // Another workspace drawn while the module loaded has its own explorer: this search no longer writes.
+    const explorer = ports.element("explorer");
+    void loadExplorerModules().then(({ findFiles }) => { if (document.getElementById("explorer") === explorer) findFiles(ports, searchText("files"), fileActions?.attach); }).catch(notices.errorMessage);
+  }
+  // `reset`: another repository, branch or load: the search starts afresh too.
+  function paintExplorerTabs(tab: ExplorerTab, native: boolean, reset = false) {
     ports.element("explorer-tabs").hidden = !native;
-    ports.element("site-settings-toggle").hidden = !native;
+    const settings = document.getElementById("site-settings-toggle");
+    if (settings) settings.hidden = !native;
+    const explorer = ports.element("explorer"), shown = native ? tab : "files";
+    if (explorer.dataset.tab !== shown || reset) {
+      explorer.dataset.tab = shown;
+      const field = ports.element<HTMLInputElement>("explorer-search");
+      field.value = "";
+      field.placeholder = `Search ${shown}`;
+      field.setAttribute("aria-label", field.placeholder);
+      search();
+    }
     for (const name of explorerTabNames) {
       const button = ports.element(`explorer-tab-${name}`);
       const panel = ports.element(`explorer-${name}`);
       button.setAttribute("aria-selected", String(tab === name));
       button.tabIndex = tab === name ? 0 : -1;
       panel.hidden = tab !== name;
-      if (name === "files" && tab === name && ports.explorerDropdown?.isOpen()) filesTreeController.shown();
+      if (name === "files" && tab === name && ports.panels.explorerDropdown?.isOpen()) filesTreeController.shown();
       // Without tabs the files are the whole explorer, not a tab's panel.
       if (native) panel.setAttribute("role", "tabpanel");
       else panel.removeAttribute("role");
@@ -336,8 +375,8 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
 
   // The whole site read for the repository open now: an error message, or nothing.
   async function nativeSiteReadForCreate() {
-    const at = ports.workspaceSession.begin();
-    const problem = await ports.ensureNativeTextIndex();
+    const at = session.begin();
+    const problem = await textIndex.ensureNativeTextIndex();
     if (problem) return problem;
     if (!at.holds() || !ports.runtime.site) return "The repository changed meanwhile. Try again.";
     return pagesController.homeTemplate() === undefined ? NATIVE_HOME_UNREAD : undefined;
@@ -362,58 +401,58 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
   const pagePorts = (): Parameters<typeof createPagesController>[0] => ({
     edits: ports.guardedEdits,
     site: () => ports.runtime.site,
-    routeForPath: ports.nativeRouteForPath,
+    routeForPath: preview.nativeRouteForPath,
     source: path => ports.runtime.source(path),
     files: () => ports.runtime.files(),
     baseFiles: () => ports.runtime.base.files,
-    drafts: () => { const scope = ports.draftScope(); return scope ? draftStore().list(scope) : []; },
-    hasDraftScope: () => Boolean(ports.draftScope()),
-    routeInfo: ports.nativeRouteInfo,
-    titles: ports.nativeTitles,
+    drafts: () => { const scope = session.draftScope(); return scope ? draftStore().list(scope) : []; },
+    hasDraftScope: () => Boolean(session.draftScope()),
+    routeInfo: preview.nativeRouteInfo,
+    titles: preview.nativeTitles,
     siteUrl: () => nativeSiteSettings(ports.runtime.source(NATIVE_CONFIG_PATH)).url,
-    writeMeta: (file, field, value, flush) => ports.writeNativePageMeta(file, field, value, flush),
-    ensureIndex: ports.ensureNativeTextIndex,
+    writeMeta: (file, field, value, flush) => pageBuilder.writeNativePageMeta(file, field, value, flush),
+    ensureIndex: textIndex.ensureNativeTextIndex,
     readRedirects: readNativeRedirects,
     withMovedPageUrls,
     pageLinks: (...args) => fileOps!.pageLinks(...args),
-    cardsLinkingTo: (...args) => ports.cards.cardsLinkingTo(...args),
+    cardsLinkingTo: (...args) => pageBuilder.cards.cardsLinkingTo(...args),
     confirmation: () => confirmDialog,
     picker: () => pagePicker,
     refreshMeta: () => ports.pageStructure?.refreshMeta(),
-    refreshLabel: ports.updateCurrentPageLabel,
+    refreshLabel: view.updateCurrentPageLabel,
     tree: () => pagesTree,
     pagesHidden: () => Boolean(ports.element("explorer-pages").hidden),
     openFile: () => ports.appStore.openFile.value,
-    clearPendingTitles: ports.clearPendingTitles,
+    clearPendingTitles: textIndex.clearPendingTitles,
     tabsMounted: () => Boolean(document.getElementById("explorer-tabs")),
     paintTabs: paintExplorerTabs,
-    resetExplorer: () => { pagesTree?.reset(); ports.mediaController.disposeGallery(); },
-    showMedia: () => { if (ports.explorerDropdown?.isOpen()) void ensureExplorer().then(() => ports.mediaController.ensureGallery()).catch(ports.errorMessage); },
+    resetExplorer: () => { pagesTree?.reset(); media.mediaController.disposeGallery(); },
+    showMedia: () => { if (ports.panels.explorerDropdown?.isOpen()) void ensureExplorer().then(() => media.mediaController.ensureGallery()).catch(notices.errorMessage); },
     siteReadForCreate: nativeSiteReadForCreate,
-    createWithCard: (request) => ports.cards.createWithCard(request),
-    navigationTarget: ports.nativeNavigationTarget,
+    createWithCard: (request) => pageBuilder.cards.createWithCard(request),
+    navigationTarget: pageBuilder.nativeNavigationTarget,
     restoreDeleted: file => undoFileChanges({ restore: [file] }),
-    announce: ports.announce,
+    announce: notices.announce,
     refuse,
-    error: ports.errorMessage,
+    error: notices.errorMessage,
   });
   const pagesController = createPagesState(pagePorts());
 
   // Shared file operations use the same pure source/draft policy as Pages.
   function onBranchHere(path: string) {
-    const scope = ports.draftScope();
+    const scope = session.draftScope();
     return pageOnBranchHere(path, ports.runtime.base.files, scope ? draftStore().list(scope) : []);
   }
   // `_redirects` as it is now: its draft, or the branch's file.
   async function readNativeRedirects(): Promise<string | undefined> {
-    const repo = ports.appStore.repository.value, at = ports.workspaceSession.begin();
-    const scope = ports.draftScope();
+    const repo = ports.appStore.repository.value, at = session.begin();
+    const scope = session.draftScope();
     const draft = scope ? draftStore().get(scope, NATIVE_REDIRECTS_PATH) : undefined;
     if (draft) return draft.deleted ? undefined : draft.content;
     if (!ports.runtime.base.files.includes(NATIVE_REDIRECTS_PATH) || !ports.appStore.repository.value) return undefined;
-    const entry = await ports.findEntry(NATIVE_REDIRECTS_PATH);
+    const entry = await ports.repo.findEntry(NATIVE_REDIRECTS_PATH);
     if (!at.holds() || !repo) throw new Error("The repository changed while reading redirects.");
-    const text = entry ? await ports.readFile(repo.full_name, entry.sha) : undefined;
+    const text = entry ? await ports.repo.readFile(repo.full_name, entry.sha) : undefined;
     if (!at.holds()) throw new Error("The repository changed while reading redirects.");
     if (text !== undefined) ports.runtime.base.sources.set(NATIVE_REDIRECTS_PATH, text);
     return text;
@@ -422,9 +461,9 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
   // A branch file's blob and text, for a draft of an edit to it.
   async function branchText(path: string): Promise<{ sha: string; text: string } | undefined> {
     if (!ports.appStore.repository.value) return undefined;
-    const entry = await ports.findEntry(path);
+    const entry = await ports.repo.findEntry(path);
     if (!entry) return undefined;
-    const text = ports.runtime.base.sources.get(path) ?? await ports.readFile(ports.appStore.repository.value.full_name, entry.sha);
+    const text = ports.runtime.base.sources.get(path) ?? await ports.repo.readFile(ports.appStore.repository.value.full_name, entry.sha);
     return { sha: entry.sha, text };
   }
 
@@ -432,9 +471,9 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
   // again and the trees drawn.
   function discardedNewPages(_paths: string[]) {
     if (!ports.runtime.site) return;
-    ports.refreshNativeRoutes();
+    pageBuilder.refreshNativeRoutes();
     filesTreeController.render();
-    ports.updateAgentContext();
+    view.updateAgentContext();
   }
 
   let createDialog: ReturnType<typeof createCreateDialog> | undefined;
@@ -454,7 +493,7 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
       if (entry.type !== "tree") return fileInTheWay(at);
       let listing = filesTreeController.listings().get(entry.sha);
       if (!listing) {
-        listing = (await ports.api<Directory>("tree", { repo: ports.appStore.repository.value.full_name, sha: entry.sha })).entries;
+        listing = (await ports.repo.api<Directory>("tree", { repo: ports.appStore.repository.value.full_name, sha: entry.sha })).entries;
         filesTreeController.listings().set(entry.sha, listing);
       }
       entries = listing;
@@ -466,7 +505,7 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
   function openCreate(folder: string, opener: HTMLElement) {
     if (!ports.appStore.snapshot.value) return;
     const since = ports.guardedEdits.stamp("repository");
-    void ensureExplorer().then(() => { if (since.holds()) createDialog?.open({ in: folder, kinds: ["file", "folder"], first: "file", opener }); }).catch(ports.errorMessage);
+    void ensureExplorer().then(() => { if (since.holds()) createDialog?.open({ in: folder, kinds: ["file", "folder"], first: "file", opener }); }).catch(notices.errorMessage);
   }
 
   // ---- Deleting, renaming, moving and duplicating files. ----
@@ -488,7 +527,7 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
   function pathNow(path: string, state = treeState()): "file" | "folder" | "deleted" | undefined {
     if (state.deleted.has(path)) return "deleted";
     if (state.drafted.includes(path)) return "file";
-    const entry = ports.entryAt(path);
+    const entry = ports.repo.entryAt(path);
     if (entry?.type === "blob" || entry?.type === "commit" || ports.runtime.base.files.includes(path)) return "file";
     const prefix = `${path}/`;
     if (state.drafted.some((file) => file.startsWith(prefix))) return "folder";
@@ -501,18 +540,21 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
   }
 
   const filePorts = (): Parameters<typeof createLazyFileOperationsController>[0] => ({
-    edits: ports.guardedEdits, draftScope: ports.draftScope,
+    edits: ports.guardedEdits, draftScope: session.draftScope,
     engaged: () => ports.runtime.engaged, repository: () => ports.appStore.repository.value,
-    parentOf, treeState, pathNow, branchFilesUnder, findEntry: ports.findEntry, draftStore,
-    baseSource: path => ports.runtime.base.sources.get(path), readFiles: ports.readFiles, readFile: ports.readFile,
+    parentOf, treeState, pathNow, branchFilesUnder, findEntry: ports.repo.findEntry, draftStore,
+    baseSource: path => ports.runtime.base.sources.get(path), readFiles: ports.repo.readFiles, readFile: ports.repo.readFile,
     nativeFiles: scope => ports.runtime.files(scope),
-    ensureNativeTextIndex: ports.ensureNativeTextIndex, branchPathProblem,
-    readMediaText: ports.readMediaText, origins: ports.mediaOrigins,
+    ensureNativeTextIndex: textIndex.ensureNativeTextIndex, branchPathProblem,
+    readMediaText: media.readMediaText, origins: media.mediaOrigins,
     onBranchHere, withMovedPageUrls, readNativeRedirects, confirmDialog: () => confirmDialog,
     undoFileChanges,
     duplicateFile: (scope, file, to) => duplicateFile(draftStore(), scope, file, to),
-    afterFileChanges, announce: ports.announce, refuse, errorMessage: ports.errorMessage, requestAnimationFrame: callback => { requestAnimationFrame(callback); },
-    openFolder: path => filesTreeController.openFolder(path), fileRow: path => filesTreeController.row(path), renderFileTree: () => filesTreeController.render(),
+    afterFileChanges, announce: notices.announce, refuse, errorMessage: notices.errorMessage, requestAnimationFrame: callback => { requestAnimationFrame(callback); },
+    openFolder: path => filesTreeController.openFolder(path), fileRow: path => filesTreeController.row(path), revealFile: path => filesTreeController.reveal([path]),
+    rowsBeside: path => rows?.rowsBeside(ports, filesTree, path) ?? [], focusFiles: () => rows?.focusFiles(ports),
+    filesSearch: () => ports.element<HTMLInputElement>("explorer-search").value,
+    renderFileTree: () => filesTreeController.render(),
     filesTabOpen: () => filesTreeController.visible(),
   });
   // Files checks and actions load with the explorer, Pages actions or an agent's file command.
@@ -532,21 +574,21 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
     for (const part of folder.split("/")) {
       entry = entries.find((item) => item.path === part);
       if (!entry || entry.type !== "tree") return [];
-      entries = (await ports.api<Directory>("tree", { repo: ports.appStore.repository.value.full_name, sha: entry.sha })).entries;
+      entries = (await ports.repo.api<Directory>("tree", { repo: ports.appStore.repository.value.full_name, sha: entry.sha })).entries;
     }
     if (!entry) return [];
-    const listed = await ports.api<Directory>("tree", { repo: ports.appStore.repository.value.full_name, sha: entry.sha, recursive: "1" });
+    const listed = await ports.repo.api<Directory>("tree", { repo: ports.appStore.repository.value.full_name, sha: entry.sha, recursive: "1" });
     return listed.entries.filter((item) => item.type !== "tree").map((item) => ({ ...item, path: `${folder}/${item.path}` }));
   }
 
   // Closes what shows the files among `paths` (the editor, the style pane) and
   // forgets the models kept for them. Returns the open file when it is one.
   function releaseFiles(paths: Set<string>) {
-    const scope = ports.draftScope();
+    const scope = session.draftScope();
     const open = ports.appStore.openFile.value && paths.has(ports.appStore.openFile.value) ? ports.appStore.openFile.value : undefined;
     if (open) {
-      ports.fileGeneration++;
-      ports.setCurrentPage();
+      view.fileGeneration++;
+      view.setCurrentPage();
     }
     const pane = ports.linkedStyles.secondaryPath();
     if (pane && paths.has(pane)) ports.linkedStyles.unlink();
@@ -565,7 +607,7 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
   let nativeResyncDone: Promise<void> | undefined;
   function resyncNativeSite(): boolean {
     if (nativeResyncing) return true;
-    const scope = ports.draftScope();
+    const scope = session.draftScope();
     if (!scope || !ports.appStore.snapshot.value) return false;
     const home = draftStore().get(scope, NATIVE_HOME_PAGE);
     const drafted = isNewDraft(home);
@@ -576,7 +618,7 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
     nativeResyncDone = new Promise<void>((resolve) => {
       queueMicrotask(() => {
         // Nothing is reopened when the home page went away; else the open file is.
-        void ports.loadSnapshot(wanted ? undefined : "").finally(() => { nativeResyncing = false; nativeResyncDone = undefined; resolve(); });
+        void view.loadSnapshot(wanted ? undefined : "").finally(() => { nativeResyncing = false; nativeResyncDone = undefined; resolve(); });
       });
     });
     return true;
@@ -590,28 +632,28 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
       // Component stylesheets are found again where their components now are.
       ports.runtime.state.componentStyles.clear();
       ports.runtime.state.missingComponentStyles.clear();
-      ports.refreshNativeRoutes();
+      pageBuilder.refreshNativeRoutes();
       void ports.loadNativeComponentStyles(Object.keys(ports.runtime.site.components));
     }
     filesTreeController.render();
-    ports.updateAgentContext();
-    ports.updateCurrentPageLabel();
+    view.updateAgentContext();
+    view.updateCurrentPageLabel();
     resyncNativeSite();
-    ports.mediaController.requestGalleryRefresh();
+    media.mediaController.requestGalleryRefresh();
   }
 
   // Opens `path` after an operation, or the home page (else the folder summary)
   // when it is gone. `keepExplorer`: the explorer stays open (true) or closes
   // (false); by default a new file keeps it open and a branch file closes it.
   async function openAfter(path: string | undefined, keepExplorer?: boolean, quietStatus = false) {
-    const at = ports.workspaceSession.begin();
-    const scope = ports.draftScope();
+    const at = session.begin();
+    const scope = session.draftScope();
     const draft = path && scope ? draftStore().get(scope, path) : undefined;
     const keep = { keepExplorer: keepExplorer ?? false, quietStatus };
-    if (draft && isNewDraft(draft)) await ports.openNewDraft(draft, { keepExplorer: keepExplorer ?? true });
-    else if (path && !draft?.deleted) await ports.restoreFile(path, at, keep);
-    else if (ports.runtime.site?.routes["/"]) await ports.restoreFile(ports.runtime.site.routes["/"], at, keep);
-    else if (ports.appStore.snapshot.value) ports.showDirectory(ports.appStore.snapshot.value);
+    if (draft && isNewDraft(draft)) await view.openNewDraft(draft, { keepExplorer: keepExplorer ?? true });
+    else if (path && !draft?.deleted) await view.restoreFile(path, at, keep);
+    else if (ports.runtime.site?.routes["/"]) await view.restoreFile(ports.runtime.site.routes["/"], at, keep);
+    else if (ports.appStore.snapshot.value) view.showDirectory(ports.appStore.snapshot.value);
   }
 
   /**
@@ -619,7 +661,7 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
    * Save panel's Restore and Move back, Discard changes on a renamed file).
    */
   function undoFileChanges(what: { restore?: string[]; moveBack?: string[] }) {
-    const scope = ports.draftScope();
+    const scope = session.draftScope();
     if (!scope) return;
     const store = draftStore();
     const involved = new Set<string>();
@@ -645,32 +687,46 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
       if (result.from) reversed.push({ from: result.from, to: result.path });
     }
     afterFileChanges();
+    // The files back are in view (a person's Restore or Move back), even where a Files search would leave them out.
+    filesTreeController.reveal(done);
     const back = opened && (reversed.find((move) => move.from === opened)?.to ?? opened);
     if (back) void openAfter(back);
-    ports.announce(done.length === 1 ? (reversed.length ? `Moved ${reversed[0].from} back to ${reversed[0].to}.` : `Restored ${done[0]}.`) : `Restored ${done.length} files.`);
+    notices.announce(done.length === 1 ? (reversed.length ? `Moved ${reversed[0].from} back to ${reversed[0].to}.` : `Restored ${done[0]}.`) : `Restored ${done.length} files.`);
   }
 
   // A change's Restore (a deletion), Move back (a rename) or Discard (an edit, a new file) in the Save panel.
   async function discardFileChange(change: FileChange) {
-    if (change.kind === "A" && change.drafts[0]?.upload) await ports.discardUpload(change.path);
+    if (change.kind === "A" && change.drafts[0]?.upload) await media.discardUpload(change.path);
     else if (change.kind === "D") undoFileChanges({ restore: [change.path] });
     else if (change.kind === "R") undoFileChanges({ moveBack: [change.path] });
-    else if (savePublish.discard([change.path])) ports.announce(`Discarded the changes to ${change.path}.`);
+    else if (savePublish.discard([change.path])) notices.announce(`Discarded the changes to ${change.path}.`);
   }
 
+  function adopt(result: Snapshot) {
+    ports.appStore.snapshot.value = result;
+    ports.repositoryIndex.seed(ports.appStore.repository.value!, result);
+  }
+  function showSaved(commit: string) {
+    view.updateAgentContext();
+    ports.element("revision").textContent = commit.slice(0, 7);
+    ports.element("revision").title = commit;
+    filesTreeController.render();
+    if (ports.runtime.engaged && ports.runtime.site) textIndex.startNativeTextIndex(ports.appStore.repository.value!, ports.runtime.site, session.draftScope(), session.begin(), ports.runtime.state.request);
+  }
   const savePublish = createSavePublishController({
     stamp: () => ports.guardedEdits.stamp("repository"),
     snapshot: () => ports.appStore.snapshot.value,
-    scope: ports.draftScope, drafts: draftStore, api: ports.api, findEntry: ports.findEntry, changed: afterFileChanges, release: releaseFiles, openAfter, announce: ports.announce, status: ports.status,
-    fail: ports.errorMessage, fallback: ports.nativeFallbackPage, resync: resyncNativeSite,
+    scope: session.draftScope, drafts: draftStore, api: ports.repo.api, findEntry: ports.repo.findEntry, changed: afterFileChanges, release: releaseFiles, openAfter, announce: notices.announce, status: notices.status,
+    fail: notices.errorMessage, fallback: preview.nativeFallbackPage, resync: resyncNativeSite,
     onWake: (check) => { document.addEventListener("visibilitychange", check); addEventListener("focus", check); return () => { document.removeEventListener("visibilitychange", check); removeEventListener("focus", check); }; },
     visible: () => document.visibilityState === "visible",
-    reload: () => ports.loadSnapshot(),
+    reload: () => view.loadSnapshot(),
+    foldIn: (commit, live) => import("./outside-merge").then(module => module.foldIn(ports, { adopt, showSaved, seeHead: savePublish.seeHead, drafts: draftStore }, commit, live)),
     forget: (scope, path) => ports.editorModule?.forgetDraftModel(scope, path),
     redraw: () => {
       ports.editorModule?.refreshDrafts();
       filesTreeController.render();
-      if (ports.runtime.site) ports.updateNativePreviewSources();
+      if (ports.runtime.site) preview.updateNativePreviewSources();
     },
     saved: (scope, result, submitted, shown) => {
       if (shown) ports.runtime.adoptSaved(scope, result, submitted);
@@ -678,32 +734,25 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
       // Saved uploads are GitHub's now; this browser lets their bytes go.
       void sweepUploads(uploadBytes(), scope, draftStore().list(scope)).catch(() => undefined);
       if (ports.runtime.engaged && !result.unchanged)
-        ports.siteActions?.track({ repo: scope.repo, commit: result.commit, url: result.url },
-          () => holdsDraftScope(ports.workspaceSession.current().scope, scope));
+        ports.panels.siteActions?.track({ repo: scope.repo, commit: result.commit, url: result.url },
+          () => holdsDraftScope(session.current().scope, scope));
     },
-    adopt: (result) => {
-      ports.appStore.snapshot.value = result;
-      ports.repositoryIndex.seed(ports.appStore.repository.value!, result);
-    },
-    showSaved: (commit) => {
-      ports.updateAgentContext();
-      ports.element("revision").textContent = commit.slice(0, 7);
-      ports.element("revision").title = commit;
-      filesTreeController.render();
-      if (ports.runtime.engaged && ports.runtime.site) ports.startNativeTextIndex(ports.appStore.repository.value!, ports.runtime.site, ports.draftScope(), ports.workspaceSession.begin(), ports.runtime.state.request);
-    },
+    adopt,
+    showSaved,
     change: (path) => treeState().changes.get(path),
     openFile: () => ports.appStore.openFile.value,
     secondary: () => ports.linkedStyles.secondaryPath(),
     drop: (scope, path) => Boolean(ports.editorModule?.dropDraft(scope, path)),
+    // Loaded on use: the names are only needed when a draft goes, never for the first paint.
+    forgetAuthors: (scope, path) => void import("./save-authors").then(module => module.saveAuthors().forget(draftKey(scope, path))).catch(() => undefined),
     clearHistory: () => ports.editorModule?.clearHistory(),
     reopen: (opened, back, styled) => {
-      if (ports.nativeModeActive()) ports.updateNativePreviewSources();
+      if (preview.nativeModeActive()) preview.updateNativePreviewSources();
       const page = ports.appStore.openFile.value;
       if (opened) void openAfter(back);
-      else if (styled && page && ports.nativeModeActive()) {
+      else if (styled && page && preview.nativeModeActive()) {
         // The open page stays; its stylesheet opens again as GitHub has it.
-        if (ports.nativeComponentTagForPath(page)) void ports.linkedStyles.openComponentLinkedStyle(page);
+        if (preview.nativeComponentTagForPath(page)) void ports.linkedStyles.openComponentLinkedStyle(page);
         else void ports.linkedStyles.openDefaultLinkedStyle(page);
       }
     },
@@ -728,11 +777,11 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
     pagesTreeMount = undefined;
     mountExplorerTabs();
     ports.element("explorer").addEventListener("toggle", () => {
-      if (ports.explorerDropdown?.isOpen()) {
+      if (ports.panels.explorerDropdown?.isOpen()) {
         void ensureExplorer().then(() => {
           pagesController.renderTree();
           if (filesTreeController.visible()) filesTreeController.shown();
-        }).catch(ports.errorMessage);
+        }).catch(notices.errorMessage);
       } else {
         pagesTree?.reset();
         fileActions?.close();
@@ -746,6 +795,11 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
     get pageActions() { return pageActions; },
     get pagesTree() { return pagesTree; },
     get fileOps() { return fileOps; },
+    /** The agents at work (ticket am-11): their dots on other pages' rows. */
+    agents(marks: readonly AgentMark[]) {
+      agentMarks = marks;
+      pagesTree?.agents(marks);
+    },
     get nativeResyncDone() { return nativeResyncDone; },
     loadPagesActions, loadFileOps, pagePorts, filePorts, pagesController, savePublish, filesTreeController,
     mountExplorer, ensureExplorer, openCreate, treeState, pathNow, nativePathExists, nativeSiteReadForCreate,

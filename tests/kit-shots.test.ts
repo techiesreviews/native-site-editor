@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { chromium } from "@playwright/test";
 import { frameStrip, runStep } from "../scripts/agents/shots/steps";
 import { contactHtml, contactSheets, initialEncoding, expandMatrix, failShot, makeIndex, nextEncoding, parseArgs, parseStep, parseSteps, screens, type Encoding, type Shot } from "../scripts/agents/shots/core";
+import { kitEnv } from "./support/kit-env.ts";
 
 test("steps parse every grammar form and name unknown instructions", () => {
   assert.deepEqual(parseStep('click "Filter"'), { kind: "click", name: "Filter" });
@@ -23,7 +24,10 @@ test("steps parse every grammar form and name unknown instructions", () => {
   assert.deepEqual(parseStep('drag "Card" to "Drop zone" edge top'), { kind: "drag", name: "Card", target: "Drop zone", edge: "top" });
   assert.deepEqual(parseStep("record upload-1 800"), { kind: "record", name: "upload-1", ms: 800 });
   assert.deepEqual(parseStep('expect visible "1 selected"'), { kind: "expect", text: "1 selected" });
-  for (const source of ["explode logo", "hover nth 0 tile", "scroll sideways", "wait 300", 'drag "a" to "b" edge middle', "record ../x 800", "record flicker 50", "record flicker 10000", "expect visible Filter"]) assert.throws(() => parseStep(source), { message: `Unknown step: ${source}` });
+  assert.deepEqual(parseStep('click exactly "More"'), { kind: "click", name: "More", exact: true });
+  assert.deepEqual(parseStep('on phone click exactly "Menu"'), { kind: "click", name: "Menu", exact: true, only: "phone" });
+  assert.deepEqual(parseStep('on wide click "repository actions"'), { kind: "click", name: "repository actions", only: "wide" });
+  for (const source of ["on tablet press Tab", "on phone explode logo", "on phone on wide press Tab", "explode logo", "hover nth 0 tile", "scroll sideways", "wait 300", 'drag "a" to "b" edge middle', "record ../x 800", "record flicker 50", "record flicker 10000", "expect visible Filter"]) assert.throws(() => parseStep(source), { message: `Unknown step: ${source}` });
 });
 
 test("JSON and documented YAML subset yield the same validated scenario", () => {
@@ -39,7 +43,8 @@ test("JSON and documented YAML subset yield the same validated scenario", () => 
 
 test("screen flags and default matrix expand predictably", () => {
   const options = parseArgs(["editor", "media-gallery"]);
-  assert.equal(screens.length, 13);
+  assert.equal(screens.length, 15);
+  assert.equal(screens.at(-1), "catalogue");
   assert.deepEqual(expandMatrix(options.widths, options.themes), [
     { width: 390, theme: "light" }, { width: 390, theme: "dark" },
     { width: 768, theme: "light" }, { width: 768, theme: "dark" },
@@ -116,7 +121,7 @@ test("index retains dimensions, files, sizes, failed attempts and layout finding
 });
 
 test("kit shots help and invalid arguments finish without starting a server", () => {
-  const run = (args: string[]) => spawnSync("scripts/agents/kit", ["shots", ...args], { encoding: "utf8", timeout: 15_000 });
+  const run = (args: string[]) => spawnSync("scripts/agents/kit", ["shots", ...args], { env: kitEnv(), encoding: "utf8", timeout: 15_000 });
   const help = run(["--help"]);
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /No screen: list screens and fail/);
@@ -135,9 +140,12 @@ test("kit shots help and invalid arguments finish without starting a server", ()
 });
 
 
+// The geometry cases use 13 screens, whichever the kit lists.
+const thirteen = screens.slice(0, 13);
+
 test("contact geometry preserves readable tiles and splits 1, 13 and 39 shots only by whole rows", () => {
   for (const count of [1, 13, 39]) {
-    const shots = count === 1 ? [shot()] : screens.flatMap(screen => (count === 13 ? [390] : [390, 768, 1280]).map(width => ({ ...shot(), screen, width })));
+    const shots = count === 1 ? [shot()] : thirteen.flatMap(screen => (count === 13 ? [390] : [390, 768, 1280]).map(width => ({ ...shot(), screen, width })));
     const sheets = contactSheets(shots);
     assert.equal(sheets.length, count === 1 ? 1 : 7);
     assert.deepEqual(sheets.map(sheet => sheet.path), count === 1 ? ["contact.webp"] : Array.from({ length: 7 }, (_, i) => `contact-${i + 1}.webp`));
@@ -164,12 +172,12 @@ test("contact geometry preserves readable tiles and splits 1, 13 and 39 shots on
 });
 
 test("wide screen matrices wrap whole rows, preserve pairs and prefer source PNGs", () => {
-  const shots = screens.flatMap(screen => [390, 768, 1280].flatMap(width => ["light", "dark"].map(theme => ({ ...shot(), screen, width, theme } satisfies Shot))));
+  const shots = thirteen.flatMap(screen => [390, 768, 1280].flatMap(width => ["light", "dark"].map(theme => ({ ...shot(), screen, width, theme } satisfies Shot))));
   const sheets = contactSheets(shots);
   assert.equal(sheets.length, 13, "six tiles need two rows per sheet");
   assert.ok(sheets.every(sheet => sheet.rows.length === 2 && sheet.width <= 1600 && sheet.height <= 2400));
   assert.equal(sheets.flatMap(sheet => sheet.rows.flatMap(row => row.tiles)).length, 78);
-  const pairs = contactSheets(screens.flatMap(screen => [390, 768, 1280].flatMap(width => ["after", "before"].map(name => ({ ...shot(name), screen, width })))));
+  const pairs = contactSheets(thirteen.flatMap(screen => [390, 768, 1280].flatMap(width => ["after", "before"].map(name => ({ ...shot(name), screen, width })))));
   for (const sheet of pairs) for (const row of sheet.rows) {
     assert.equal(row.paired, true);
     assert.deepEqual(row.tiles.map(tile => tile.shot.name), ["before", "after"]);
@@ -219,7 +227,7 @@ console.log("capture diagnostic");
   await mkdir(join(root, "scripts/agents/shots/features"), { recursive: true });
   await writeFile(join(root, "scripts/agents/shots/features/F-media-01.json"), JSON.stringify({ screen: "media-gallery", steps: ["record flicker 800"] }));
   const feature = spawnSync(process.execPath, ["--import", "tsx", resolve("scripts/agents/shots/cli.ts"), "--steps", join(root, "scripts/agents/shots/features/F-media-01.json"), "--width", "1280", "--theme", "light", "--out", join(root, "out-feature")], {
-    env: { ...process.env, KIT_ROOT: root, KIT_MAIN_ROOT: root, ASE_NATIVE_SAVE_FIXTURE: join(root, "fixture"), TEST_CAPTURE: capture, TEST_SHOTS_CORE: pathToFileURL(resolve("scripts/agents/shots/core.ts")).href }, encoding: "utf8", timeout: 15_000,
+    env: { ...kitEnv(), KIT_ROOT: root, KIT_MAIN_ROOT: root, ASE_NATIVE_SAVE_FIXTURE: join(root, "fixture"), TEST_CAPTURE: capture, TEST_SHOTS_CORE: pathToFileURL(resolve("scripts/agents/shots/core.ts")).href }, encoding: "utf8", timeout: 15_000,
   });
   assert.equal(feature.status, 0, feature.stderr);
   assert.match(feature.stdout, /RESULT: ok shots/);
@@ -227,14 +235,15 @@ console.log("capture diagnostic");
     const out = join(root, `out-${many}-${files}`);
     const args = [...(many ? screens : ["editor"]), "--width", "390,768,1280", "--theme", "light", "--out", out, ...(files ? ["--files"] : [])];
     const result = spawnSync(process.execPath, ["--import", "tsx", resolve("scripts/agents/shots/cli.ts"), ...args], {
-      env: { ...process.env, KIT_ROOT: root, KIT_MAIN_ROOT: root, ASE_NATIVE_SAVE_FIXTURE: join(root, "fixture"), TEST_CAPTURE: capture, TEST_SHOTS_CORE: pathToFileURL(resolve("scripts/agents/shots/core.ts")).href }, encoding: "utf8", timeout: 15_000,
+      env: { ...kitEnv(), KIT_ROOT: root, KIT_MAIN_ROOT: root, ASE_NATIVE_SAVE_FIXTURE: join(root, "fixture"), TEST_CAPTURE: capture, TEST_SHOTS_CORE: pathToFileURL(resolve("scripts/agents/shots/core.ts")).href }, encoding: "utf8", timeout: 15_000,
     });
     assert.equal(result.status, 0, result.stderr);
     const lines = result.stdout.trim().split("\n");
-    const count = many ? 7 : 1;
+    // Two screens' rows (three widths each) per contact sheet.
+    const count = many ? Math.ceil(screens.length / 2) : 1;
     const contacts = Array.from({ length: count }, (_, i) => join(out, many ? `contact-${i + 1}.webp` : "contact.webp"));
     assert.deepEqual(lines.slice(0, count), contacts.map(path => `contact: ${path}`));
-    assert.ok(lines.at(-1)?.includes(`contact ${contacts[0]}${many ? " +6 more" : ""}`));
+    assert.ok(lines.at(-1)?.includes(`contact ${contacts[0]}${many ? ` +${count - 1} more` : ""}`));
     assert.match(result.stderr, /capture diagnostic/);
     assert.doesNotMatch(result.stdout, /capture diagnostic/);
     const index = JSON.parse(await readFile(join(out, "index.json"), "utf8"));
@@ -250,7 +259,7 @@ console.log("capture diagnostic");
   }
 });
 
-test("drag, record and expect steps act like a user in Chromium", async t => {
+test("drag, record, expect and layout steps act like a user in Chromium", async t => {
   const temporary = await mkdtemp(join(tmpdir(), "kit-shots-steps-"));
   t.after(() => rm(temporary, { recursive: true, force: true }));
   const browser = await chromium.launch({ headless: true, env: { ...process.env, TMPDIR: temporary, TMP: temporary, TEMP: temporary } });
@@ -296,4 +305,16 @@ test("drag, record and expect steps act like a user in Chromium", async t => {
   await runStep(page, 'expect visible "Here"');
   await assert.rejects(runStep(page, 'expect visible "Nowhere"'), { message: 'expect visible "Nowhere" failed: nothing visible says "Nowhere"' });
   await assert.rejects(runStep(page, 'drag "Nowhere" to "Here"'), { message: 'drag failed: nothing visible named "Nowhere"' });
+
+  // "exactly" skips longer names; "on phone" and "on wide" follow the editor's 650 px phone layout.
+  await page.setContent(`<button onclick="window.pressed=(window.pressed||'')+'publish,'">More publish actions</button><button onclick="window.pressed=(window.pressed||'')+'more,'">More</button>`);
+  await assert.rejects(runStep(page, 'click "More"'), /strict mode violation/);
+  await runStep(page, 'click exactly "More"');
+  await page.setViewportSize({ width: 650, height: 400 });
+  await runStep(page, 'on wide click exactly "More publish actions"');
+  await runStep(page, 'on phone click exactly "More"');
+  await page.setViewportSize({ width: 651, height: 400 });
+  await runStep(page, 'on phone click exactly "More publish actions"');
+  await runStep(page, 'on wide click exactly "More"');
+  assert.equal(await page.evaluate(() => Reflect.get(window, "pressed")), "more,more,more,");
 });

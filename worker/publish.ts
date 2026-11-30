@@ -2,12 +2,14 @@ import type {
   PublishRequest,
   PublishResult,
   Repository,
+  SaveAuthor,
   TreeEntry,
 } from "../shared/types";
 import { EMPTY_COMMIT } from "../shared/types";
 import { GitHub, HttpError } from "./github";
 import { base64Bytes } from "./blobs";
 import { touchesGithubConfig } from "../shared/protected-paths";
+import { liveCopyLines, validLiveCopies } from "../shared/live-copy";
 
 const encoder = new TextEncoder();
 const validSha = (value: unknown): value is string =>
@@ -17,8 +19,6 @@ export const MAX_PUBLISH_FILES = 2000;
 /** Text one commit may carry, per file and in all; beyond what browser drafts can hold. */
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_BATCH_BYTES = 24 * 1024 * 1024;
-/** The publish request, unpacked: the files' text and their JSON around it. */
-export const MAX_PUBLISH_REQUEST_BYTES = 32 * 1024 * 1024;
 /** One git/trees request stays small; a larger commit's tree is built in steps. */
 const TREE_STEP_ENTRIES = 200;
 const TREE_STEP_BYTES = 4 * 1024 * 1024;
@@ -88,12 +88,39 @@ export function validatePublish(value: unknown): PublishRequest {
   }
   for (const flag of [data.allowGithubConfig, data.allowWorkflows])
     if (flag !== undefined && typeof flag !== "boolean") throw new HttpError(400, "Invalid request.");
+  if (data.authors !== undefined && (!Array.isArray(data.authors) || data.authors.length > MAX_AUTHORS || !data.authors.every(validAuthor)))
+    throw new HttpError(400, "Invalid request.");
+  if (data.liveCopies !== undefined && !validLiveCopies(data.liveCopies)) throw new HttpError(400, "Invalid request.");
   const workflows = [
     ...new Set(data.files.flatMap((file) => [file.path, ...(file.movedFrom ? [file.movedFrom] : [])]).filter(touchesGithubConfig)),
   ];
   if (workflows.length && !confirmedGithubConfig(data))
     throw new HttpError(403, githubConfigMessage(workflows));
   return data as PublishRequest;
+}
+
+/** Authors one commit names (ticket am-26): a room of a few people and their agents stays well inside it. */
+const MAX_AUTHORS = 50;
+/** A name on one line of the commit message: no line breaks (Unicode ones too) or control characters, at most 80 characters. */
+const validName = (name: unknown) => typeof name === "string" && name.trim().length > 0 && [...name].length <= 80 && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(name);
+const validAuthor = (value: unknown) => {
+  const author = value as Partial<SaveAuthor> | null;
+  return !!author && typeof author === "object" && validName(author.name)
+    && (author.email === undefined || (typeof author.email === "string" && author.email.length <= 254 && /^[^\s<>@]+@[^\s<>@]+$/.test(author.email)))
+    && (author.agent === undefined || author.agent === true);
+};
+
+/**
+ * The commit message (ADR 0003 decision 6): what it does, then everyone else whose changes it carries. Those with an
+ * address go in `Co-authored-by` lines, which GitHub shows as co-authors; the rest are named in the message, agents
+ * marked as such. A save from a live room names the room's copy in a `Live-Copy` line (shared/live-copy.ts), after them.
+ */
+export function commitMessage(summary: string, authors: readonly SaveAuthor[] = [], copies: readonly string[] = []): string {
+  const named = authors.filter((author) => !author.email).map((author) => `${author.name.trim()}${author.agent ? " (agent)" : ""}`);
+  const trailers = authors.filter((author) => author.email).map((author) => `Co-authored-by: ${author.name.trim()} <${author.email}>`);
+  const list = named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : named[0];
+  const lines = [...trailers, ...liveCopyLines(copies)];
+  return [summary, ...(list ? [`Changes by ${list}.`] : []), ...(lines.length ? [lines.join("\n")] : [])].join("\n\n");
 }
 
 /** The user confirmed a save that changes `.github` (`allowGithubConfig`; `allowWorkflows` is the older name). */
@@ -341,7 +368,7 @@ export async function publish(
       `${base}/git/commits`,
       "POST",
       {
-        message: `${commitSummary(data.files, changes)} with Native Site Editor`,
+        message: commitMessage(`${commitSummary(data.files, changes)} with Native Site Editor`, data.authors, data.liveCopies),
         tree,
         parents: [head],
       },
@@ -384,7 +411,7 @@ async function startRepository(github: GitHub, repo: Repository, data: PublishRe
     `${github.base(repo)}/contents/${file.path.split("/").map(encodeURIComponent).join("/")}`,
     "PUT",
     {
-      message: `Add ${file.path} with Native Site Editor`,
+      message: commitMessage(`Add ${file.path} with Native Site Editor`, data.authors, data.liveCopies),
       content: base64Bytes(encoder.encode(file.content)),
       // An empty repository's first commit makes its default branch.
       ...(data.branch !== repo.default_branch ? { branch: data.branch } : {}),

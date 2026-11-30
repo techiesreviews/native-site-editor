@@ -561,3 +561,106 @@ test("a commit touching hundreds of folders reads the tree once, so it stays wit
     (error: HttpError) => error.status === 409 && /agent\.txt\. Its parent is not a directory/.test(error.message),
   );
 });
+
+test("two authors' changes saved by one person become one commit naming both", async () => {
+  const { github, calls } = fixture();
+  const result = await publish(github, repo, { branch: "main", files, authors: [{ name: "anna" }, { name: "Claude Code", agent: true }] });
+  const commits = calls.filter((call) => call.method === "POST" && call.path.endsWith("/git/commits"));
+  assert.equal(commits.length, 1, "one commit");
+  assert.equal(result.commit, next);
+  assert.equal(commits[0].body.message, "Update about/index.html with Native Site Editor\n\nChanges by anna and Claude Code (agent).");
+});
+
+test("authors with an address go in Co-authored-by lines; bad authors are refused", async () => {
+  const { commitMessage } = await import("../worker/publish.ts");
+  assert.equal(commitMessage("Update a"), "Update a");
+  assert.equal(
+    commitMessage("Update a", [{ name: "Anna", email: "anna@example.com" }, { name: "Sam" }, { name: "Bot", agent: true }, { name: "Codex", email: "codex@example.com", agent: true }]),
+    "Update a\n\nChanges by Sam and Bot (agent).\n\nCo-authored-by: Anna <anna@example.com>\nCo-authored-by: Codex <codex@example.com>",
+  );
+  for (const authors of [
+    "anna",
+    [{ name: "line\nbreak" }],
+    [{ name: "line\u2028separator" }],
+    [{ name: "next\u0085line" }],
+    [{ name: " " }],
+    [{ name: "x".repeat(81) }],
+    [{ name: "Anna", email: "not an address" }],
+    [{ name: "Anna", email: "a@b>\nCo-authored-by: x <y@z>" }],
+    [{ name: "Anna", agent: false }],
+    Array.from({ length: 51 }, (_, index) => ({ name: `p${index}` })),
+  ])
+    assert.throws(() => validatePublish({ branch: "main", files, authors }), (error: HttpError) => error.status === 400);
+  assert.equal(validatePublish({ branch: "main", files, authors: [{ name: "Anna" }] }).authors?.length, 1);
+});
+
+test("a save from a live room names the room's copy in a Live-Copy line; bad copies are refused (ticket am-59)", async () => {
+  const { commitMessage } = await import("../worker/publish.ts");
+  const { liveCopiesOf } = await import("../shared/live-copy.ts");
+  const copy = "ab".repeat(20), files = [{ path: "a.html", baseSha: null, content: "a" }];
+  const message = commitMessage("Update a", [{ name: "Anna", email: "anna@example.com" }], [copy, copy]);
+  assert.equal(message, `Update a\n\nCo-authored-by: Anna <anna@example.com>\nLive-Copy: ${copy}`);
+  assert.equal(commitMessage("Update a", [], [copy]), `Update a\n\nLive-Copy: ${copy}`);
+  // GitHub's history reads the copy back from the message.
+  assert.deepEqual(liveCopiesOf(message), [copy]);
+  assert.deepEqual(liveCopiesOf(`Update a\n\nLive-Copy: ${copy.toUpperCase()}\nLive-Copy: abc`), []);
+  for (const liveCopies of ["ab".repeat(20), ["AB".repeat(20)], ["ab".repeat(19)], [`${"ab".repeat(20)}\nLive-Copy: x`], Array.from({ length: 51 }, () => copy)])
+    assert.throws(() => validatePublish({ branch: "main", files, liveCopies }), (error: HttpError) => error.status === 400);
+  assert.deepEqual(validatePublish({ branch: "main", files, liveCopies: [copy] }).liveCopies, [copy]);
+});
+
+test("a Live-Copy line carries the save's record after the copy id; GitHub's history reads it back, and a bad one is refused (TOOLS-216)", async () => {
+  const { commitMessage } = await import("../worker/publish.ts");
+  const { liveCopiesOf, MAX_READ_LIVE_RECORD } = await import("../shared/live-copy.ts");
+  const copy = "cd".repeat(20), entry = `${copy} AAEC_-xyz09`, files = [{ path: "a.html", baseSha: null, content: "a" }];
+  const message = commitMessage("Update a", [], [entry]);
+  assert.equal(message, `Update a\n\nLive-Copy: ${entry}`);
+  assert.deepEqual(liveCopiesOf(message), [entry]);
+  // One entry per copy (the first line naming it), and a line whose record is not base64url names nothing.
+  assert.deepEqual(liveCopiesOf(`Update a\n\nLive-Copy: ${entry}\nLive-Copy: ${copy} QUJD`), [entry]);
+  assert.deepEqual(liveCopiesOf(`Update a\n\nLive-Copy: ${copy} not+base64`), []);
+  assert.deepEqual(validatePublish({ branch: "main", files, liveCopies: [entry] }).liveCopies, [entry]);
+  for (const liveCopies of [[`${copy} `], [`${copy} a b`], [`${copy} ${"A".repeat(MAX_READ_LIVE_RECORD + 1)}`], [`${copy} a+b`]])
+    assert.throws(() => validatePublish({ branch: "main", files, liveCopies }), (error: HttpError) => error.status === 400);
+});
+
+test("a commit's save records stay within one budget, so a page of GitHub's history stays readable (TOOLS-224)", async () => {
+  const { commitMessage } = await import("../worker/publish.ts");
+  const { liveCopiesOf, MAX_LIVE_COPIES, MAX_LIVE_RECORD, MAX_LIVE_RECORDS } = await import("../shared/live-copy.ts");
+  const files = [{ path: "a.html", baseSha: null, content: "a" }];
+  // A save of many pages typed on together, each with the longest record a line may carry.
+  const entries = Array.from({ length: MAX_LIVE_COPIES }, (_, index) => `${index.toString(16).padStart(40, "0")} ${"A".repeat(MAX_LIVE_RECORD)}`);
+  assert.deepEqual(validatePublish({ branch: "main", files, liveCopies: entries }).liveCopies, entries);
+  const message = commitMessage("Update pages", [], entries), named = liveCopiesOf(message);
+  // Every copy is still named; records past the budget leave the line with the copy id alone.
+  assert.deepEqual(named.map((entry) => entry.slice(0, 40)), entries.map((entry) => entry.slice(0, 40)));
+  const recorded = named.map((entry) => entry.slice(41).length).reduce((sum, length) => sum + length, 0);
+  assert.ok(recorded > 0 && recorded <= MAX_LIVE_RECORDS, `records: ${recorded} characters`);
+  assert.ok(named.filter((entry) => entry.length > 40).every((entry) => entries.includes(entry)), "a record goes whole or not at all");
+  // worker/history.ts reads 20 commits per page, at most 1 MiB; GitHub's answer can repeat a message (a signed
+  // commit's verification payload) beside a few kilobytes of other fields per commit.
+  assert.ok(20 * (2 * message.length + 5_000) < 1024 * 1024, `message: ${message.length} characters`);
+  // A record as long as pages opened before TOOLS-224 write: the save goes through, its line naming the copy alone; a
+  // commit line written then reads whole, and a longer one still names its copy.
+  const { MAX_READ_LIVE_RECORD } = await import("../shared/live-copy.ts");
+  const copy = "ef".repeat(20), old = `${copy} ${"B".repeat(MAX_READ_LIVE_RECORD)}`;
+  assert.deepEqual(validatePublish({ branch: "main", files, liveCopies: [old] }).liveCopies, [old]);
+  assert.equal(commitMessage("Update a", [], [old]), `Update a\n\nLive-Copy: ${copy}`);
+  assert.deepEqual(liveCopiesOf(`Update a\n\nLive-Copy: ${old}`), [old]);
+  assert.deepEqual(liveCopiesOf(`Update a\n\nLive-Copy: ${old}B`), [copy]);
+  // One entry per copy, as GitHub's history reads it back: the first.
+  assert.equal(commitMessage("Update a", [], [`${"ab".repeat(20)} QUJD`, `${"ab".repeat(20)} REVG`]), `Update a\n\nLive-Copy: ${"ab".repeat(20)} QUJD`);
+});
+
+test("the first save to an empty repository names the others too", async () => {
+  const calls: { path: string; method: string; body?: any }[] = [];
+  const github = new GitHub("private-token", async (input, init) => {
+    const path = new URL(String(input)).pathname, method = init?.method ?? "GET";
+    calls.push({ path, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (path.endsWith("/branches")) return Response.json([]);
+    return Response.json({ content: { sha: next }, commit: { sha: head } });
+  });
+  await publish(github, repo, { branch: "main", head: "0".repeat(40), files: [{ path: "index.html", baseSha: null, content: "<h1>Hi</h1>" }], authors: [{ name: "anna" }] });
+  const put = calls.find((call) => call.method === "PUT");
+  assert.equal(put?.body.message, "Add index.html with Native Site Editor\n\nChanges by anna.");
+});

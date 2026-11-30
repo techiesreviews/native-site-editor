@@ -6,7 +6,7 @@ and [45](../wayfinder/software-factory/build/tickets/45-feature-tries.md)),
 and every visible slice keeps the entries it touches current (kitchen station 7, [kitchen.md](kitchen.md)).
 Rule ids (S1, B10, U4…) are in the [UX rulebook](ux-rulebook.md); domain words are in [CONTEXT.md](../../CONTEXT.md).
 
-Only what is built is listed; planned work (the project overview, local folders, synced sessions) joins
+Only what is built is listed; planned work (local folders) joins
 when it lands. Try features on the real starter with `scripts/agents/kit shots <screen>` (its `--help`
 lists the screens and the steps a scripted try can take).
 
@@ -33,59 +33,59 @@ its number unused.
 
 ### F-setup-01 Sign in with GitHub
 - Try: Open the editor signed out and press Continue with GitHub.
-- Good: A short loading state, then one button and no choice; back from GitHub the editor opens without asking again, and a browser that signed in before continues by itself once.
-- Files: `src/setup-host.ts`, `src/auto-signin.ts`, `src/components/onboarding.css`
+- Good: A short loading state, then "Sign in to open your sites" with one GitHub button and plain, left-aligned copy under the slim bar. Back from GitHub, the project overview opens; a browser that signed in before continues by itself once. A failed sign-in shows one fixed message, never words supplied in the address.
+- Files: `src/setup-host.ts`, `src/auto-signin.ts`, `src/sign-in-words.ts`, `shared/sign-in-error.ts`, `src/components/onboarding.css`
 - Phone: yes
 - Spec: `tests/native-save/native-onboarding.spec.ts`
 - Steps: none yet (the fake GitHub server is always signed in)
 
 ### F-setup-02 Setup wizard for a new account
 - Try: Sign in with an account that has no repositories and follow Connect GitHub, Create your site and Your site is ready.
-- Good: Three steps (Step 2 of 3 on a narrow screen), a trip to GitHub explained with screenshots only when the App is missing, and a calm finish (confetti, or a fade under reduced motion, U8).
+- Good: Three steps (Step 2 of 3 on a narrow screen), a trip to GitHub explained with screenshots only when the App is missing, and a calm finish (confetti, or a fade under reduced motion, U8); Open the editor shows the slim top bar with no Setup pill, and what is left of setup waits in the Inbox (TOOLS-188).
 - Files: `src/components/setup-wizard.ts`, `src/setup-wizard.ts`, `src/components/github-trip.ts`, `src/components/confetti.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-setup-wizard.spec.ts`
 - Steps: none yet (needs an account with no repositories)
 
 ### F-setup-03 Create a site from the Starter site or a Blank page
-- Try: In Get started or the wizard, name a new site and pick the Starter site; then try a Blank page in an empty repository.
+- Try: In the wizard's Create your site, name a new site and pick the Starter site; then try a Blank page in an empty repository.
 - Good: The repository is made, the starter shows at once and is saved as the first commit; a taken name is an inline error and the form stays.
 - Files: `src/components/start-site.ts`, `src/setup-actions.ts`, `shared/starting-point.ts`, `worker/starter.ts`, `worker/first-commit.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-static-starter-create.spec.ts`
-- Steps: none yet (needs Get started or the wizard on an account with no site)
+- Steps: none yet (needs the wizard on an account with no site)
 
-### F-setup-04 Get started screen
-- Try: Leave setup on a signed-in account with no site.
-- Good: Get started offers creating a repository, choosing repositories on GitHub, or an agent prompt, in plain words (S7).
-- Files: `src/components/get-started.ts`, `src/controllers/setup-entry-controller.ts`
+### F-setup-04 Welcome page after Leave setup
+- Try: In the wizard press Leave setup (the X) on a signed-in account with no site.
+- Good: The empty project overview says "No sites in your list"; Add from GitHub opens the wizard again.
+- Files: `src/setup-host.ts`, `src/controllers/setup-entry-controller.ts`, `src/components/onboarding.css`
 - Phone: yes
 - Spec: `tests/native-save/native-setup-wizard.spec.ts`
 - Steps: none yet (needs an account with no site)
 
-### F-setup-05 Build it with an agent
-- Try: On Get started press Build it with an agent and paste the copied prompt into an agent.
-- Good: The prompt connects the agent to this site and starts with get_site; the button confirms the copy on itself (S4).
-- Files: `src/agent-prompts.ts`, `src/components/get-started.ts`
+### F-setup-05 Do this with an agent
+- Try: In the wizard's Create your site press Do this with an agent, then Copy agent prompt, and paste it into an agent.
+- Good: The prompt names the chosen owner and site, connects the agent to this editor and starts with get_site; the button confirms the copy on itself (S4).
+- Files: `src/agent-prompts.ts`, `src/components/setup-wizard.ts`
 - Phone: yes
-- Spec: `tests/native-save/native-onboarding.spec.ts`
-- Steps: none yet (needs Get started on an account with no site)
+- Spec: `tests/native-save/native-org-repositories.spec.ts`
+- Steps: none yet (needs the wizard on an account with no site)
 
-### F-setup-06 Setup checklist
-- Try: Start a site in an empty repository and follow Start your site, Save to GitHub, Name your site and Connect an agent.
-- Good: The checklist follows what is done, works from the keyboard, fits a narrow window and stays hidden once dismissed.
-- Files: `src/components/setup-checklist.ts`, `src/controllers/setup-checklist-controller.ts`, `src/setup-checklist.ts`
+### F-setup-06 Setup in the Inbox
+- Try: Finish the wizard and open the Inbox.
+- Good: Name your site (Setup) and Connect an agent (Setup · Optional) sit at the top and light the Inbox dot; Save name in the row's own form writes the site name as a draft, puts it in the page titles, sharing tags, structured data, header brand and home eyebrow in the same undo step, and the row goes (pages that cannot be read: nothing set, the row says so); with nothing left the Inbox says All done. No Setup pill in the top bar (TOOLS-188). A site opened from Use a site you have gets no setup rows; another site starts the name form afresh.
+- Files: `src/inbox/inbox-setup.ts`, `src/inbox/inbox.ts`, `src/controllers/setup-checklist-controller.ts`, `src/setup-checklist.ts`, `src/setup-actions.ts`, `src/page-builder/site-name-shown.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-setup-checklist.spec.ts`
-- Steps: none yet (needs a site started in an empty repository)
+- Steps: none yet (needs a site the wizard made)
 
-### F-setup-07 Connect an agent spotlight
-- Try: In the checklist press Connect an agent, then Show me.
-- Good: The project menu is lit with Connect to MCP; Escape, Got it or a click outside closes it and gives focus back (U7).
-- Files: `src/components/spotlight.ts`, `src/components/spotlight-layout.ts`
+### F-setup-07 Connect an agent from the Inbox
+- Try: In the Inbox press the Connect an agent row.
+- Good: The Inbox closes and the project menu opens with Connect to MCP lit and focused; Escape closes it (U7).
+- Files: `src/inbox/inbox-setup.ts`, `src/components/repository-menu.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-setup-checklist.spec.ts`
-- Steps: none yet (opens from the setup checklist, which needs an empty repository)
+- Steps: none yet (needs a site the wizard made)
 
 ### F-setup-08 Organisation repositories
 - Try: With an account in an organisation, create a site and pick the organisation as owner.
@@ -97,16 +97,16 @@ its number unused.
 
 ### F-setup-09 Sign out
 - Try: Open the project menu and press Sign out.
-- Good: Back to the sign-in screen; the next visit does not continue to GitHub by itself and forgets the remembered site.
-- Files: `src/components/repository-menu.ts`, `src/repository-list.ts`, `src/boot-memory.ts`
+- Good: Back to the sign-in screen; the next visit does not continue to GitHub by itself and forgets the remembered site and this browser's copy of it. On a phone (U4) the menu's rows and its Reload are 44 px to tap (TOOLS-269).
+- Files: `src/components/repository-menu.ts`, `src/components/repository-menu.css`, `src/repository-list.ts`, `src/boot-memory.ts`, `src/warm-copy.ts`
 - Phone: yes
-- Spec: `tests/native-save/native-boot-memory.spec.ts`
+- Spec: `tests/native-save/native-boot-memory.spec.ts`, `tests/native-save/native-warm-open.spec.ts`, `tests/native-save/native-phone-tap-targets.spec.ts`
 - Steps: `scripts/agents/shots/features/F-setup-09.json`
 
 ## Repositories and branches
 
 ### F-repo-01 Open a repository
-- Try: Open the project menu at the top left and choose a repository.
+- Try: Open the project menu at the top left (on a phone, Menu → Switch site) and choose a repository.
 - Good: A native site opens straight into the preview on its home page; a repository without index.html offers the Starter site and leaves its README alone.
 - Files: `src/components/repository-menu.ts`, `src/workspace-boot.ts`, `src/controllers/boot-controller.ts`
 - Phone: yes
@@ -115,18 +115,18 @@ its number unused.
 
 ### F-repo-02 Find a repository
 - Try: With six or more repositories, type part of a name in Find a repository in the project menu.
-- Good: The list narrows as you type, grouped by owner with the personal account first.
-- Files: `src/components/repository-menu.ts`
+- Good: The list narrows as you type, grouped by owner with your own account first. On a phone (U4) the search box is 44 px tall (TOOLS-269), and its words are 16 px or more, so the phone does not zoom in.
+- Files: `src/components/repository-menu.ts`, `src/components/repository-menu.css`
 - Phone: yes
-- Spec: none
+- Spec: `tests/native-save/native-phone-tap-targets.spec.ts`
 - Steps: `scripts/agents/shots/features/F-repo-02.json`
 
 ### F-repo-03 Add repositories on GitHub
 - Try: Press Add repositories in the project menu, choose repositories on GitHub's access page and come back.
-- Good: The list refreshes by itself with the new repositories; nothing else changes.
-- Files: `src/components/repository-menu.ts`, `src/repository-list.ts`
+- Good: The list refreshes by itself with the new repositories; nothing else changes. On a phone (U4) Add repositories and Install on another account are 44 px tall (TOOLS-269).
+- Files: `src/components/repository-menu.ts`, `src/components/repository-menu.css`, `src/repository-list.ts`
 - Phone: yes
-- Spec: none
+- Spec: `tests/native-save/native-phone-tap-targets.spec.ts`
 - Steps: `scripts/agents/shots/features/F-repo-03.json`
 
 ### F-repo-04 Switch GitHub account
@@ -139,26 +139,26 @@ its number unused.
 
 ### F-repo-05 Switch branch
 - Try: Open the project menu, open Branches and pick another branch, by pointer or keyboard.
-- Good: The new branch's page shows with none of the old page in between; work held on the old branch finishes there.
-- Files: `src/components/repository-menu.ts`, `src/components/flyout.ts`, `src/workspace-session.ts`
+- Good: The new branch's page shows with none of the old page in between; work held on the old branch finishes there. On a phone (U4) the branch rows are 44 px tall, so the Branches flyout is taller and covers more of the list under it (Lex accepted, TOOLS-269).
+- Files: `src/components/repository-menu.ts`, `src/components/repository-menu.css`, `src/components/flyout.ts`, `src/workspace-session.ts`
 - Phone: yes
-- Spec: `tests/native-save/native-branch-menu.spec.ts`
+- Spec: `tests/native-save/native-branch-menu.spec.ts`, `tests/native-save/native-phone-tap-targets.spec.ts`
 - Steps: `scripts/agents/shots/features/F-repo-05.json`
 
 ### F-repo-06 Refresh from GitHub
 - Try: In Branches press Refresh from GitHub after a commit made on GitHub.
-- Good: The branch is read again on the same page; a GitHub that never answers offers Try again rather than a blank screen.
-- Files: `src/components/repository-menu.ts`, `src/github-reads.ts`, `src/read-retry.ts`
+- Good: The branch is read again on the same page; a GitHub that never answers shows the failed panel with a Try again button, which repeats the open, rather than a blank screen. On a phone (U4) Refresh from GitHub is 44 px to tap, in the same place (TOOLS-269).
+- Files: `src/components/repository-menu.ts`, `src/components/repository-menu.css`, `src/github-reads.ts`, `src/read-retry.ts`
 - Phone: yes
-- Spec: `tests/native-save/native-github-silent.spec.ts`
+- Spec: `tests/native-save/native-github-silent.spec.ts`, `tests/native-save/native-phone-tap-targets.spec.ts`
 - Steps: `scripts/agents/shots/features/F-repo-06.json`
 
 ### F-repo-07 Fast reopen
 - Try: Reload the editor on a site you had open.
-- Good: The remembered page paints at once and is checked against GitHub; a file that moved on GitHub shows its fresh content.
-- Files: `src/boot-memory.ts`, `src/boot-reads.ts`, `src/native-boot.ts`
+- Good: The page this browser showed last opens at once, before GitHub answers, and works; GitHub is checked behind it. A newer version on GitHub replaces it when nothing is unsaved, its author's chip on the page; unsaved edits stay and GitHub's change merges in. Without a kept copy the remembered page paints once GitHub proves it; a file that moved on GitHub shows its fresh content.
+- Files: `src/warm-copy.ts`, `src/workspace-boot.ts`, `src/boot-memory.ts`, `src/boot-reads.ts`, `src/native-boot.ts`
 - Phone: yes
-- Spec: `tests/native-save/native-boot-memory.spec.ts`
+- Spec: `tests/native-save/native-warm-open.spec.ts`, `tests/native-save/native-boot-memory.spec.ts`
 - Steps: none yet (needs a reload)
 
 ### F-repo-08 Work held across a switch
@@ -169,11 +169,67 @@ its number unused.
 - Spec: `tests/native-save/native-switch-mid-work.spec.ts`
 - Steps: none yet (needs work in flight and a second branch)
 
+### F-repo-09 Edit together
+- Try: Open the project menu and press Edit together. Open the copied link in a private window (no sign-in), type a name and press Join, then click the page's heading there and type. On the guest page, click a picture and use the edit bar: Replace (pick another picture, or Upload…) and Focus and crop; click a link on the page and change its Address. Leave the picker open for a thumbnail that takes over 15 seconds, then choose it. Select a paragraph on the guest page while someone keeps typing in the editor, then use Bold or Text size. While the guest bar reads a paragraph, change it in the editor. Open the link in a third window too, phone-sized. Back in the editor, open the project menu, hover the Edit together row and press its copy icon; open another page from Pages, press Undo, then open the project menu and press the Edit together row again; then open the link again.
+- Good: Edit together is one row, as Connect to MCP: a dot, then the label, and nothing else (no link field, Copy or Stop button, explainer or toast, S4); with no site open it is dimmed and does nothing. Pressed, it says Making a link… (pulsing grey dot), then Link copied for a moment with the menu still open and the keyboard's focus kept, then Waiting for collaborator (pulsing orange dot); once someone joins, a green dot and Editing with Anna, Ben, with their initials at the row's end in the same colour as on the guest pages, two guests never sharing a colour while there are four or fewer (at most three initials, then "+N"). A small dot on the project tile shows while the link is on. While it is on, a copy icon fades in at the row's end on hover or keyboard focus (always shown on touch) and copies the link again, turning into a check for a moment. If your connection drops, the row says Reconnecting… until it is back. A start that fails turns the dot red and says Couldn't make a link · try again (signed out: Sign in to share); pressing tries again. The guest page asks only for a name ("Edit <site> with <you>"), then shows the page you have on show, with you and the guests by initial in its top bar and nothing else: no Save, files, settings or agents. Each letter a guest types shows on your page and on the other guests' within a moment, also while your tab is in the background, and is your unsaved change: only you save it, and your Undo takes it back. The guests' pages follow the page you show. Pressing the row while it is on, or closing your tab, turns the guests' pages into "This edit link has ended.", and the link refuses from then on; every share makes a new link. If your connection drops for a moment, guests' pages wait and carry on when you are back. A join with no connection gives up after 10 seconds and offers Join again. Opening another project or branch stops sharing. While a guest types, you see their caret on your page and in your code pane: a thin line in their colour (the same as their initial in the row) with a circle holding their first letter, their name on hover, and no undo; they see yours, an agent's and the other guests' carets on their page in the same look (TOOLS-219). A guest who leaves takes their caret along. A guest who clicks something on the page gets the editor's edit bar (TOOLS-185): floating by the selection on a computer, one bar docked under the page on a phone. On a picture it offers the same Media button as yours: the editor's image popup with its shape, focus square and trim, whose Replace opens the editor's Media picker with the site's pictures, only to choose (no file details, collections or usage) and with the picker's + to add a photo from their computer (or a file dropped on the picture); a drawing (SVG) or other file that is not a photo, or a photo over 15 MB, is refused when used, with the reason in the picker, which stays open. On a link, its Address with the site's pages to pick. On text, your heading level (H1 to H6), text size and Bold (the whole element's text), showing the state your page has; while one of these changes is on its way, or letters the guest typed have not reached your page yet, the three look dimmed and take nothing until their page shows it (the heading level box already shows the level asked for). Each is your unsaved change at once, one Undo step each, and your Undo takes it back. A change your tab could not write shows why on the guest's bar (on a link, on its Address; up to two lines, so it reads whole on a phone), until the next change or another selection; a change made on an element that has since changed or moved (two lines swapped) is refused, never written on another one. Cancel in the picker while a photo is still being read sends nothing, and ending the session closes an open picker. Only elements on the page you show take changes, not the shared header or footer, and the guest still has no Save, files, settings or agents. A late thumbnail keeps loading while the picker is open and can still be chosen after 15 seconds. Someone else's ongoing typing leaves Bold and Text size usable. The bar checks the paragraph again during a long edit and after typing pauses. If the paragraph changed since the bar last looked, your change is refused with a reason. A late answer cannot replace a newer check. If a slow connection leaves the bar's last check too old, Bold and Text size wait for a fresh check. After your own typing or formatting change, Text size and Bold wait for the bar to check that paragraph again.
+- Files: `src/share-control.ts`, `src/participant.ts`, `src/workspace-shares.ts`, `src/components/share-menu.ts`, `src/components/share-row.ts`, `src/ui/share-row/share-row.css`, `src/shares-later.ts`, `src/live-session.ts`, `src/live-guest.ts`, `src/live-guest.css`, `src/components/person-chip.css`, `src/components/repository-menu.ts`, `src/components/native-preview.ts`, `src/components/preview-frame-doc.ts`, `src/live-room.ts`, `shared/live-room.ts`, `worker/app.ts`, `worker/agent-relay.ts`, `worker/index.ts`, `src/live-session-carets.ts`, `src/session-carets.ts`, `src/components/guest-carets.ts`, `src/components/caret-flag.ts`, `src/guest-edit-bar.ts`, `src/guest-edits.ts`, `src/guest-changes.ts`, `src/guest-asks.ts`, `src/whole-wrapper.ts`, `src/native-assets.ts`, `src/page-builder/media-picker.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-share-live.spec.ts`, `tests/native-save/native-carets-guest-agent.spec.ts`, `tests/native-save/native-guest-bar-races.spec.ts`
+- Steps: `scripts/agents/shots/features/F-repo-09.json`
+
+### F-repo-10 Collaborators join automatically
+- Try: Add someone as a collaborator on a repository the editor is installed on (on GitHub, under the repository's Settings, Collaborators). Have them sign in to the editor with their own GitHub account and open the same site and branch you have open; open the same page in both, and type on the page in each.
+- Good: They see the repository in their own project menu (under your name, marked "Shared with you" when they have repositories of their own) and open it without any link, invite or switch. Each sees the other's caret on the page by GitHub name and each other's letters as they are typed (F-canvas-15, F-canvas-17). Each keeps their own unsaved changes, saves and agents. Their menu has no Remove for your repository: only you choose which repositories the editor may use. Creating a site (Get started) never offers your account as a place for them to create it. No toast (S4).
+- Files: `worker/github.ts`, `worker/app.ts`, `src/components/repository-menu.ts`, `src/live-text.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-collaborators-join.spec.ts`
+- Steps: none yet (needs two GitHub accounts signed in at once)
+
+### F-repo-11 Preview link
+- Try: Open the project menu and press Preview link. Open the copied link in another browser (or a private window), then type in a heading in the editor and open the project menu again. Close the editor tab and look at the link's page; open the editor on the same site again. Then open the project menu, press the Preview link row, and open the link again.
+- Good: Preview link shows only on an editor with a preview Worker set up (PREVIEW_ORIGIN), dimmed while no site is open, also with an ad blocker's annoyances list on, with Edit together under the menu's "Share" title (set apart by space, no line above). It is one row, as Connect to MCP: a dot, then the label, and nothing else (no link field, Copy or Turn off button, explainer or toast, S4). Pressed, it says Making a link… (pulsing grey dot), then Link copied for a moment with the menu still open, then Waiting for customer (pulsing orange dot); with visitors on the link, a green dot and "1 watching" (or the count). A small dot on the project tile shows while the link is on, also when the editor serves a kept link before the menu was opened. While it is on, a copy icon fades in at the row's end on hover or keyboard focus (always shown on touch) and copies the link again, turning into a check for a moment. If your connection drops, the row says Reconnecting… until it is back. Pressing the row while the link is on turns it off. The link opens on the preview's own address, not the editor's: the real site, edge to edge, its own stylesheets, scripts and pictures, and its pages linked as on a static host (also a link that sends no referrer, and with the link open in two tabs, one of them offline); the repository's hidden files (`.editor/`, `.github/`) are not shown. Your typing shows there within a moment or two, unsaved, the page staying where the visitor had scrolled. With the editor closed the link says "Not running" and comes back by itself when you open the editor on that site again (in this browser). Turned off, its page says "This preview link is turned off." and the link refuses from then on. Signed out, the row says Sign in to share; any other refusal turns the dot red and says Couldn't make a link · try again (pressing tries again), but a refusal that comes after you opened another project leaves that project's row as it is; a turn-off that fails says Couldn't stop · try again.
+- Files: `src/workspace-shares.ts`, `src/preview-share.ts`, `src/shares-later.ts`, `src/preview-control.ts`, `src/preview-serve.ts`, `src/live-wire.ts`, `src/preview-visit.ts`, `src/preview-visit.css`, `src/components/preview-menu.ts`, `src/components/share-row.ts`, `src/ui/share-row/share-row.css`, `src/components/repository-menu.ts`, `shared/preview-link.ts`, `worker/preview-host.ts`, `worker/preview-entry.ts`, `worker/app.ts`, `worker/agent-relay.ts`, `worker/index.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-preview-link.spec.ts`
+- Steps: `scripts/agents/shots/features/F-repo-11.json`
+
+### F-repo-12 A push on GitHub shows within seconds
+- Try: On an editor whose GitHub App sends push webhooks (README, "Push notices for an existing App"), open a page of a site and keep the tab in front. Commit a change to that branch elsewhere: on GitHub, or Save to GitHub from another browser.
+- Good: Within a few seconds, without a click or a focus change, the open page shows the new commit: changed pages and stylesheets fold in where they are (F-repo-13), anything else loads the branch again as Refresh from GitHub does (F-repo-06); unsaved changes stay. A tab in the background picks the push up when it is shown again, as before. Your own save does not load the branch a second time, however slowly its answer comes back. No toast (S4). An editor without the webhook, or with live sharing off, still checks on focus.
+- Files: `worker/github-webhook.ts`, `worker/app.ts`, `worker/agent-relay.ts`, `worker/index.ts`, `worker/owner-setup.ts`, `shared/live-room.ts`, `src/live-room.ts`, `src/live-text.ts`, `src/controllers/save-publish-controller.ts`, `src/controllers/source-pane-controller.ts`, `src/components/publish-menu.ts`, `src/page-builder-host.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-push-notice.spec.ts`
+- Steps: none yet (a scripted try cannot sign a webhook delivery; the spec does)
+
+### F-repo-13 Outside changes fold in
+- Try: Open the home page with no unsaved changes, then commit a change to one of its paragraphs on GitHub (or with a coding tool) and push. Then type a new heading in the editor without saving, and push a change to another line; then push a different heading.
+- Good: No reload and no message. With no unsaved changes the page updates in place: the changed paragraph gets a thin outline and a chip with the commit's author ("Sam · GitHub") that holds, then fades within about 3 seconds (still, with reduced motion, then gone). Unsaved words stay and the other line's change merges in by itself; the code pane shows no "GitHub changed since this draft started" bar. Different words changed on the same line both stay. When both changed the same words, GitHub's version shows, and one Undo brings back your words, leaving the rest of the commit in place. A commit that changes only a stylesheet updates the page with no outline or chip (the chip marks changed pages). Added, removed or renamed files, images and other files load the branch again as before. A page being typed on together in a live room takes the commit too, with no reload: every open tab shows the commit's words once, next to everyone's unsaved typing, whichever tab heard it first (ticket 59). Publish pressed right after such a page opens again (a reload, or the page opened again from Pages) first waits until the page has caught up with the room: the button says Catching up… for a moment, at most about 5 seconds, then Publishing…; the others in the room take the save as the room's own, its words once. When GitHub's history of the page cannot be read, the branch loads again as before (unsaved work stays).
+- Files: `src/outside-merge.ts`, `src/controllers/save-publish-controller.ts`, `src/pages-and-files-host.ts`, `src/main.ts`, `src/agent-presence.ts`, `src/components/native-preview.ts`, `src/components/native-preview-runtime.js`, `src/components/preview-protocol.ts`, `src/components/source-editor.ts`, `src/live-text.ts`, `worker/history.ts`, `shared/types.ts`, `src/live-versions.ts`, `src/live-github.ts`, `src/live-saves.ts`, `shared/live-copy.ts`, `worker/publish.ts`, `src/components/publish-menu.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-outside-fold.spec.ts`, `tests/native-save/native-outside-live.spec.ts`
+- Steps: none yet (a scripted try cannot make a commit on GitHub part way through; the spec does)
+
+### F-repo-14 Choose a project with none open
+- Try: At 390 px, open the editor root and tap Continue editing on the overview.
+- Good: The overview shows projects directly and hides the page button until a project opens. Its Pages, Media and Files are available after the choice (U4). The project menu keeps Reload repositories reachable when GitHub is unavailable.
+- Files: `src/workspace-mount.ts`, `src/workspace-shell.ts`, `src/repository-list.ts`, `src/style.css`, `src/screens/*.css`
+- Phone: yes
+- Spec: `tests/native-save/native-phone-project-choice.spec.ts`
+- Steps: none yet (scripted tries start inside a project; the spec opens the editor with none)
+
+### F-repo-15 Project overview
+- Try: Open the editor at its root address. Search projects, switch List and Grid, reload to keep that choice, and open a project. Choose All projects in the project menu, or directly in the phone's Menu, to return. Open a card's options and choose Remove from list; its GitHub repository stays available in the project selector, and opening it there adds its card back. With two tabs open, remove a card in one and return to projects in the other. Open another branch while the first tab is preparing a thumbnail, then finish that old thumbnail. Sign out while the other tab is preparing a thumbnail. Hold site-file loading after the snapshot and use Back to projects. At 320, 390 and 844 px on a touch screen, tap Continue editing. On a 390 px touch screen, tap Search projects.
+- Good: The approved TOOLS-182 sketch v2: the slim bar says All projects, with no editor controls or scores. The project list appears without opening site files; a returning account sees its kept summaries while GitHub is checked. A pending or failed listing never claims the account is empty; a failed listing offers Reload repositories. The featured site has Continue editing with a phone target at least 44 px tall, other sites have compact rows, and Grid uses picture cards with visible names when no picture is kept. Only a click opens a site's files; the opening state and Back stay available until those files finish loading, with the page structure and code panes hidden behind it. Back prevents a late file reply from opening the site. Search covers every repository, filters names and owners and offers Clear search for no matches; on a touch screen its words are 16 px or more, so the phone does not zoom in. Returning keeps drafts and puts keyboard focus in search on desktop. No projects offers Add from GitHub. Signed out shows a plain left-aligned sign-in block. Removal remains in effect in other open tabs; background thumbnail work cannot reopen the project or replace a newer branch choice or opening time. Sign-out removes the account's kept project summaries and pictures, including any thumbnail that was pending in another tab. Other accounts that remain signed in keep their removal choices and continue keeping project summaries.
+- Files: `src/components/project-overview.ts`, `src/components/project-overview.css`, `src/components/repository-menu.css`, `src/ui/project-card/*`, `src/project-memory.ts`, `src/project-overview-host.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-project-overview.spec.ts`
+- Steps: `scripts/agents/shots/features/F-repo-15.json`
+
 ## Pages and files
 
 ### F-pages-01 Pages tab
 - Try: Open the explorer on Pages.
-- Good: The site by its address, each page by its title with its subpages under it; calm 32 px rows, 44 px with one ⋯ on touch (L3, L9).
+- Good: One white panel, 760 px wide from the bar's left edge (mock-up 05 v2): one head row with Pages | Media | Files as a segmented switch, a search and + New page, no heading or count. The site by its address, each page by its title with its subpages under it, its URL at the row's end in small grey mono type; calm 32 px rows, 44 px with one ⋯ on touch (L3, L9). Typing in the search keeps the pages whose title or URL has it, and a screen reader hears how many were found, or "No page matches". Opened again, the panel starts afresh: the search empty, with the cursor in it after a click, Enter or Space on the button (a hover or touch leaves the focus alone; ArrowDown goes to the tabs, as on every menu). Media keeps its own search.
 - Files: `src/components/pages-tree.ts`, `src/components/pages-tree.css`, `src/controllers/pages-controller.ts`, `src/controllers/pages-state.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-pages-look.spec.ts`
@@ -229,7 +285,7 @@ its number unused.
 
 ### F-pages-08 Files tab
 - Try: Open the explorer on Files.
-- Good: A sentence-case header, rows one height with names lined up and icons by kind; the open file is tinted (L3, L9).
+- Good: The head row's switch, search and + New, no heading row; rows one height with names lined up and icons by kind, a type column on a wide panel; the open file is tinted (L3, L9). Typing in the search lists the site's files whose name or folder has it, each opening on a click; a screen reader hears how many were found, or "No file matches". A file dropped on a found file marks that row and goes into its folder (for a file at the top of the repository, the list is marked). Opened again, the panel starts afresh, as on Pages. A rename or copy that finishes after another search was typed leaves that search alone.
 - Files: `src/controllers/files-tree-controller.ts`, `src/components/files-tree.css`, `src/components/file-type-icons.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-files-tab.spec.ts`
@@ -245,7 +301,7 @@ its number unused.
 
 ### F-pages-10 Rename, move and delete files
 - Try: F2 on a file row, drag a file onto a folder, delete one from ⋯ and Restore it.
-- Good: Links to a renamed file follow; a deleted file stays struck through with Restore until saved; a used image is refused with the page that uses it (B9).
+- Good: Links to a renamed file follow; a deleted file stays struck through with Restore until saved; a new file deleted gives the focus to the next row, else the one before, else its folder (B2); a used image is refused with the page that uses it (B9).
 - Files: `src/controllers/file-operations-controller.ts`, `src/controllers/file-operation-checks.ts`, `src/components/file-row-actions.ts`, `src/page-builder/asset-references.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-file-ops.spec.ts`
@@ -276,7 +332,7 @@ its number unused.
 - Steps: `scripts/agents/shots/features/F-pages-13.json`
 
 ### F-pages-14 Site settings
-- Try: Press the gear and set the site's name, address, favicon and default social image; open the 404 page.
+- Try: Open the project menu (on a phone, the Menu), press Site settings and set the site's name, address, favicon and default social image; open the 404 page.
 - Good: Categories keep every value until Apply or Cancel; a sub-folder address moves every link and picture with one Undo; it fits 390 px.
 - Files: `src/components/site-settings.ts`, `src/page-builder/site-identity.ts`, `src/page-builder/site-address-rewrite.ts`
 - Phone: yes
@@ -299,6 +355,14 @@ its number unused.
 - Spec: `tests/native-save/native-resize-toggle.spec.ts`
 - Steps: none yet (needs a drag or a click on the resize handle, which steps cannot grab)
 
+### F-pages-17 Results show where they happened
+- Try: In Files, open a file's ⋯ and press Copy path; in Media open File details, ⋯, Copy path; open a Page structure row's ⋯ right after the page changed.
+- Good: There are no toasts (S4). The ⋯ button that copied a path turns into a check for a moment, then is the dots again; a menu item that cannot run says why in a note by the button it was opened from. Everything is still said in the hidden status line, so screen readers hear it; Undo is the top bar's (and the one beside a replaced picture in File details).
+- Files: `src/announce.ts`, `src/ui/done-mark.ts`, `src/components/row-menu.ts`, `src/components/refusal-note.ts`, `src/pages-and-files-explorer.ts`, `src/page-builder/media-library-details.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-feedback-in-place.spec.ts`
+- Steps: none yet (the check and the busy label last a moment; steps cannot catch them)
+
 ## Page editing on the canvas
 
 ### F-canvas-01 Click to type
@@ -311,7 +375,7 @@ its number unused.
 
 ### F-canvas-02 Select an element
 - Try: Click an image or the edge of a block; press Ctrl+Up to climb.
-- Good: Hover labels the element, a click selects it with its edit bar, the breadcrumb shows its ancestors (B1).
+- Good: Hover labels the element, a click selects it with its edit bar, the breadcrumb shows its ancestors (on a phone the edit bar's name chip stands in for it) (B1).
 - Files: `src/controllers/preview-selection-controller.ts`, `src/components/canvas-bar.ts`, `src/components/canvas-path.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-canvas.spec.ts`
@@ -319,9 +383,9 @@ its number unused.
 
 ### F-canvas-03 Block rail
 - Try: Click Section, Div, Heading, Paragraph, Image or Button in the rail beside Page structure.
-- Good: The block goes after the selection, arrives selected and not typing, one Undo step each; on a phone the rail is a row above the page (B1, B10).
+- Good: The block goes after the selection, arrives selected and not typing, one Undo step each. A wide-screen control: on a phone the rail is off the page and its blocks are in the top bar's Menu, under Add a block (F-phone-03) (B1, B10).
 - Files: `src/components/block-rail.ts`, `src/components/block-rail.css`, `src/controllers/block-insert-controller.ts`, `src/page-builder/block-insert.ts`
-- Phone: yes
+- Phone: no
 - Spec: `tests/native-save/native-blocks.spec.ts`
 - Steps: `scripts/agents/shots/features/F-canvas-03.json`
 
@@ -359,10 +423,10 @@ its number unused.
 
 ### F-canvas-08 Add panel
 - Try: Press Add (or a + between sections) and click or drag a section or component.
-- Good: Live thumbnails of whole sections; a click adds after the selected section, the panel closes after adding (B12).
-- Files: `src/page-builder/add-panel.ts`, `src/page-builder/add-catalog.ts`, `src/page-builder/thumbnail.ts`, `src/components/insert-controls.ts`
+- Good: Live thumbnails of whole sections; a click adds after the selected section, the panel closes after adding (B12). On a phone (U4) Page structure's Add is 44 px tall, clear of the sheet's handle (TOOLS-269).
+- Files: `src/page-builder/add-panel.ts`, `src/page-builder/add-panel.css`, `src/page-builder/add-catalog.ts`, `src/page-builder/thumbnail.ts`, `src/components/insert-controls.ts`
 - Phone: yes
-- Spec: `tests/native-save/native-add-panel.spec.ts`
+- Spec: `tests/native-save/native-add-panel.spec.ts`, `tests/native-save/native-phone-tap-targets.spec.ts`
 - Steps: `scripts/agents/shots/features/F-canvas-08.json`
 
 ### F-canvas-09 Add a list item or card
@@ -390,7 +454,7 @@ its number unused.
 - Steps: none yet (needs Add card, shown on a hovered grid inside the page frame)
 
 ### F-canvas-12 Frame width and breakpoints
-- Try: Press the desktop, tablet and phone buttons above the page, drag the frame's side, type a width.
+- Try: Press the desktop, tablet and phone buttons above the page (on a phone: Menu, Screen size), drag the frame's side, type a width.
 - Good: The frame resizes, the width shows in px, and the session remembers it.
 - Files: `src/components/canvas-bar.ts`, `src/page-builder/breakpoints.ts`
 - Phone: yes
@@ -413,12 +477,36 @@ its number unused.
 - Spec: `tests/native-preview/native-preview.spec.ts`
 - Steps: `scripts/agents/shots/features/F-canvas-14.json`
 
+### F-canvas-15 Two people on one page share one copy
+- Try: Open the same page on the same site and branch in two browsers (two sign-ins: yours twice, or a collaborator's, F-repo-10), change its text in one, then in the other; then open it in a third browser. Live sharing is on for everyone; `localStorage.setItem("native-site-editor:live-sharing", "off")` in the console keeps one browser out.
+- Good: Each change shows in the other browser's page and code within a moment, with nothing typed lost, and both end with the very same text; the third browser opens on that shared text, not GitHub's. Opening a page nobody else has open at the same moment as someone else never doubles its text. Each browser keeps the shared text as its own unsaved change. Your Undo and Redo, on the page and in the code pane, take back only your own changes and leave the others' words in place; someone else's change no longer clears them. Someone typing inside your words leaves your Undo whole: it takes back your words around theirs. A change of yours that someone else then deleted or rewrote part of drops out of your Undo, together with all your older changes; so does any page-builder step (a section move, a component made, a media step) in your Undo for that page, with your older changes. Undoing someone's change from their caret's name tag (comes with carets, slices 22 and 23) is your own step: your Undo brings their words back. Going to another page or reloading and coming back adds nothing twice. Discard takes only you out of the shared copy: the others keep their changes, and opening the page again brings you back to them. Carets show in the code pane (F-code-08) and on the page (F-canvas-17), and no toast (S4).
+- Files: `src/live-text.ts`, `src/shared-undo.ts`, `src/live-room.ts`, `shared/live-room.ts`, `worker/agent-relay.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-live-text.spec.ts`
+- Steps: none yet (needs two browsers signed in at once)
+
+### F-canvas-16 An agent's change joins the shared copy
+- Try: In two browsers (see F-canvas-15), open the same page in both with its code showing, connect an agent from one of them, and ask it to change a sentence while you type in the next one. Then hover the agent's caret in the code pane and click the undo at the end of its name tag.
+- Good: The agent's change and your typing both land, in both browsers, and both end with the very same text; typing elsewhere in the file while the agent works does not make it refuse its change (only a change where you typed is refused, with the words as they are now). In both browsers the agent's caret shows at the end of its change with its program's icon and name; in the browser it is connected to, the caret has the same colour and name as the agent's outline, its pin and its line in the MCP menu. Its name tag's undo takes back only the agent's words, in every browser, and leaves everyone else's; your Undo brings them back. No toast (S4). The agent's caret shows on the page too, in the text it changed (F-canvas-17).
+- Files: `src/live-text.ts`, `src/live-author.ts`, `src/agent-site.ts`, `src/agent-site-host.ts`, `src/agent-tools-edit.ts`, `shared/native-project.ts`, `src/participant.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-agent-merge.spec.ts`
+- Steps: none yet (needs two browsers signed in at once and a connected agent)
+
+### F-canvas-17 Typing together on the page, with carets
+- Try: In two browsers (see F-canvas-15), open the same page in both and click into the same paragraph on the page in each; type in both at once. Hover the small circle on top of the other person's caret in the page's text, then click the undo at the end of their name tag. Connect an agent from one browser, start typing in the heading, and ask the agent to change that heading; then click away.
+- Good: Each letter shows in the other browser's page as it is typed, not only after clicking away, and both end with the very same text; your caret stays by your words while the other person types before it. The other person's caret shows in the page's text with the same look as in the code pane, always in its light-theme shade over the site whatever the editor's theme (a thin line in their colour, a circle with their first letter or an agent's program icon, the name on hover, tap or focus, a light tint over a selection) and no outline round the element. While their latest change can be taken back, the open name tag ends with an undo; it takes back only their words, in both browsers. An agent's change to the element you type in waits until you click away, then lands on your words; its caret shows on the page at the end of its change, with its icon, in both browsers. Your typing on the page stays one Undo step until you click away, unless someone else's letter lands between yours (a new step then). No toast (S4). A caret's circle stands over the line above it, so a press there opens the tag rather than typing. It shows above your edit bar: when you type in a block and the other person types in the one next to it, their circle is not hidden under the bar. A press on the middle of a button of the bar (or of a pin) reaches the button: a circle whose middle is over one shows but does not take the press, and one that only touches a button keeps just its own small round shape as its target. The one exception is a name tag you opened yourself (hover, Tab or a tap on its circle): it covers the buttons next to the circle while it is open, and closes when you move away or press elsewhere. The bar's menus and fields open above the circles.
+- Files: `src/components/native-preview-runtime.js`, `src/components/native-preview.ts`, `src/components/preview-protocol.ts`, `src/components/page-caret-port.ts`, `src/components/live-carets.ts`, `src/components/live-carets.css`, `src/native-source-location.ts`, `shared/html-source.ts`, `src/controllers/page-structure-controller.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-page-together.spec.ts`
+- Steps: none yet (needs two browsers signed in at once)
+
 ## Edit bar
 
 ### F-bar-01 Edit bar on the selection
 - Try: Select a heading, a section and a component part.
-- Good: The bar sits by the element with its name as a label and never covers the text being edited; groups wrap whole on narrow frames (L4, U5).
-- Files: `src/components/edit-bar.ts`, `src/components/edit-bar.css`, `src/components/edit-bar-placement.ts`, `src/controllers/page-structure-controller.ts`
+- Good: The bar sits by the element with its name as a label and never covers the text being edited; groups wrap whole on narrow frames (L4, U5). On a phone it is docked at the foot of the canvas instead, one row that scrolls sideways with the name chip first: no page content sits under it, it rides on top of the on-screen keyboard, and a selection it (or the keyboard) would hide scrolls into view above it. Nothing pops up over it after an action: a heading just added, a section moved or a field changed shows on the page, and the top bar's Undo takes it back.
+- Files: `src/components/edit-bar.ts`, `src/components/edit-bar.css`, `src/components/edit-bar-placement.ts`, `src/controllers/page-structure-controller.ts`, `src/announce.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-edit-bar.spec.ts`
 - Steps: `scripts/agents/shots/features/F-bar-01.json`
@@ -433,7 +521,7 @@ its number unused.
 
 ### F-bar-03 Text size
 - Try: Select text and open Text size.
-- Good: Offers the site's own size classes or variables, written as the site writes them.
+- Good: Offers the site's own size classes or variables, written as the site writes them; the chosen size applies at once, also right after Bold, with no "source changed" refusal.
 - Files: `src/native-text-size.ts`, `src/controllers/page-structure-controller.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-text-size.spec.ts`
@@ -497,7 +585,7 @@ its number unused.
 
 ### F-bar-11 Right-click element menu
 - Try: Right-click a section in the page.
-- Good: A menu of the actions that fit it (Make component on containers only); Escape, a press or a scroll closes it (B4, B5).
+- Good: A menu of the actions that fit it (Make component on containers only); Escape, a press or your scroll closes it (B4, B5), while the page scrolling itself (bringing what you chose into view, Edit component mode showing its part) leaves it open.
 - Files: `src/components/element-menu.ts`, `src/page-builder-host.ts`
 - Phone: no
 - Spec: `tests/native-save/native-make-component-menus.spec.ts`
@@ -589,7 +677,7 @@ its number unused.
 
 ### F-component-03 Edit component mode
 - Try: Select an instance and press its pencil (or Edit component).
-- Good: The instance is framed in place, its template edits for every page, the page around is not clickable, Done leaves without reload (B11).
+- Good: The instance is framed in place, its template edits for every page, the page around is not clickable, Done leaves without reload, back to the instance selected with its stylesheet, even pressed while the mode still loads (B11).
 - Files: `src/page-builder/edit-component-mode.ts`, `src/page-builder/edit-component-mode.css`, `src/page-builder/component-mode.ts`, `src/page-builder/edit-mode-bar-fit.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-edit-component-mode-actual.spec.ts`
@@ -655,7 +743,7 @@ its number unused.
 
 ### F-media-01 Media tab
 - Try: Open the Media tab between Pages and Files.
-- Good: Square tiles of just the picture, names on hover or focus, the One bar of search, Filter, + and More with 16 px above the grid (L5, L7, S2).
+- Good: Tiles with rounded corners, four across on a computer with 12 px between, each with its name under it; a selected tile with keyboard focus shows the focus ring inside its selection ring (U7); the One bar of search, Filter, + and More on the head row beside Pages | Media | Files (mock-up 05 v2; L5, L7, S2).
 - Files: `src/page-builder/media-library-view.ts`, `src/page-builder/media-library-shell.ts`, `src/page-builder/media-library-grid.ts`, `src/page-builder/media-picker.css`
 - Phone: yes
 - Spec: `tests/native-save/native-media-tab.spec.ts`
@@ -711,8 +799,8 @@ its number unused.
 
 ### F-media-08 Replace everywhere
 - Try: In File details choose Replace everywhere and pick another picture.
-- Good: Every page shows the new picture under the old address, in one Undo; the old one goes to Recently removed.
-- Files: `src/page-builder/media-library-replace.ts`, `src/page-builder/media-replace-rules.ts`, `src/page-builder/replace-everywhere.ts`
+- Good: Every page shows the new picture under the old address, in one Undo (the top bar's, or the Undo beside the new picture in File details, which stays through refreshes while that step is the newest); the old one goes to Recently removed.
+- Files: `src/page-builder/media-library-replace.ts`, `src/page-builder/media-library-details.ts`, `src/page-builder/media-replace-rules.ts`, `src/page-builder/replace-everywhere.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-media-rename.spec.ts`
 - Steps: none yet (the starter has one PNG, so Replace everywhere offers nothing else to choose)
@@ -881,10 +969,10 @@ its number unused.
 
 ### F-code-02 Linked styles pane
 - Try: Select a heading and look at the second pane.
-- Good: The stylesheet rule that styles it opens beside the page, with chips for the rules that apply.
-- Files: `src/controllers/linked-styles-controller.ts`, `src/style-cascade.ts`, `src/styles-index.ts`
+- Good: The stylesheet rule that styles it opens beside the page, with chips for the rules that apply. On a phone (U4) a chip is 44 px to tap and 28 px to see, and both panes' titles are tall enough for the 44 px chip, so their code starts level (as in Lex's approved prototype, TOOLS-269).
+- Files: `src/controllers/linked-styles-controller.ts`, `src/style-cascade.ts`, `src/styles-index.ts`, `src/style.css`, `src/screens/*.css`
 - Phone: yes
-- Spec: `tests/native-save/native-selector.spec.ts`
+- Spec: `tests/native-save/native-selector.spec.ts`, `tests/native-save/native-phone-tap-targets.spec.ts`
 - Steps: `scripts/agents/shots/features/F-code-02.json`
 
 ### F-code-03 CSS help
@@ -904,8 +992,8 @@ its number unused.
 - Steps: none yet (needs typing inside the code editor)
 
 ### F-code-05 Hide and resize code
-- Try: Drag the code edge down to hide it, press its grip to restore; use Hide code from the palette.
-- Good: Code hides completely and comes back at its old height with the cursor and Undo kept.
+- Try: In a fresh browser open a site: the code pane starts closed. Press its grip (or use Show code from the palette) to open it, reload, then drag the code edge down to hide it and reload again.
+- Good: The code pane starts closed until you open it, and then remembers whether you left it open or closed. A repository with no home page (plain files, no preview) always shows its code. Code hides completely and comes back at its old height with the cursor and Undo kept.
 - Files: `src/components/code-resize.ts`, `src/components/resize-handle.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-code-visible.spec.ts`
@@ -920,12 +1008,20 @@ its number unused.
 - Steps: none yet (needs a drop inside the code editor)
 
 ### F-code-07 Fast first paint before code loads
-- Try: Open a site and type in the page before the code editor has loaded.
-- Good: The page paints first; edits are drafts at once, in order, and Save works.
-- Files: `src/lazy-loaders.ts`, `src/lazy-module.ts`
+- Try: Open a site and type in the page before the code editor has loaded; then open the code pane.
+- Good: The page paints first; edits are drafts at once, in order, and Save works. With the code pane closed the code editor is not downloaded at all; opening the pane loads it then. A pane left open loads it after the page is on screen.
+- Files: `src/lazy-loaders.ts`, `src/lazy-module.ts`, `src/controllers/code-panes-controller.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-monaco-deferred.spec.ts`
 - Steps: none yet (needs typing in the page before the code editor loads)
+
+### F-code-08 Others' carets in the code pane
+- Try: In two browsers (see F-canvas-15), open the same page in both with its code showing, and type in the code pane of each; connect an agent to the same page if you have one. Hover the small circle on top of the other person's caret, then click the undo at the end of their name tag.
+- Good: Each browser shows the other's caret as a thin line in their colour with a small solid circle of the same colour on top, as in the script editor: their first letter in white (dark in a dark theme), or for an agent a tiny icon of its program (Claude, OpenAI, Gemini, or a plain one); no ring round the circle. Hover, a tap or keyboard focus opens the circle into the full name, which slides out of the circle (TOOLS-219 follow-up) (cut with an ellipsis where the pane is narrow, the tag opening on the side with room); a selection shows as a light tint of their colour. While their latest change can be taken back, the open name tag ends with an undo button; it takes back only their words, in every browser, and your Undo brings them back. A caret fades in and out and moves with the words around it as others type; with reduced motion nothing slides (U6, U7, U8; S4: no toast). An agent you connected shows its caret even when nobody else has the page open (TOOLS-219). A caret inside a folded section shows once you open the fold.
+- Files: `src/components/live-carets.ts`, `src/components/live-carets.css`, `src/live-text.ts`, `src/components/code-editor.ts`, `src/components/source-editor.ts`, `src/components/caret-flag.ts`, `src/session-carets.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-code-carets.spec.ts`, `tests/native-save/native-carets-guest-agent.spec.ts`
+- Steps: none yet (needs two browsers signed in at once)
 
 ## Versions and history
 
@@ -955,16 +1051,16 @@ its number unused.
 
 ### F-history-04 Whole-site history
 - Try: In History choose Whole site and unfold a commit.
-- Good: Every commit lists its files; a file opens as it was then.
-- Files: `src/components/commit-history.ts`
+- Good: Every commit lists its files; a file opens as it was then. On a phone (U4) the file rows and a commit's ⋯ are 44 px to tap, so the file list is about 1.5 times longer (Lex accepted, TOOLS-269).
+- Files: `src/components/commit-history.ts`, `src/components/commit-history.css`
 - Phone: yes
-- Spec: `tests/native-save/native-history.spec.ts`
+- Spec: `tests/native-save/native-history.spec.ts`, `tests/native-save/native-phone-tap-targets.spec.ts`
 - Steps: `scripts/agents/shots/features/F-history-04.json`
 
 ### F-history-05 Drafts survive a reload
-- Try: Edit, reload the tab.
-- Good: Every unsaved change is still there, even past 5 MB.
-- Files: `src/drafts.ts`, `src/draft-store.ts`, `src/browser-storage.ts`
+- Try: Edit, reload the tab. Reload with a damaged old browser draft beside healthy drafts.
+- Good: Every healthy unsaved change is still there, even past 5 MB. A damaged old draft never hides the others. One the editor can repair comes back as a normal draft, and one whose text is already saved (in a newer draft of the file, or on GitHub) goes, both without a word. Only a damaged copy that may still hold unsaved work makes the code pane say some drafts could not be recovered, and that copy stays kept.
+- Files: `src/drafts.ts`, `src/drafts-recovery.ts`, `src/main.ts`, `src/draft-store.ts`, `src/browser-storage.ts`, `src/components/source-editor.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-draft-storage.spec.ts`
 - Steps: none yet (needs a reload)
@@ -1027,12 +1123,20 @@ its number unused.
 - Spec: `tests/native-save/native-discard.spec.ts`
 - Steps: `scripts/agents/shots/features/F-publish-06.json`
 
+### F-publish-07 Saving names everyone who changed the files
+- Try: In two browsers (see F-canvas-15), change the same page in both, and ask an agent connected from one of them to change it too. Reload one browser, then Publish from it and open the commit on GitHub. Then change the page again in that browser only and Publish once more.
+- Good: One commit holds everyone's changes. Its message names, after what it does, everyone else whose changes it carries ("Changes by anna and Claude Code (agent)."), someone who only deleted text too, even after a reload; the one who pressed Publish is its author and is not named again. An agent writing into your drafts is named even with live sharing off. The next commit names only who changed the files since: no one for your own change alone, and not someone who only joined the page or whose text was saved already (in this browser or the other). Someone typing while the save is on its way is named in the next commit. A discarded file, or one back to its saved text, names no one. Nothing new shows in the editor (S4).
+- Files: `src/save-authors.ts`, `src/live-text.ts`, `src/components/publish-menu.ts`, `src/controllers/save-publish-controller.ts`, `worker/publish.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-save-authors.spec.ts`
+- Steps: none yet (needs two browsers signed in at once)
+
 ## Agents menu and agent connection
 
 ### F-agent-01 Connect to MCP
 - Try: Open the project menu and press Connect to MCP, then paste the prompt into an agent.
-- Good: Three actions only (Connect to MCP, Wait for MCP, Disconnect MCP); the label confirms the copy and the dot shows the state, with no toast or explainer (S1, S4). Connect to MCP copies a prompt even when an agent already uses the site's connection, then offers Disconnect MCP. Whatever the clipboard does (an Electron webview that never answers included), the button ends in Copied or the problem dot within a few seconds.
-- Files: `src/components/agent-menu.ts`, `src/components/agent-menu.css`, `src/agent-resume.ts`, `src/agent-menu-host.ts`, `src/controllers/agent-controller.ts`
+- Good: Three actions only (Connect to MCP, Wait for MCP, Disconnect MCP), beside the agents working now while agents are on (F-agent-11); the label confirms the copy and the dot shows the state, with no toast or explainer (S1, S4). Connect to MCP copies a prompt even when an agent already uses the site's connection, then offers Disconnect MCP. Whatever the clipboard does (an Electron webview that never answers included), the button ends in Copied or the problem dot within a few seconds. After time away (the laptop asleep, the connection's retries used up, a permission past its 8 hours, the sign-in ended), coming back or opening the menu shows the real state, and a press still copies a working prompt or shows the problem dot (am-51). After a failed attempt to make this tab the one that receives agent changes, the press tries that again, then copies (am-53).
+- Files: `src/components/agent-menu.ts`, `src/components/agent-menu.css`, `src/agent-resume.ts`, `src/agent-menu-host.ts`, `src/agent-host.ts`, `src/agent-path.ts`, `src/controllers/agent-controller.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-mcp-menu.spec.ts`
 - Steps: `scripts/agents/shots/features/F-agent-01.json`
@@ -1054,20 +1158,20 @@ its number unused.
 - Steps: none yet (needs a connected agent)
 
 ### F-agent-04 Ask agent and pins
-- Try: Select an element, press Ask agent and type a request; answer its question on the pin.
-- Good: A numbered pin shows waiting, working, a question (orange) or done (grey); history stays in this browser.
-- Files: `src/components/agent-pins.ts`, `src/components/agent-pins.css`, `src/components/agent-pin-geometry.ts`, `src/agent-records.ts`
+- Try: Select an element, press Ask agent and type a request; ask again on the same element; answer a question on its pin, or open a done pin and send a follow-up.
+- Good: A numbered pin shows waiting (blue), the agent on it in that agent's colour with its name, a question (orange) or done (grey, no name); taken by an agent's wait, the pin shows that agent at once; a watchdog's take (an agent that only waits) shows the connection's one agent at work (with several, the spinner until one reads or replies; with none, the watchdog until one acts) and keeps it until done; one element holds several pins side by side, they and Ask agent's note standing clear of a short line just above a heading (an eyebrow) when there is room; every pin's card has a box and Send, and a follow-up reopens the pin for the same agent; that agent's outline on the element has no second name chip; Ask agent stays icon-only; history stays in this browser.
+- Files: `src/components/agent-pins.ts`, `src/components/agent-pins.css`, `src/components/agent-pin-geometry.ts`, `src/components/native-preview-runtime.js`, `src/agent-records.ts`, `shared/agent-requests.ts`, `src/agent-presence.ts`, `src/agent-menu-host.ts`, `src/components/agent-menu.ts`
 - Phone: yes
-- Spec: `tests/native-save/native-mcp.spec.ts`
+- Spec: `tests/native-save/native-mcp.spec.ts`, `tests/native-save/native-agent-pins.spec.ts`, `tests/native-save/native-agent-pins-actual.spec.ts`
 - Steps: none yet (needs a connected agent)
 
 ### F-agent-05 Agent presence
-- Try: Watch while an agent works on a section.
-- Good: The section is outlined with the agent's name chip and a dot in Page structure.
-- Files: `src/agent-presence.ts`
+- Try: Watch while several agents (or one agent's named subagents) work on sections of the page shown and on another page; let one ask you a question.
+- Good: Each agent's section is outlined in its own colour (green, violet, pink, teal, in order of arrival) with its name chip (its own name, else its program's, else "Agent"); its dot sits on that section's Page structure row, and an agent on another page (or on the shown page as a whole, such as its details) dots that page's row in Pages and files; a question turns only that agent's chip orange; nothing else (no bars, status text or toasts; S1).
+- Files: `src/agent-presence.ts`, `src/components/agent-dots.ts`, `src/components/agent-dots.css`, `src/components/native-preview-runtime.js`, `src/components/page-structure.ts`, `src/components/pages-tree.ts`
 - Phone: yes
-- Spec: `tests/native-save/native-agent-presence.spec.ts`
-- Steps: none yet (needs a connected agent)
+- Spec: `tests/native-save/native-several-agents.spec.ts`, `tests/native-save/native-agent-presence.spec.ts`
+- Steps: none yet (needs connected agents)
 
 ### F-agent-06 Agents stay on across tabs and reloads
 - Try: Reload, open a second tab, close the first.
@@ -1100,6 +1204,112 @@ its number unused.
 - Phone: yes
 - Spec: `tests/native-save/native-agent-recovery.spec.ts`
 - Steps: none yet (needs a connected agent and full browser storage)
+
+### F-agent-10 Several agents on one page
+- Try: Have two agents change different sections of the same page at once.
+- Good: Both changes land; an agent is refused only when another changed the very same words or section, and then it retries at once.
+- Files: `shared/agent-edit.ts`, `src/agent-part.ts`, `src/agent-tools-edit.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-agent-exact-part.spec.ts`
+- Steps: none yet (needs two connected agents)
+
+### F-agent-11 Stop one agent
+- Try: With two agents at work, open the project menu and press Stop beside one of them.
+- Good: The open menu lists the agents working now, each with its coloured dot (orange while it asks), its name and Stop. Stop ends that agent only: its row, outline, chip and dots go at once, its next calls are refused, the focus goes to the agents' list, or the menu once none is left (never another Stop or Disconnect MCP), and the other keeps working. A stop lasts until Disconnect MCP, which still ends them all. A tab not receiving the agents' calls lists only the agents asking a question. The menu has no "Pins go to" (removed, am-50): pins go to whichever connected agent takes them first, and the helper starts the agent its own start command names (Claude Code by default). No toast or explainer (S1, S4); Stop is a 44 px target on touch (U6).
+- Files: `src/components/agent-menu.ts`, `src/components/agent-menu.css`, `src/agent-presence.ts`, `src/agent-stops.ts`, `shared/agent.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-mcp-menu.spec.ts`
+- Steps: none yet (needs connected agents)
+
+### F-agent-12 An agent shows where it works and checks its work with a picture
+- Try: Ask a connected agent to say where it works before changing a section (working_here), then to take a picture of the page at your width and at a phone's (screenshot_preview).
+- Good: Before it changes anything, the agent's outline and name chip stand on the section it names, with its dot on that section's Page structure row (on another page: that page's row in Pages and files); it moves when the agent says it moved, and goes when it says it is done or five minutes later. The picture shows the page as your preview draws it, at your width or 390 px wide (the phone picture laid out for a phone), its first screen or one section; nothing changes on your screen but the page shown. No toast or status text (S1, S4).
+- Files: `src/agent-picture.ts`, `src/components/native-preview-runtime.js`, `src/components/native-preview.ts`, `src/agent-presence.ts`, `src/agent-site.ts`, `worker/mcp.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-agent-picture.spec.ts`
+- Steps: none yet (needs a connected agent)
+
+### F-agent-13 An agent asks first, and its change undoes in one click
+- Try: Ask a connected agent to check with you before it changes the hero heading (ask_user), answer in the orange pin, and let it finish. Then open the done pin and choose Undo. Ask it to change something and take it back (discard_change).
+- Good: The agent's question stands in an orange pin on the element it names, its name in the card; your answer from the pin's box goes straight to the agent, which goes on (its pin in its colour, then grey when done). Undo on a done pin's card puts back every file the agent changed for it, as one step, and then reads Undone, with no toast; the editor's Undo brings the agent's change back and the card offers Undo again. It shows only while this tab still keeps the change (not after a reload). A change the agent discards leaves the page as it was, said in the status line only. A pin offers Undo only for its own agent's changes. A file changed since (your typing, another change on top) is refused in the card in plain words ("This page changed since Copy editor's change. Nothing was undone.", another page by its title, never a file path); after Undo the focus stays in the card. No toast (S1, S4).
+- Files: `src/agent-watch.ts`, `shared/agent-requests.ts`, `src/agent-changes.ts`, `src/guarded-edit/commit.ts`, `src/components/agent-pins.ts`, `src/agent-site.ts`, `src/agent-site-host.ts`, `worker/mcp.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-agent-ask-undo.spec.ts`
+- Steps: none yet (needs a connected agent)
+
+### F-agent-14 The helper starts your agent for each pin
+- Try: Choose Connect to MCP, paste the prompt into Claude Code and ask it to keep picking up your pins after the conversation (it starts the helper, `helper/`, detached from the chat, or tells you to run its command in a terminal you keep open; `tests/editor-helper.test.ts` tries it against the local Worker). Close the chat, then pin "Make this friendlier" on a heading.
+- Good: Within seconds the pin turns to Claude Code, in its colour and name, without any chat open. Its question comes to the pin; your answer goes back to the same agent, which finishes and turns the pin grey. Claude Code has no shell or file tools there; an agent started with its own command (`--agent-command`) that wants a tool outside the editor's asks "Allow …?" on the pin first, and only a yes lets it. Disconnect MCP ends the helper and its agents. No toast or explainer (S1, S4).
+- Files: `src/agent-prompts.ts`
+- Phone: no
+- Spec: none
+- Steps: none yet (needs the helper published and running)
+
+### F-agent-15 Undo an agent's change from its name chip
+- Try: Ask a connected agent to say where it works (working_here) on the hero and change its heading, with no pin. Choose Undo on its name chip on the page. Then press Ctrl+Z. Type in the heading and choose the chip's Undo again.
+- Good: The chip on the agent's outline reads "Copy editor  Undo" once it changed that page. Undo puts the page back as it was before the agent's latest change there, as one step of its own, and then reads Undone (disabled), with no toast and nothing selected on the page. Ctrl+Z brings the change back and the chip offers Undo again. It offers only a change that wrote this page: one the agent made to another page waits on that page. Undo works by click, or from the keyboard (Tab reaches it, Enter or Space presses it, with a focus ring, and the focus stays on it), and on a phone its press target is 44 px tall. A right-click or a drag from it does nothing to the page. Once you typed in that section, the chip says in plain words why nothing was undone ("This page changed since Copy editor's change. Nothing was undone."), the chip growing upward (under the section when there is no room above) so it stays off the section, the edit bar and the section's "+". If the agent changed the page again since the chip offered its change, nothing is undone and the chip offers the newer one. The chip shows only while the agent is at work there, and Undo only while this tab keeps its change (not after a reload). Undo works the same as a done pin's (F-agent-13). Light and dark (S1, S3, S4).
+- Files: `src/agent-changes.ts`, `src/agent-site-host.ts`, `src/agent-presence.ts`, `src/components/native-preview.ts`, `src/components/native-preview-runtime.js`, `src/workspace-mount.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-agent-chip-undo.spec.ts`
+- Steps: none yet (needs a connected agent)
+
+## Inbox
+
+### F-inbox-01 The Inbox in the top bar
+- Try: At 1280 px look between History and Publish, then click the tray button. Press Escape. Do it again on a site where nothing waits.
+- Good: A 28 px tray button sits between History and Publish (mock-up 05 v2). While something waits it wears a small orange dot, never a number. Its panel opens under it, headed "Inbox", one row per item: an icon, what needs doing ("Picture without a description") and where ("Home page", "/about/"), with the first row focused. Nothing waiting: no dot, and the panel says "All done" with a check in one line; opened before the pages are read (or, after a switch, the new site's) it says "Checking pages…" and lists nothing. Escape or a click outside closes it and the keyboard goes back to the tray. A repository with no site says "All done". Rows drawn before a switch to another site or branch never act on the new one: the list is checked again. No toast and no explainer text. Light and dark (S1, S3, S4).
+- Files: `src/inbox/inbox-host.ts`, `src/inbox/inbox.ts`, `src/inbox/inbox.css`, `src/workspace-shell.ts`, `src/style.css`, `src/screens/*.css`
+- Phone: no
+- Spec: `tests/native-save/native-inbox.spec.ts`
+- Steps: `scripts/agents/shots/features/F-inbox-01.json`
+
+### F-inbox-02 An Inbox item goes to its spot and goes away once fixed
+- Try: On a page with a picture that has no alt text, open the Inbox and click "Picture without a description". Write the alt text in the edit bar. Remove a page's title with F2 in Pages, then click its "Page without a title" row.
+- Good: Every page of the site is checked, not only the open one, after load and after each change. The picture's row opens its page if needed (also when a Ctrl+click on a link took the canvas to another page), closes the Inbox and selects the picture with the edit bar on its missing alt text; once a description is written the row and the dot go by themselves (no "mark as read"). The title's row opens that page's Page settings. Each picture is listed once per page, as the edit bar judges it, including one shown only through `srcset` or a `<picture>`'s source (with no Decorative); a picture inside a `<template>` the page does not show is not listed. A title's row opens Page settings only if you are still on that site.
+- Files: `src/inbox/site-items.ts`, `src/inbox/inbox.ts`, `src/inbox/inbox-item.ts`, `src/site-text-index.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-inbox.spec.ts`
+- Steps: none yet (the real starter has nothing waiting)
+
+### F-inbox-03 Decorative from the Inbox
+- Try: Open the Inbox on a site with a picture stored in the site that has no alt text, and choose Decorative on its row. Reload.
+- Good: Decorative turns busy while it works, then the row goes and the dot with it. The picture gets `alt=""` on that page and the place's Media record is marked decorative, exactly as Media's own Decorative writes it, as one Undo step; when another use of the same picture on that page has words, only the waiting one is marked and the words stay (one press per waiting use). A change to the page since its row was drawn is never overwritten; after a reload it stays done. A picture from another address, or whose file the site does not hold, offers no Decorative. Pressed just before you switch site or branch, it changes nothing and says so.
+- Files: `src/inbox/inbox.ts`, `src/page-builder/media-workspace.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-inbox.spec.ts`
+- Steps: none yet (the real starter has nothing waiting)
+
+### F-inbox-04 Dots in Pages and Media
+- Try: With something waiting in the Inbox, open Pages, then Media.
+- Good: The page with something waiting wears a small orange dot on its page icon's corner in Pages (never cut off with a long name), and a picture with no description wears one on its Media tile; the dots go when the Inbox item does.
+- Files: `src/inbox/inbox.ts`, `src/inbox/inbox.css`, `src/page-builder/media-workspace.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-inbox.spec.ts`
+- Steps: none yet (the real starter has nothing waiting)
+
+### F-inbox-05 The Inbox on a phone
+- Try: At 390 px, with something waiting, look at the bar, open the Menu, close it and tap the bar's Inbox button.
+- Good: The tray button stays on the phone's one-row bar as a 44 px target with the orange dot, as in the approved sketch (TOOLS-188); the Menu button has no dot and the Menu no Inbox row. Tapping the tray opens the Inbox panel within the screen, its rows and Decorative 44 px targets (U6); closing it brings the keyboard back to the tray.
+- Files: `src/style.css`, `src/screens/*.css`, `src/inbox/inbox.css`, `src/components/top-bar-phone.ts`, `src/components/top-bar-menu-rules.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-inbox.spec.ts`
+- Steps: none yet (phone only; a feature try also runs at 1280 px, where the Menu is not shown)
+
+### F-inbox-06 Links, headings and videos in the Inbox
+- Try: On a site where Home has a link that only says "click here", a link that is only an icon, a heading that skips a level (H2 to H4) and a video without subtitles, open the Inbox. Click each row; then choose Use H3 on the heading's row and No speech on the video's.
+- Good: Each is one row with its icon, what needs doing ("Link without a name", "Link that only says “click here”", "Heading skips a level", "Video without subtitles") and where. Its actions sit on a strip under the row, inside the panel at 340 px: Fix with AI on the links, the edit bar's one-press Use H3 on the heading (no AI there), No speech on the video (no AI there). A row goes to its spot like any other, with the edit bar on what is missing. Use H3 and No speech turn busy, then the row goes by itself; each is one Undo step. What a page may give into a shared part's slot (a slot's fallback, or a link around a slot) is not listed in the part, nor yet on the pages. No toast. Light and dark (S1, S3, S4).
+- Files: `src/inbox/site-items.ts`, `src/inbox/inbox.ts`, `src/inbox/inbox.css`, `src/inbox/inbox-item.ts`, `src/inbox/inbox-fixes.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-inbox.spec.ts`
+- Steps: `scripts/agents/shots/features/F-inbox-06.json`
+
+### F-inbox-07 Fix with AI, Fix all with AI and shared parts in the Inbox
+- Try: With a picture without a description inside the shared header, open the Inbox and click its row. With no agent connected, look at Fix with AI and Fix all with AI. Connect an agent (Connect to MCP), choose Fix with AI on a picture, change the words, Accept. Then choose Fix all with AI and Accept all.
+- Good: The shared part's row reads "Site header · changes N pages" in the component violet; its click opens the header in Edit component mode on a page that uses it, the note "Site header is a shared part. A change here shows on all N pages that use it." in its bar, and the picture selected with its Alt text missing. With no agent connected, each Fix with AI and Fix all with AI says so on itself, greyed (the row still goes to its spot to fix it by hand). With an agent: the button reads Thinking… while the agent is asked (one request per row through the agent channel, its pin let go once answered); the suggestion shows in the row in a field to change, with Accept ("Accept on N pages" in a shared part) and Not now; nothing changes until Accept, which writes the words as one Undo step and reads Accepted until the row goes. A suggestion that fails says "No suggestion · Try again" on its button. Fix all with AI asks for every picture and link at once; then it becomes Accept all, saying how many pages all of them change ("Accept all on 3 pages"); empty or still vague words are refused on their row. No toast. Light and dark (S1, S3, S4).
+- Files: `src/inbox/inbox.ts`, `src/inbox/inbox.css`, `src/inbox/inbox-fixes.ts`, `src/inbox/inbox-agent.ts`, `src/agent-replies.ts`, `src/agent-menu-host.ts`
+- Phone: yes
+- Spec: `tests/native-save/native-inbox.spec.ts`, `tests/native-save/native-inbox-ai.spec.ts`
+- Steps: `scripts/agents/shots/features/F-inbox-07.json`
 
 ## Command palette
 
@@ -1153,20 +1363,20 @@ its number unused.
 - Spec: `tests/native-save/native-phone-sheet.spec.ts`
 - Steps: `scripts/agents/shots/features/F-phone-02.json`
 
-### F-phone-03 Phone top bar and explorer
-- Try: On a phone open the explorer from the top bar.
-- Good: The top bar stays one row with Publish in view; the explorer never covers Publish.
-- Files: `src/workspace-mount.ts`, `src/style.css`
+### F-phone-03 Phone top bar, its Menu and the explorer
+- Try: On a phone tap the site and page name to open Pages; tap Menu and use its rows (Pages, Add a block, Page structure, Code, Screen size, History, Share a preview link, Site settings, Switch site).
+- Good: One 44 px row (the site and page name, Undo, Publish, Menu) and nothing else above the page: no block rail or canvas bar rows. The Menu is a bottom sheet over a dimmed page; a tap outside, Escape or the grabber closes it; each row does what its control does on a wide screen, Screen size shows the pressed size and stays open. A long project name wraps in the Menu's heading, and at 320 and 390 px and 200% zoom the sheet never runs past the screen. The explorer never covers Publish (Lex's phone layout of 2026-11-11, U4, U5, S4).
+- Files: `src/workspace-mount.ts`, `src/style.css`, `src/screens/*.css`, `src/components/top-bar-phone.ts`, `src/components/top-bar-phone.css`, `src/components/top-bar-menu-rules.ts`
 - Phone: yes
-- Spec: `tests/native-save/native-explorer-size.spec.ts`
+- Spec: `tests/native-save/native-top-bar.spec.ts`, `tests/native-save/native-explorer-size.spec.ts`, `tests/native-save/native-setup-checklist.spec.ts`
 - Steps: none yet (the try also runs at 1280, where there is no phone top bar)
 
 ### F-phone-04 Touch without sticky hover
 - Try: Tap rows, tiles and menu items on a touch screen.
-- Good: Nothing stays lit after a tap; every target is 44 px (U6).
+- Good: Nothing stays lit after a tap; every target is 44 px; the Inbox's fields show words of 16 px or more, so the phone does not zoom in (U6).
 - Files: `src/theme.css`, `src/components/row-action-overlay.css`
 - Phone: yes
-- Spec: `tests/native-save/native-media-touch-contrast.spec.ts`
+- Spec: `tests/native-save/native-media-touch-contrast.spec.ts`, `tests/native-save/native-setup-checklist.spec.ts`
 - Steps: none yet (needs a touch screen; tries use a mouse)
 
 ### F-phone-05 Phone on its side
@@ -1176,3 +1386,21 @@ its number unused.
 - Phone: yes
 - Spec: `tests/native-save/native-phone-sheet.spec.ts`
 - Steps: none yet (needs a phone held on its side; tries use 900 px tall windows)
+
+### F-phone-06 Slim top bar on a wide screen
+- Try: At 1280 px look along the top bar; open the project menu and the page button. Type in the page's heading, press Ctrl+Z, then press Redo.
+- Good: One 44 px row: the project tile (at the bar's own left padding, with no space of its own on the left) and name in 13 px, a thin faint "/", the page button (28 px, a muted caret), then Undo, Redo and History as 28 px buttons 4 px apart, and Publish (28 px) on the right with no divider before Publish (atomic catalogue ticket 66, version B; mock-up 05 v2). Ctrl+Z while typing on the page takes the typing back as the Undo button does: Undo greys out, Redo lights up and brings it back (TOOLS-220).
+- Files: `src/workspace-mount.ts`, `src/style.css`, `src/screens/*.css`, `src/components/source-editor.css`, `src/components/native-preview-runtime.js`
+- Phone: no
+- Spec: `tests/native-save/native-top-bar.spec.ts`
+- Steps: none yet (desktop only)
+
+## Design board
+
+### F-catalogue-01 Edit a component's CSS on the design board
+- Try: Open the catalogue, choose Sharing row, Row menu or Confirm dialog, edit its CSS, then reset it.
+- Good: The CSS section shows the part's own file on the components layer. Edits and deleted rules affect only the live cell, in either theme. Working menus and dialogs keep their frames, while state cells stay unchanged.
+- Files: `src/catalogue/board.ts`, `src/catalogue/frame.ts`, `src/catalogue/parts.ts`, `src/catalogue/component-css.ts`, `src/ui/row-menu/row-menu.css`, `src/ui/dropdown/dropdown.css`, `src/ui/flyout/flyout.css`, `src/ui/share-row/share-row.css`, `src/ui/confirm-dialog/confirm-dialog.css`
+- Phone: no
+- Spec: `tests/native-save/native-catalogue-board.spec.ts`
+- Steps: `scripts/agents/shots/features/F-catalogue-01.json`

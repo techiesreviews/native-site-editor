@@ -34,8 +34,8 @@ test("rename updates references and metadata in one Undo", async ({ page, baseUR
   await panel.getByRole("button", { name: "Save details", exact: true }).click();
   await expect.poll(async () => (await storedDraft(page, ".editor/media.json"))?.content).toContain("Studio portrait");
   await panel.getByLabel("File name", { exact: true }).fill("garden-desk.svg");
-  // Not on GitHub Pages: the forwarding hint, not the GitHub Pages note (slice 81).
-  await expect(panel.getByText("Links from other sites to the old name forward to the new one, on hosts that read the site's _redirects file.", { exact: true })).toBeVisible();
+  // Not on GitHub Pages: no forwarding explainer and no GitHub Pages note (slice 81).
+  await expect(panel.getByText("Links from other sites to the old name forward to the new one, on hosts that read the site's _redirects file.", { exact: true })).toHaveCount(0);
   await expect(panel.getByText("GitHub Pages doesn't forward old addresses, so links to the old one will stop working.", { exact: true })).toHaveCount(0);
   await panel.getByRole("button", { name: "Save details", exact: true }).click();
   // File details reopens on the renamed file; Back shows its tile.
@@ -70,6 +70,8 @@ test("one Save details with a description, Always keep and a new name is one Und
   await expect(panel.getByLabel("File name", { exact: true })).toHaveValue("garden-desk.svg");
   await expect(panel.getByLabel("Description", { exact: true })).toHaveValue("Studio portrait");
   await expect(panel.getByRole("checkbox", { name: "Always keep", exact: true })).toBeChecked();
+  // The records draft is written just after the fields show the save: wait for it under load.
+  await expect.poll(() => storedDraft(page, ".editor/media.json")).toBeDefined();
   const records = JSON.parse((await storedDraft(page, ".editor/media.json"))!.content!);
   expect(records.files["images/garden-desk.svg"]).toEqual({ description: { text: "Studio portrait" }, alwaysKeep: true });
   await expect.poll(source).toEqual(before.replaceAll("studio-desk.svg", "garden-desk.svg"));

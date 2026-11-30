@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript-eslint-api";
 
 const slash = path => path.replaceAll("\\", "/");
-const subject = file => /^(src|shared|worker)\//.test(file);
+/** Production modules: src, shared and worker, but a test beside its code (src/ui/<part>/<part>.test.ts). */
+const subject = file => /^(src|shared|worker)\//.test(file) && !/\.test\.ts$/.test(file);
 const allowedSource = file => subject(file) || /^vite(?:\.config|-.*)\.ts$/.test(file);
 const allowFile = "scripts/check-exports.allow.json";
 
@@ -61,8 +62,8 @@ function reachableFiles(roots, root, sourceFile, resolveModule) {
 export function productionPrograms(root) {
   const cache = new Map();
   return [
-    { config: "tsconfig.json", roots: ["src/main.ts", "src/components/native-preview-runtime.ts", "vite.config.ts"] },
-    { config: "worker/tsconfig.json", roots: ["worker/index.ts"] },
+    { config: "tsconfig.json", roots: ["src/main.ts", "src/boot-early.ts", "src/live-guest.ts", "src/preview-visit.ts", "src/catalogue/main.ts", "src/components/native-preview-runtime.ts", "vite.config.ts"] },
+    { config: "worker/tsconfig.json", roots: ["worker/index.ts", "worker/preview-entry.ts"] },
   ].map(({ config, roots }) => {
     const configPath = resolve(root, config);
     const loaded = ts.readConfigFile(configPath, ts.sys.readFile);

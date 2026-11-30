@@ -346,8 +346,9 @@ test("a committed edit whose reply arrives after the deadline stays unknown on t
     assert.equal(result.state, "unknown"); assert.match(result.message, /get_command_status.*do not replay/);
     const status = payload(await h.rpc("get_command_status", { requestId: "late" }));
     assert.equal(status.state, "applied"); assert.equal(status.result.image, "smaller"); assert.equal(browser.history.length, 1);
-    const duplicate = payload(await h.rpc("adding_settings", { image: "smaller", requestId: "late" }));
-    assert.deepEqual(duplicate, status); assert.equal(browser.history.length, 1);
+    // A duplicate answers as its status does, with the change's next step (ticket am-14).
+    const { next, ...duplicate } = payload(await h.rpc("adding_settings", { image: "smaller", requestId: "late" }));
+    assert.deepEqual(duplicate, status); assert.match(next, /^list_media shows it now/); assert.equal(browser.history.length, 1);
   } finally { await h.worker.dispose(); }
 });
 
@@ -618,3 +619,13 @@ test("a Media change keeps the page open as it arrived with its pin", async () =
   assert.equal(seen?.opened, "index.html");
 });
 
+
+test("a media change whose storage could not confirm it was kept reports unknown even without its error class (TOOLS-264 B1)", async () => {
+  const f = await fixture(), commit = f.records.commit;
+  // The records store's own wording (src/agent-records.ts), as a plain Error: the class did not survive the way here.
+  f.records.commit = async () => { throw new Error("This browser's storage is full and could not confirm whether the change was kept; agent edits are stopped."); };
+  try {
+    const result = body(await f.run(request("adding_settings", { image: "smaller" })));
+    assert.equal(result.state, "unknown"); assert.match(String(result.message), /get_command_status.*do not replay/);
+  } finally { f.records.commit = commit; }
+});

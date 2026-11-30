@@ -4,6 +4,7 @@
 // (icons.css).
 
 import "./icons.css";
+import { drawSvg } from "./ui/icon/icon-options";
 
 import arrowDown from "@phosphor-icons/core/regular/arrow-down.svg?raw";
 import arrowLeft from "@phosphor-icons/core/regular/arrow-left.svg?raw";
@@ -11,6 +12,7 @@ import arrowRight from "@phosphor-icons/core/regular/arrow-right.svg?raw";
 import arrowUp from "@phosphor-icons/core/regular/arrow-up.svg?raw";
 import arrowUpRight from "@phosphor-icons/core/regular/arrow-up-right.svg?raw";
 import arrowsClockwise from "@phosphor-icons/core/regular/arrows-clockwise.svg?raw";
+import broadcast from "@phosphor-icons/core/regular/broadcast.svg?raw";
 import caretDown from "@phosphor-icons/core/regular/caret-down.svg?raw";
 import caretLeft from "@phosphor-icons/core/regular/caret-left.svg?raw";
 import caretRight from "@phosphor-icons/core/regular/caret-right.svg?raw";
@@ -25,6 +27,7 @@ import fileDashed from "@phosphor-icons/core/regular/file-dashed.svg?raw";
 import folder from "@phosphor-icons/core/regular/folder.svg?raw";
 import folderOpen from "@phosphor-icons/core/regular/folder-open.svg?raw";
 import gear from "@phosphor-icons/core/regular/gear.svg?raw";
+import githubLogo from "@phosphor-icons/core/regular/github-logo.svg?raw";
 import house from "@phosphor-icons/core/regular/house.svg?raw";
 import imageSquare from "@phosphor-icons/core/regular/image-square.svg?raw";
 import link from "@phosphor-icons/core/regular/link.svg?raw";
@@ -37,6 +40,7 @@ import sparkle from "@phosphor-icons/core/regular/sparkle.svg?raw";
 import stop from "@phosphor-icons/core/regular/stop.svg?raw";
 import listChecks from "@phosphor-icons/core/regular/list-checks.svg?raw";
 import trash from "@phosphor-icons/core/regular/trash.svg?raw";
+import tray from "@phosphor-icons/core/regular/tray.svg?raw";
 import undo from "@phosphor-icons/core/regular/arrow-u-up-left.svg?raw";
 import redo from "@phosphor-icons/core/regular/arrow-u-up-right.svg?raw";
 import x from "@phosphor-icons/core/regular/x.svg?raw";
@@ -49,6 +53,7 @@ const icons = {
   "arrow-up": arrowUp,
   "arrow-up-right": arrowUpRight,
   "arrows-clockwise": arrowsClockwise,
+  broadcast,
   "caret-down": caretDown,
   "caret-left": caretLeft,
   "caret-right": caretRight,
@@ -62,6 +67,7 @@ const icons = {
   "file-dashed": fileDashed,
   folder,
   "folder-open": folderOpen,
+  "github-logo": githubLogo,
   house,
   "image-square": imageSquare,
   link,
@@ -75,11 +81,17 @@ const icons = {
   sparkle,
   stop,
   trash,
+  tray,
   undo,
   x,
 };
 
 export type IconName = keyof typeof icons;
+
+/** A bundled icon's SVG markup as it is, for the Icon part (src/ui/icon/icon.ts) to size and mark. */
+export function iconSource(name: IconName) {
+  return icons[name];
+}
 
 /** An icon's markup, sized in px and hidden from assistive technology (the control around it carries the name). */
 export function iconMarkup(name: IconName, size = 16, className = "") {
@@ -88,7 +100,7 @@ export function iconMarkup(name: IconName, size = 16, className = "") {
 
 /** Phosphor SVG markup (bundled here or in a lazy chunk), sized and hidden like iconMarkup. */
 export function sizedSvg(svg: string, size = 16, className = "") {
-  return svg.replace("<svg ", `<svg class="${`icon ${className}`.trim()}" width="${size}" height="${size}" aria-hidden="true" focusable="false" `);
+  return drawSvg(svg, `icon ${className}`.trim(), size);
 }
 
 /** SVG markup as an element. */

@@ -1,42 +1,36 @@
-// What the editor says: #status, and the toast beside it (loaded on first
-// use) with the Undo that takes back the step it names.
+// What the editor says: the #status live region, for screen readers (it shows
+// nothing on screen), and the Undo that takes back the step a control names.
 
 import { refuse } from "./components/refusal-note";
-import type { AnnounceAs } from "./components/toast-rules";
-import type { ToastAction } from "./components/toast";
 import type * as sourceEditor from "./components/source-editor";
+
+/** `live`: false once the step the action takes back is no longer the newest (an action with none is always live). */
+export interface UndoAction { label: string; run(): void; live?(): boolean }
 
 export interface AnnouncePorts {
   element: <T extends HTMLElement>(id: string) => T;
   editorModule: Pick<typeof sourceEditor, "latestUndo" | "runVisualHistory">;
 }
 
+/** What `announce()` and the Media screens write to the #status live region: `status` is the element (found in the page when not given). */
+export function say(text: string, status: { textContent: string | null } | null = document.getElementById("status")) {
+  if (status) status.textContent = text;
+}
+
 export function createAnnounce(ports: AnnouncePorts) {
   const { element, editorModule } = ports;
-  type Toast = typeof import("./components/toast");
-  let toast: Toast | undefined, toastLoad: Promise<Toast> | undefined;
-  // Said in #status and shown as the toast (slice 105, loaded on first use).
-  function announce(text: string, as?: AnnounceAs) {
-    element("status").textContent = text;
-    if (as === "quiet") return;
-    showToast(text, as?.undo === undefined ? undefined : undoAction(as.undo));
+  // Said in #status only: the change shows where it happened, and the top bar's Undo takes it back.
+  function announce(text: string) {
+    say(text, element("status"));
   }
-  // Shows `text` (already said in #status) as the toast with `action`.
-  function showToast(text: string, action?: ToastAction) {
-    if (toast) toast.showToast(text, action);
-    else void (toastLoad ??= import("./components/toast")).then(loaded => {
-      toast = loaded;
-      // Said over meanwhile (a refusal, a newer announcement): not shown.
-      if (element("status").textContent === text) loaded.showToast(text, action);
-    });
-  }
-  // The toast's Undo takes back the step it names, the newest one: once another is newer, it refuses.
-  function undoAction(path: string) {
+  // The Undo of the newest step in `path`'s history, bound to that step now: once another is newer, it refuses.
+  function undoAction(path: string): UndoAction | undefined {
     const step = editorModule.latestUndo(path);
-    return step === undefined ? undefined : { label: "Undo", run() {
-      if (editorModule.latestUndo(path) === step) void editorModule.runVisualHistory("undo", path);
+    const live = () => editorModule.latestUndo(path) === step;
+    return step === undefined ? undefined : { label: "Undo", live, run() {
+      if (live()) void editorModule.runVisualHistory("undo", path);
       else refuse("Newer changes came after this one. Use Undo at the top to take them back first.");
     } };
   }
-  return { announce, showToast, undoAction };
+  return { announce, undoAction };
 }

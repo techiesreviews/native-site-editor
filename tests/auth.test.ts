@@ -2,6 +2,7 @@ import { repositoryCacheRequest } from "./session-cache-fake";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handle, type Env, type StoredSession } from "../worker/app.ts";
+import { GITHUB_WEBHOOK_PATH } from "../worker/github-webhook.ts";
 
 function environment() {
   const records = new Map<string, StoredSession>();
@@ -290,4 +291,26 @@ test("repository cache persistence failure keeps a successful GitHub listing sig
   const switched = await handle(new Request(`${origin}/api/accounts/switch`, { method: "POST", headers: { Cookie: `__Host-ase_session=${id}`, Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ login: "lex" }) }), env, fetcher);
   assert.equal(switched.status, 502);
   assert.equal(switched.headers.has("set-cookie"), false);
+});
+
+test("every changing browser route refuses another site's request before anything else, signed in or not (TOOLS-264 S4)", async () => {
+  const { env } = environment();
+  // A route the table does not list is refused (404) before this check: tests/worker-route-table.test.ts (TOOLS-267).
+  const routes = ["/auth/logout", "/auth/setup/unlock", "/api/accounts/switch", "/api/publish", "/api/publish/secrets", "/api/blob", "/api/restore",
+    "/api/repositories", "/api/live/share", "/api/live/preview", "/api/live/preview/off", "/api/agent/connect", "/api/agent/rebind"];
+  for (const path of routes)
+    for (const from of [{ Origin: "https://evil.example" }, {}] as Record<string, string>[]) {
+      const response = await handle(new Request(origin + path, { method: "POST", headers: { ...from, "Content-Type": "application/json" }, body: "{}" }), env);
+      assert.equal(response.status, 403, `${path} ${JSON.stringify(from)}`);
+    }
+});
+
+test("requests that carry no editor Origin by design still pass the origin guard: agents, GitHub's deliveries and agent sign-in", async () => {
+  const { env } = environment();
+  const post = (path: string, headers: Record<string, string> = {}) =>
+    handle(new Request(origin + path, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: "{}" }), env);
+  for (const [path, headers] of [["/mcp", { Authorization: "Bearer ase_nothing" }], [GITHUB_WEBHOOK_PATH, {}], ["/auth/mcp/token", {}], ["/auth/mcp/register", {}]] as const) {
+    const response = await post(path, headers);
+    assert.notEqual(response.status, 403, `${path}: ${await response.text()}`);
+  }
 });

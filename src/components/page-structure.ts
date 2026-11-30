@@ -2,6 +2,8 @@ import { refuse } from "./refusal-note";
 import { createRowMenu, type MenuItem } from "./row-menu";
 import { setIcon } from "../icons";
 import { button, node } from "../ui/dom";
+import { iconButton } from "../ui/icon-button/icon-button";
+import { textButton } from "../ui/text-button/text-button";
 import type { NativeStructure, NativeStructureItem } from "./native-preview";
 import { createUrlChange, type UrlPlan } from "./url-change";
 import { mark } from "../page-builder/component-icon";
@@ -12,6 +14,8 @@ import { blockIcon } from "./element-icons";
 import { handleChunkLoadFailure } from "../chunk-recovery";
 import type { FocusRequest, RowText, StructureEditing } from "./structure-editing";
 import "./page-structure.css";
+import type { AgentMark } from "../agent-presence";
+import { setAgentDots } from "./agent-dots";
 import type { TemplateStructureItem } from "../page-builder/component-model";
 import type { ComponentStructureModel, ElementTextModel } from "../page-builder/components";
 import type { DragPress } from "../page-builder/insert-drag";
@@ -53,10 +57,13 @@ interface TemplateRows {
   open?: (at: readonly number[]) => void;
 }
 
+/** A user opening a row's menu: the button or row it opens from, and the pointer's place for a right-click. */
+export interface MenuOpening { anchor: HTMLElement; at?: { x: number; y: number } }
+
 export interface PageStructureHandlers {
   templateRows?: (path: string, at: readonly number[]) => TemplateRows | undefined;
   /** `opening` checks a user action; painting the affordance stays silent on stale source. */
-  menuItems?: (path: string, item: NativeStructureItem, opening?: boolean, template?: { source: string | undefined; node: number[] | undefined; chip: () => HTMLElement | undefined }) => MenuItem[];
+  menuItems?: (path: string, item: NativeStructureItem, opening?: MenuOpening, template?: { source: string | undefined; node: number[] | undefined; chip: () => HTMLElement | undefined }) => MenuItem[];
   /** Source-guarded instance fields; synthetic slot rows never identify DOM nodes. */
   /** Include source/template/revision/model changes; enables unchanged-update caching. */
   componentFieldsRevision?: () => string;
@@ -155,8 +162,8 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
   meta.hidden = true;
   meta.append(node("span", "page-structure__meta-heading", "Page"));
   const summary = node("p", "page-structure__meta-summary");
-  const settings = button("Page settings", () => { if (structure?.path) handlers.onPageSettings?.(structure.path); }, "text-button");
-  const navigation = button("Navigation", () => { if (structure?.path) handlers.onNavigation?.(structure.path); }, "text-button");
+  const settings = textButton("Page settings", () => { if (structure?.path) handlers.onPageSettings?.(structure.path); });
+  const navigation = textButton("Navigation", () => { if (structure?.path) handlers.onNavigation?.(structure.path); });
   summary.hidden = settings.hidden = !handlers.onPageSettings;
   navigation.hidden = !handlers.onNavigation;
   meta.append(summary, settings, navigation);
@@ -188,9 +195,7 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
   });
   url.root.classList.add("page-structure__url");
   url.root.hidden = true;
-  const urlNote = node("p", "page-structure__url-note");
-  urlNote.hidden = true;
-  meta.append(url.root, urlNote);
+  meta.append(url.root);
   const metaNotice = node("p", "page-structure__meta-notice");
   metaNotice.setAttribute("role", "status");
   metaNotice.hidden = true;
@@ -224,9 +229,7 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
     if (address) {
       url.reset(address.route);
       url.input.readOnly = Boolean(address.fixed);
-      urlNote.textContent = address.fixed ?? "";
-      urlNote.hidden = !address.fixed || Boolean(handlers.onPageSettings);
-    } else urlNote.hidden = true;
+    }
   }
 
   let structure: NativeStructure | undefined;
@@ -358,12 +361,25 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
     return result;
   }
   function iconAction(label: string, icon: Parameters<typeof mark>[0], action: () => void) {
-    const result = button("", action, "page-structure__action");
-    result.title = label; result.setAttribute("aria-label", label); result.append(mark(icon, 14)); return result;
+    return iconButton(label, mark(icon, 14), { action, className: "page-structure__action" });
   }
 
   // The row to focus once the next render shows a section that just moved.
   let focusAfterRender: string | undefined;
+  // The row that had focus when a redraw left it out (the preview showed no page or a component alone
+  // for a moment): the next redraw of that page gives its element's row focus again (followed from `from`,
+  // the tree it was drawn in), unless focus went elsewhere meanwhile or the element is gone. A move's
+  // target row has no `from`: its id already names the row as the moved page numbers it. A template part
+  // carries `parts`, its template's parts drawn with it, to be followed through a template change.
+  let focusLost: { id: string; path: string; from?: NativeStructure; parts?: readonly NativeStructureItem[] } | undefined;
+  // The page tree last drawn with rows (none while none are drawn).
+  let drawnTree: NativeStructure | undefined;
+  // Where the open row menu was opened (its row, its button's name or the pointer's place), and each
+  // row's way to open its menu: a redraw replaces the row, and the menu opens again on the new one.
+  // It opens again only on a redraw of the very rows it was opened on (`rows`: the page's items; `painted`:
+  // a template row's bytes) and a row of the same `name`: any change could put another element in its place.
+  let menuOpening: { path: string; rows: string; row: string; name: string; painted?: string; button?: string; at?: { x: number; y: number } } | undefined;
+  const menuOpeners = new WeakMap<HTMLElement, { name: string; painted?: string; open: (anchor: HTMLElement, at?: { x: number; y: number }) => boolean }>();
   // A move that opened its file first and settled before the tree showed its bytes (`moved`): the
   // render that shows them focuses `to`'s row, while `from`'s row (the row moved) still has focus.
   let focusAfterMove: { from: string; to: string; path: string; page: boolean; moved: string | undefined } | undefined;
@@ -572,12 +588,12 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
   const templateRoots = new WeakMap<NativeStructureItem, { path: string; node: number[] }>();
   let rootAlias: { key: string; id: string; path: string; node: number[]; painted?: string } | undefined;
   const templateKey = (path: string, at: number[]) => `@${path}:${key(at)}`;
-  // An agent working on an element of the page (ticket 33): its row wears the agent's dot, says it is busy, nothing more.
-  let presence: { path: string; node: number[] } | undefined;
-  const presenceRow = () => presence && structure?.path === presence.path ? key(presence.node) : undefined;
-  function markAgent(el: HTMLElement, on: boolean) {
-    el.classList.toggle("page-structure__row--agent", on);
-    if (on) el.setAttribute("aria-busy", "true"); else el.removeAttribute("aria-busy");
+  // Agents working on elements of the page (tickets 33, am-11): each row wears its agents' dots, says it is busy, nothing more.
+  let presence: readonly AgentMark[] = [];
+  const agentsOn = (id: string) => presence.filter(mark => mark.node && structure?.path === mark.path && key(mark.node) === id);
+  function markAgents(el: HTMLElement, agents: readonly AgentMark[]) {
+    el.classList.toggle("page-structure__row--agent", agents.length > 0);
+    setAgentDots(el, el.querySelector(":scope > .page-structure__label") ?? el, agents);
   }
   const itemKey = (item: NativeStructureItem) => {
     const path = templatePaths.get(item);
@@ -662,7 +678,7 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
     const menuPath = own?.path ?? structure!.path;
     // A template row's menu acts on its one badge; a row with none (or several) has no slot actions.
     const menuTemplate = own ? { source: own.paintedSource, node: own.chips.length === 1 ? own.chips[0] : undefined, chip: () => el.querySelector<HTMLElement>(":scope > .slot-chip") ?? undefined } : undefined;
-    const entries = (opening = false) => handlers.menuItems?.(menuPath, item, opening, menuTemplate) ?? [];
+    const entries = (opening?: MenuOpening) => handlers.menuItems?.(menuPath, item, opening, menuTemplate) ?? [];
     const hasMenu = entries().length > 0;
     if (slotModel || template || modeRows || hasMenu) {
       // The row is named by its kind and preview only; its action buttons keep their own names.
@@ -708,19 +724,21 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
       }
     }
     const openMenu = (anchor: HTMLElement, at?: { x: number; y: number }) => {
-      const items = entries(true);
+      const items = entries({ anchor, ...at ? { at } : {} });
       if (!items.length) return false;
-      menu.open(anchor, items, at, `Actions for ${kind}${text ? ` ${text}` : ""}`);
+      menu.open(anchor, items, at, menuName);
+      menuOpening = { path: structure!.path, rows: JSON.stringify(structure!.items), row: id, name: menuName, ...own ? { painted: own.paintedSource } : {},
+        ...anchor === el ? {} : { button: anchor.getAttribute("aria-label") ?? "" }, ...at ? { at } : {} };
       return true;
     };
+    const menuName = `Actions for ${kind}${text ? ` ${text}` : ""}`;
+    menuOpeners.set(el, { name: menuName, ...own ? { painted: own.paintedSource } : {}, open: openMenu });
     if (hasMenu) {
-      const more = button("", () => {
+      const more = iconButton(`Actions for ${kind}${text ? ` ${text}` : ""}`, null, { title: "More actions", className: "page-structure__action", action: () => {
         if (menu.isOpen() && menu.opener === more) { menu.close(true); return; }
         openMenu(more);
-      }, "page-structure__action");
+      } });
       setIcon(more, "dots-three", 16);
-      more.title = "More actions";
-      more.setAttribute("aria-label", `Actions for ${kind}${text ? ` ${text}` : ""}`);
       more.setAttribute("aria-haspopup", "menu");
       more.setAttribute("aria-expanded", "false");
       addRowActions(el, [more]);
@@ -791,7 +809,7 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
       onKey(event, item, el);
     });
     rows.set(id, el);
-    if (id === presenceRow()) markAgent(el, true);
+    if (agentsOn(id).length) markAgents(el, agentsOn(id));
     const editor = editing && slotContext ? editingNow() : undefined;
     // The row's own text being edited: drawn from the source as it is now.
     const typed = textEditing ? rowText(item) : undefined;
@@ -1044,8 +1062,41 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
     if (field && performance.now() - editStarted < 800) field.select();
   });
 
+  // A row's menu open as the tree is drawn again (Edit component mode settling, a late paint of the same
+  // page) opens again on the redrawn row, from the same button or pointer place.
   function render() {
     if (structure && heldFrom) follow(structure, heldFrom);
+    const open = menu.isOpen() && menu.opener !== undefined && tree.contains(menu.opener);
+    const reopen = open && structure && menuOpening?.path === structure.path && menuOpening.rows === JSON.stringify(structure.items) ? menuOpening : undefined;
+    // The item a keyboard user had moved to keeps focus.
+    const active = document.activeElement;
+    const item = active instanceof HTMLElement && menu.element.contains(active) ? active.textContent : undefined;
+    const menuTree = drawnTree, menuParts = open && menuOpening?.row.startsWith("@") ? partsOf(partOf(menuOpening.row).path) : undefined;
+    redraw();
+    if (!open) return;
+    // The same rows as when it opened: the same id names the same element (a row of another name is another element).
+    const el = reopen ? rows.get(reopen.row) : undefined;
+    const found = el && menuOpeners.get(el);
+    const opener = found && reopen && found.name === reopen.name && found.painted === reopen.painted ? found : undefined;
+    const anchor = !el || !reopen || !opener ? undefined : reopen.button === undefined ? el
+      : [...el.querySelectorAll<HTMLElement>("button")].find(control => control.getAttribute("aria-label") === reopen.button);
+    if (!anchor || !opener?.open(anchor, reopen?.at)) {
+      // The menu cannot come back: focus it held goes to its element's row (the same row while its opener still
+      // matches, else followed from the rows drawn with the menu), else the tree's own; with no rows drawn, the
+      // next redraw that shows its element gives it focus.
+      const followed = opener ? reopen?.row : menuOpening && menuTree ? followDrawn(menuOpening.row, menuTree, menuParts) : undefined;
+      const row = (followed === undefined ? undefined : rows.get(followed)) ?? [...rows.values()].find(other => other.tabIndex === 0) ?? visibleRows()[0];
+      if (item !== undefined && (document.activeElement === null || document.activeElement === document.body)) {
+        if (row) { reveal(row); focusRowOnly(row); }
+        else if (menuOpening && menuTree) focusLost = { id: menuOpening.row, path: menuTree.path, from: menuTree, ...menuParts ? { parts: menuParts } : {} };
+      }
+      return;
+    }
+    if (item === undefined) return;
+    [...menu.element.querySelectorAll<HTMLElement>("[role^='menuitem']")].find(entry => entry.textContent === item)?.focus();
+  }
+
+  function redraw() {
     menu.close(false);
     rows.clear();
     items.clear();
@@ -1053,6 +1104,7 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
     rootAlias = undefined;
     slotRows.clear();
     inMain.clear();
+    const moveTarget = focusAfterRender;
     let focused = focusAfterRender ?? focusedRow();
     // A settled move's focus waits while its row has focus, for the render that shows its bytes.
     const settledMove = focusAfterMove && focusedRow() === focusAfterMove.from ? focusAfterMove : undefined;
@@ -1068,7 +1120,12 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
       return id === undefined ? undefined : { id, place, name: active.getAttribute("aria-label") ?? active.textContent ?? "" };
     })() : undefined;
     focusAfterRender = undefined;
+    const focusNowhere = document.activeElement === null || document.activeElement === document.body;
+    const rowFocused = focusedRow();
     if (!structure || !structure.path) {
+      // The focused row goes with the rows: the next redraw of its page gives it focus again.
+      if (focused !== undefined && drawnTree) focusLost = { id: focused, path: drawnTree.path, ...focused === moveTarget ? {} : { from: drawnTree } };
+      drawnTree = undefined;
       hint.textContent = structure ? HINT_COMPONENT : HINT_NO_PAGE;
       hint.hidden = false;
       meta.hidden = true;
@@ -1089,8 +1146,18 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
     editorWaiting = false;
     itemsSlot = handlers.itemsSlots?.();
     tree.replaceChildren(...structure.items.flatMap((item) => row(item, 1)), drop);
+    const previousTree = drawnTree;
+    drawnTree = structure;
     if (settledMove && shows(settledMove)) focused = settledMove.to;
     else focusAfterMove = settledMove;
+    // The element whose row a redraw left out takes focus back on its row now (followed from the tree it was
+    // drawn in), unless focus went elsewhere meanwhile; a paint with no rows yet keeps waiting.
+    const lost = focusLost;
+    focusLost = undefined;
+    if (lost && lost.path === structure.path && focusNowhere) {
+      if (!structure.items.length) focusLost = lost;
+      else if (focused === undefined) focused = lost.from ? followDrawn(lost.id, lost.from, lost.parts) : lost.id;
+    }
     const pendingTemplate = pendingSelection && [...rows.values()].some(row => row.dataset.templatePath === pendingSelection!.path);
     if (pendingTemplate && pendingSelection) {
       selected = templateKey(pendingSelection.path, pendingSelection.node);
@@ -1151,6 +1218,12 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
     if (activeField) editingModule?.closeField(activeField);
     // A row moved into a folded container (Alt+→) shows before it takes focus.
     if (focused && rows.has(focused)) { reveal(rows.get(focused)!); focusRowOnly(rows.get(focused)!); }
+    // Drawn without the row that had focus (named in the tree drawn before), or a move's target row: the next
+    // redraw that shows its element gives it focus. A row given focus back here is not remembered again.
+    else if (focused && (focused === rowFocused || focused === moveTarget) && (document.activeElement === null || document.activeElement === document.body)) {
+      const from = previousTree ?? structure;
+      focusLost = focused === moveTarget ? { id: focused, path: structure.path } : { id: focused, path: from.path, from };
+    }
     else if (!focused && document.activeElement === document.body && previousFocus && slotRows.has(previousFocus)) slotRows.get(previousFocus)!.focus();
   }
 
@@ -1269,6 +1342,27 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
     const rowOf = before.items === after.items ? undefined : followRows(before.items, after.items);
     return (id: string) => !rowOf || id.startsWith("@") ? id : rowOf(id);
   }
+  // A template part's row id: its template's path and its node there.
+  const partOf = (id: string) => ({ path: id.slice(1, id.lastIndexOf(":")), node: id.slice(id.lastIndexOf(":") + 1) });
+  // A template's parts in the rows drawn now: its top parts, each holding only parts of the same template
+  // (a nested instance's own parts belong to another template and are numbered there).
+  function partsOf(path: string): NativeStructureItem[] {
+    const prune = (item: NativeStructureItem): NativeStructureItem => ({ ...item, children: item.children.filter(child => templatePaths.get(child) === path).map(prune) });
+    return [...items].filter(([id]) => {
+      if (!id.startsWith("@") || partOf(id).path !== path) return false;
+      const { node } = partOf(id);
+      return !node.includes(".") || !items.has(`@${path}:${node.slice(0, node.lastIndexOf("."))}`);
+    }).map(([, item]) => prune(item));
+  }
+  // Where row `id`, drawn with the page's `tree`, is in the rows drawn now (undefined: gone): a page row followed
+  // through the page, a template's part through `parts`, its template's parts drawn with it (none kept: its id).
+  function followDrawn(id: string, tree: NativeStructure, parts?: readonly NativeStructureItem[]) {
+    if (!id.startsWith("@")) return structure?.path === tree.path ? mover(tree, structure)(id) : undefined;
+    if (!parts) return id;
+    const { path, node } = partOf(id);
+    const part = followRows(parts, partsOf(path))(node);
+    return part === undefined ? undefined : `@${path}:${part}`;
+  }
   // The same page drawn again with rows added, removed or moved above others (Undo, Redo, an edit in
   // code, Edit component mode ending as its instance moved, paints held while typing): folds, the mark
   // and a selection made ahead for a held paint follow their elements from the trees that named them.
@@ -1344,12 +1438,11 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
         current?.scrollIntoView({ block: "nearest" });
       }
     },
-    /** An agent working on the element `node` of the page `path` (ticket 33): its row wears the agent's dot; undefined ends it. */
-    agentPresence(target: { path: string; node: readonly number[] } | undefined) {
-      presence = target && { path: target.path, node: [...target.node] };
-      for (const el of tree.querySelectorAll<HTMLElement>(".page-structure__row--agent")) markAgent(el, false);
-      const id = presenceRow(), el = id !== undefined ? rows.get(id) : undefined;
-      if (el) markAgent(el, true);
+    /** The agents at work (tickets 33, am-11): the row of each one's element on the page shown wears its dot; none ends them. */
+    agentPresence(marks: readonly AgentMark[]) {
+      presence = marks;
+      for (const el of tree.querySelectorAll<HTMLElement>(".page-structure__row--agent")) markAgents(el, []);
+      for (const [id, el] of rows) { const agents = agentsOn(id); if (agents.length) markAgents(el, agents); }
     },
     /** Mark the row of the element selected in the preview, and show it. */
     select(target: SelectTarget | undefined) {

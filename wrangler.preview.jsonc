@@ -13,8 +13,10 @@
   // request.signal fires when an MCP client closes its response (2026-07-28 cancellation, worker/mcp.ts).
   "compatibility_flags": ["enable_request_signal"],
   "workers_dev": false,
-  "observability": { "enabled": true },
-  "build": { "command": "npm run build:ui" },
+  "observability": { "enabled": false },
+  // build:preview adds the planning mock-ups at /mockups/ (MOCKUPS=1, vite-mockups.ts) and the
+  // catalogue board at /catalogue.html they open on (CATALOGUE=1, vite.config.ts); production has neither.
+  "build": { "command": "npm run build:preview" },
   "routes": [{ "pattern": "preview-editor.techies.tools", "custom_domain": true }],
   "vars": {
     // Off pauses remote connections and agent tools; existing grants are kept.
@@ -31,6 +33,8 @@
     "OWNER_GITHUB": "techiesreviews",
     // New sites start from the vendored native static Starter (worker/starter.ts).
     "STARTER_SOURCE": "native-static",
+    // Share preview: the preview editor's own previews Worker (wrangler.preview-host.jsonc --env preview).
+    "PREVIEW_ORIGIN": "https://native-site-editor-previews-preview.lexvd.workers.dev",
   },
   "assets": {
     "directory": "./dist",

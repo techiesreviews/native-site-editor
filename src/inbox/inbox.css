@@ -1,0 +1,181 @@
+/* The Inbox (src/inbox/inbox.ts; mock-up 05 v2, TOOLS-222), loaded with its list: the dots and the panel. */
+/* An orange dot while something waits, never a number (data-inbox-waiting). A phone's bar keeps the button too
+   (TOOLS-188), so the dot is only ever here. */
+#inbox-button {
+  position: relative;
+}
+#inbox-button::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: var(--radius-full);
+  background: var(--agent-question-strong);
+  outline: 2px solid var(--surface);
+  scale: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #inbox-button::after { transition: scale var(--dur-menu) var(--ease-out); }
+}
+:root[data-inbox-waiting] #inbox-button::after {
+  scale: 1;
+}
+.inbox {
+  position: fixed;
+  /* Under the 44 px bar; where anchors work, under the bar as drawn (below). */
+  inset: calc(44px + var(--space-2xs)) var(--space-xs) auto auto;
+  inline-size: min(340px, 100vw - 2 * var(--space-xs));
+  max-block-size: calc(100dvh - 80px);
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-3xs);
+  /* A white card, as in the sketch (TOOLS-188). */
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-card);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+@supports (top: anchor(--topbar bottom)) {
+  .inbox { inset-block-start: calc(anchor(--topbar bottom) + var(--space-2xs)); }
+}
+/* A page with something waiting in the Inbox (TOOLS-222): a small dot on its icon's corner, nothing else, so a name
+   cut short never hides it (inbox.ts sets --inbox-dot on its row). */
+.pages-icon {
+  position: relative;
+}
+.pages-icon::after {
+  content: "";
+  display: var(--inbox-dot, none);
+  position: absolute;
+  inset: auto calc(-1 * var(--space-4xs)) var(--space-4xs) auto;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: var(--radius-full);
+  background: var(--agent-question-strong);
+  outline: 2px solid var(--panel-surface);
+  pointer-events: none;
+}
+/* A picture with something waiting in the Inbox (TOOLS-222): a small ringed dot in its corner, nothing else. It is
+   painted on the tile's top layer (its selection ring, media-picker.css), so it stays above the name; inbox.ts sets
+   --inbox-dot-size on its tile. */
+.media-library__card::after {
+  background: radial-gradient(circle at calc(100% - var(--space-s)) calc(100% - var(--space-s)),
+    var(--agent-question-strong) 3.5px, var(--surface) 4px 5.5px, transparent 6px) no-repeat;
+  background-size: var(--inbox-dot-size, 0 0);
+}
+.inbox__title {
+  margin: 0;
+  padding: var(--space-2xs) var(--space-xs);
+  font-size: var(--type-small);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.inbox__list { display: grid; margin: 0; padding: 0; list-style: none; }
+.inbox__row {
+  display: grid;
+  border-radius: var(--radius);
+}
+/* A thin line between rows, as in the prototype (TOOLS-253): each row's strip sits under it. */
+.inbox__row + .inbox__row {
+  margin-block-start: var(--space-4xs);
+  border-block-start: 1px solid var(--line);
+}
+/* The rows and the strips' actions are the Button part (src/ui/button/button.css), set through its hooks on its own
+   layer: a row is see-through until hovered and lays out its icon, what and where; an action is the compact size. */
+@layer components {
+  .inbox__item.button {
+    --btn-background: transparent;
+    --btn-hover-background: var(--hover);
+    --btn-text-color: var(--text);
+    --btn-font-weight: 400;
+    --btn-padding-block: var(--space-2xs);
+    --btn-padding-inline: var(--space-xs);
+  }
+  .inbox__act.button {
+    --btn-min-block-size: var(--size-icon);
+    --btn-padding-block: 0;
+    --btn-padding-inline: var(--space-xs);
+    --btn-radius: var(--radius-small);
+    --btn-font-size: var(--type-small);
+    --btn-font-weight: 400;
+  }
+  .inbox__ai.button { --btn-font-weight: 500; }
+  /* The card is the quiet tone's own surface, so the manual fixes take the subtle one to stand out on it (TOOLS-188). */
+  .inbox__act.button.secondary {
+    --btn-background: var(--surface-subtle);
+    --btn-hover-background: linear-gradient(var(--hover) 0 0), var(--surface-subtle);
+  }
+  /* Accepted: done, in the success colour (over the Button's plain disabled text hook). */
+  .inbox__done.button[aria-disabled="true"] { --btn-disabled-text-color: var(--success-fg); }
+  /* Touch: the rows and their actions are 44 px targets (U6). */
+  @media (hover: none), (pointer: coarse), (width <= 768px) {
+    .inbox__item.button, .inbox__act.button { --btn-min-block-size: var(--size-touch); }
+  }
+}
+.inbox__item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-xs);
+  justify-content: stretch;
+  min-inline-size: 0;
+  text-align: start;
+}
+.inbox__item > svg { grid-row: span 2; color: var(--muted); }
+.inbox__item > :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox__item > b { font-weight: 500; }
+.inbox__item > small { color: var(--muted); font-size: var(--type-small); }
+/* A shared part's note: where it sits and how many pages a fix changes, in the editor's component violet. */
+.inbox__shared { display: inline-flex; align-items: center; gap: var(--space-4xs); color: var(--component-text); font-weight: 500; }
+.inbox__shared > svg { margin-inline: 0; }
+/* The strip of actions under a row, and the suggestion box, start under its words: past the row's padding, icon and gap. */
+.inbox__actions, .inbox__suggest { margin: 0 var(--space-xs) var(--space-xs) calc(2 * var(--space-xs) + var(--space-m)); }
+.inbox__actions, .inbox__buttons { display: flex; flex-wrap: wrap; gap: var(--space-2xs); }
+.inbox__act { gap: var(--space-3xs); white-space: nowrap; }
+.inbox__act > svg { margin-inline: 0; }
+.inbox__ai > svg { color: var(--component-text); }
+.inbox__done > svg { color: currentcolor; }
+.inbox__suggest {
+  display: grid;
+  gap: var(--space-2xs);
+  padding: var(--space-xs);
+  border-radius: var(--radius);
+  background: var(--surface-card);
+}
+.inbox__suggest > label { color: var(--muted); font-size: var(--type-small); }
+.inbox__field { inline-size: 100%; min-block-size: var(--size-compact); }
+.inbox__refused { color: var(--warning-fg); font-size: var(--type-small); }
+.inbox__actions > .inbox__refused { flex-basis: 100%; }
+/* Name your site's form (TOOLS-188): the field and Save name side by side, starting under the row's words. */
+.inbox__form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--space-2xs);
+  margin: 0 var(--space-xs) var(--space-xs) calc(2 * var(--space-xs) + var(--space-m));
+}
+.inbox__name { display: grid; gap: var(--space-3xs); }
+.inbox__name > label { color: var(--muted); font-size: var(--type-small); }
+.inbox__form > .inbox__refused { grid-column: 1 / -1; }
+/* Fix all with AI and Accept all, over the list. */
+.inbox__all { display: flex; padding: 0 var(--space-xs) var(--space-xs); }
+@media (hover: none), (pointer: coarse), (width <= 768px) {
+  /* 16 px words in a field on touch, so the phone does not zoom in. */
+  .inbox__field { min-block-size: var(--size-touch); font-size: var(--type-field-touch); }
+}
+.inbox__item:focus-visible, .inbox__act:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+.inbox__empty {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: var(--space-xs);
+  color: var(--muted);
+}
+/* The check sits beside its words, not centred as an icon alone in a control is (icons.css). */
+.inbox__empty > svg { margin-inline: 0; color: var(--success-fg); }

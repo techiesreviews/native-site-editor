@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -125,4 +125,100 @@ test("the Vite dev server answers the runtime's URL with the bundle, uncached", 
     await new Promise((done) => http.close(done));
     await vite.close();
   }
+});
+
+test("the page picture is its own classic script with the asePicture global, left out of the runtime", async () => {
+  const picture = await bundlePreviewRuntime({ entry: join(root, "src/agent-picture.ts"), minify: true, sourcemap: "external", target, globalName: "asePicture" });
+  const context: { asePicture?: { paintPicture?: unknown } } = {};
+  new Script(picture.code).runInNewContext(context);
+  assert.equal(typeof context.asePicture?.paintPicture, "function");
+  assert.match(immutableRuntimeAsset(picture, "agent-picture").fileName, /^agent-picture-[\da-f]{12}\.js$/);
+  // Boot loads the runtime in every preview; the painter only loads in a picture's measuring frame.
+  const runtime = await bundlePreviewRuntime({ entry, minify: true, sourcemap: "external", target });
+  assert.ok(!runtime.inputs.includes(join(root, "src/agent-picture.ts")));
+});
+
+test("the Vite dev server answers the picture's URL with its bundle", async () => {
+  const vite = await createServer({ configFile: false, root, logLevel: "silent", plugins: [previewRuntime()], server: { middlewareMode: true, ws: false } });
+  const http = createHttpServer(vite.middlewares);
+  await new Promise<void>((done) => http.listen(0, "127.0.0.1", done));
+  try {
+    const response = await fetch(`http://127.0.0.1:${(http.address() as AddressInfo).port}/src/agent-picture.ts`);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") ?? "", /^text\/javascript/);
+    const context: { asePicture?: { paintPicture?: unknown } } = {};
+    new Script(await response.text()).runInNewContext(context);
+    assert.equal(typeof context.asePicture?.paintPicture, "function");
+  } finally {
+    await new Promise((done) => http.close(done));
+    await vite.close();
+  }
+});
+
+test("the editor's page loads the early reads (src/boot-early.ts) first, as a classic script the dev server bundles", async () => {
+  const vite = await createServer({ configFile: false, root, logLevel: "silent", plugins: [previewRuntime()], server: { middlewareMode: true, ws: false } });
+  const http = createHttpServer(vite.middlewares);
+  await new Promise<void>((done) => http.listen(0, "127.0.0.1", done));
+  try {
+    const page = await vite.transformIndexHtml("/index.html", readFileSync(join(root, "index.html"), "utf8"));
+    // The page asks for the session and the listing first, ahead of the editor's own files; the early script takes them.
+    assert.match(page, /<head>\s*<link rel="preload" as="fetch" crossorigin="use-credentials" href="\/api\/session">\s*<link rel="preload" as="fetch" crossorigin="use-credentials" href="\/api\/repositories">\s*<script src="\/src\/boot-early\.ts" async fetchpriority="high" data-runtime="\/src\/components\/native-preview-runtime\.js"><\/script>/);
+    for (const other of ["live.html", "preview-visit.html"])
+      assert.doesNotMatch(await vite.transformIndexHtml(`/${other}`, readFileSync(join(root, other), "utf8")), /boot-early/, other);
+    const response = await fetch(`http://127.0.0.1:${(http.address() as AddressInfo).port}/src/boot-early.ts`);
+    assert.equal(response.status, 200);
+    const code = await response.text();
+    assert.doesNotMatch(code, /^\s*import /m, "no module imports: one classic script");
+    // Run where the boot has already claimed the reads: it asks for nothing.
+    const context = { aseEarlyReads: {}, fetch: () => { throw new Error("asked"); } };
+    new Script(code).runInNewContext(context);
+    assert.deepEqual(context.aseEarlyReads, {});
+  } finally {
+    await new Promise((done) => http.close(done));
+    await vite.close();
+  }
+});
+
+test("the build's early reads script asks the session, the listing, the address's snapshot and the preview runtime", async () => {
+  const bundle = await bundlePreviewRuntime({ entry: join(root, "src/boot-early.ts"), minify: true, sourcemap: "external", target });
+  const asked: string[] = [];
+  const context: Record<string, unknown> = {
+    location: { hash: "#repo=501&branch=main" },
+    localStorage: { getItem: () => JSON.stringify({ login: "lex", repoId: 501, fullName: "lex/site", branch: "main", commit: "a".repeat(40), files: [] }), removeItem: () => {} },
+    // The session answers signed in; the rest never answer.
+    fetch: (url: string) => {
+      asked.push(url);
+      const body = { user: { login: "lex" } };
+      return url === "/api/session" ? Promise.resolve({ ok: true, clone: () => ({ json: async () => body }) }) : new Promise(() => {});
+    },
+    URLSearchParams, AbortController, Promise, JSON, Array, Number,
+    setTimeout: (run: () => void, ms: number) => setTimeout(run, ms), clearTimeout: (timer: ReturnType<typeof setTimeout>) => clearTimeout(timer),
+  };
+  const head: { rel: string; as: string; href: string }[] = [];
+  context.document = {
+    currentScript: { dataset: { runtime: "/assets/native-preview-runtime-0.js" } },
+    head: { append: (link: { rel: string; as: string; href: string }) => head.push(link) },
+    createElement: () => ({}),
+  };
+  context.Object = Object;
+  context.globalThis = context;
+  new Script(bundle.code).runInNewContext(context);
+  assert.deepEqual(asked, ["/api/session", "/api/repositories", "/api/snapshot?repo=lex%2Fsite&branch=main"]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(head.map(({ rel, as, href }) => ({ rel, as, href })), [{ rel: "preload", as: "script", href: "/assets/native-preview-runtime-0.js" }], "the preview runtime its tag names");
+  assert.match(immutableRuntimeAsset(bundle, "boot-early").fileName, /^boot-early-[\da-f]{12}\.js$/);
+});
+
+test("the built editor page asks for the session and the list first and names the emitted runtime and early script", async () => {
+  const { build } = await import("vite");
+  const outDir = join(scratch, "build");
+  await build({ configLoader: "runner", configFile: join(root, "vite.config.ts"), root, logLevel: "silent", build: { outDir, emptyOutDir: true } });
+  const page = readFileSync(join(outDir, "index.html"), "utf8");
+  const assets = readdirSync(join(outDir, "assets"));
+  const runtime = assets.find((name) => /^native-preview-runtime-[\da-f]{12}\.js$/.test(name));
+  const early = assets.find((name) => /^boot-early-[\da-f]{12}\.js$/.test(name));
+  assert.ok(runtime && early);
+  assert.match(page, /<head>\s*<link rel="preload" as="fetch" crossorigin="use-credentials" href="\/api\/session">\s*<link rel="preload" as="fetch" crossorigin="use-credentials" href="\/api\/repositories">/);
+  assert.ok(page.includes(`<script src="/assets/${early}" async fetchpriority="high" data-runtime="/assets/${runtime}"></script>`));
+  for (const other of ["live.html", "preview-visit.html"]) assert.doesNotMatch(readFileSync(join(outDir, other), "utf8"), /boot-early|api\/session/, other);
 });

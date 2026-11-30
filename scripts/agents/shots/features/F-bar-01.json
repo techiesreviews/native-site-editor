@@ -1,1 +1,1 @@
-{"screen":"editor","name":"F-bar-01","steps":["click \"Heading\"","expect visible \"Bold\"","click \"main.page\"","record bar 600"]}
+{"screen":"image-popup","name":"F-bar-01","steps":["press Escape","expect visible \"Alt text\"","record bar 600"]}

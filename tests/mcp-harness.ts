@@ -98,8 +98,8 @@ export async function fakeGitHub(request: Pick<Request, "url" | "method" | "json
   throw new Error(`Unexpected GitHub path: ${path}`);
 }
 
-/** `requestSignal` mirrors the wrangler configs (enable_request_signal); false shows the runtime without it. */
-export async function startWorker(options: { requestSignal?: boolean; streaming?: boolean } = {}) {
+/** The compatibility flags mirror the wrangler configs (enable_request_signal). */
+export async function startWorker(options: { streaming?: boolean; bindings?: Record<string, string> } = {}) {
   const { outputFiles } = await build({
     entryPoints: ["worker/index.ts"],
     bundle: true,
@@ -120,9 +120,10 @@ export async function startWorker(options: { requestSignal?: boolean; streaming?
       ...(options.streaming ? { unsafeDirectSockets: [{ port: 0 }] } : {}),
       script: outputFiles[0].text,
       compatibilityDate: "2026-09-17",
-      ...(options.requestSignal !== false ? { compatibilityFlags: ["enable_request_signal"] } : {}),
+      compatibilityFlags: ["enable_request_signal"],
       durableObjects: { SESSIONS: { className: "SessionStore", useSQLite: true } },
-      bindings: { GITHUB_CLIENT_ID: "test", GITHUB_CLIENT_SECRET: "test", GITHUB_APP_SLUG: "test" },
+      // `bindings`: more Worker switches, e.g. AGENT_WATCH "off" (worker/agent-controls.ts).
+      bindings: { GITHUB_CLIENT_ID: "test", GITHUB_CLIENT_SECRET: "test", GITHUB_APP_SLUG: "test", ...options.bindings },
       outboundService: (request) => fakeGitHub(request, github),
     }),
   );

@@ -1,3 +1,5 @@
+import { refuse } from "../components/refusal-note";
+import { say } from "../announce";
 import { mediaStorageName } from "./media-storage";
 import { WARN_IMAGE_BYTES, uploadImageType } from "../uploads";
 import { createBusyLock } from "./media-busy-lock";
@@ -26,7 +28,6 @@ import {
 } from "./media-library-refresh";
 import "./media-picker.css";
 import "./media-detail.css";
-import { say, type ToastAction } from "../components/toast";
 import type { MediaCleanUpMount, MediaHeldFiles, MediaImportRequest, MediaLibrary, MediaPickerHost, MediaPickerOptions } from "./media-picker";
 const CANCELLED = "This file was cancelled. Choose another image.";
 /** How long a just-added tile wears its ring (the CSS animation's length). */
@@ -229,9 +230,10 @@ export function createMediaLibraryView(
     if (!alive) return;
     const rest = modal && saveHeld ? adding.take() : [], unfinished = modal && saveHeld ? adding.cancelPending() : 0;
     const notAdded = unfinished ? ` ${filesLabel(unfinished)} still being prepared ${unfinished === 1 ? "was" : "were"} not added.` : "";
+    // The picker closes with the files still being prepared: the note stays by the editor's refusal note, not in a screen that is gone.
     if (rest.length) void adapter.import(rest.map(entry => entry.request)).then(
-      paths => options.report?.announce(`Added ${paths.join(", ")}.${notAdded}`), error => options.report?.error(error));
-    else if (notAdded) options.report?.announce(notAdded.trim());
+      paths => { if (notAdded) refuse(notAdded.trim()); options.report?.announce(`Added ${paths.join(", ")}.${notAdded}`); }, error => options.report?.error(error));
+    else if (notAdded) refuse(notAdded.trim());
     alive = false; sheet.version++; closeSheetWork(sheet, Boolean(modal)); listeners.abort(); stopUsage?.(); stopCleanUp?.(); usageDialog?.close(); adding.dispose();
     observers.forEach((observer) => observer.disconnect()); observers.clear(); tiles.clear(); cache.dispose();
     more.close(false); more.element.remove();
@@ -241,8 +243,8 @@ export function createMediaLibraryView(
   modal?.addEventListener("close", closed, { once: true });
   /** A warning or refusal, inline under the screen it is about. */
   function tell(text: string) { if (alive) message.textContent = text; }
-  /** A result: said and shown as the editor's toast, which outlasts the screen. */
-  function done(text: string, undo?: ToastAction) { message.textContent = ""; say(text, undo); }
+  /** A result: said in #status only; the screen shows the change itself, and the line clears. */
+  function done(text: string) { message.textContent = ""; say(text); }
   function task(work: () => Promise<void>, lock = true, canCancel = false) {
     return busyLock.task(work, lock, canCancel);
   }
@@ -297,7 +299,8 @@ export function createMediaLibraryView(
     if (chosen && !heldFile(chosen) && !onlineVideo(chosen) && !library.items.some(item => item.path === chosen)) chosen = undefined;
     drawLibraryGrid(shell, library, { kind, collection: viewing, selected, observers, tiles, accept: options.accept, modal: Boolean(modal), layout, chosen, online: !modal || Boolean(options.onlineVideo) }, {
       alive: () => alive, bytes: path => cache.get(path), stamp, objectUrl: blob => cache.objectUrl(blob), sync: () => busyLock.sync(),
-      details: path => void details(path), records: () => adapter.usage?.records(), usage,
+      details: path => { if (!options.chooseOnly) void details(path); }, records: () => adapter.usage?.records(),
+      usage: path => { if (!options.chooseOnly) usage(path); },
       recover, restoreFocus: !sheet.focus,
       choose: path => { chosen = path; paintChoice(); },
       online: key => void onlineDetails(key),
@@ -340,7 +343,7 @@ export function createMediaLibraryView(
     name.textContent = file ? `${basename(file)}${note ? ` · ${note}` : ""}` : "";
     // Use says what it places: "Use image", "Use video", "Use audio" or "Use file"; plain "Use" until a pick (slice 113).
     use.textContent = file ? `Use ${chosenNoun(file)}` : "Use";
-    thumb.replaceChildren(); details.hidden = !chosen || Boolean(held);
+    thumb.replaceChildren(); details.hidden = !chosen || Boolean(held) || Boolean(options.chooseOnly);
     use.disabled = !chosen;
     if (!chosen) return;
     const path = chosen;
@@ -480,7 +483,7 @@ export function createMediaLibraryView(
     more.open(shell.filter, [
       { label: "All collections", section: "Collections", checked: !viewing, run: choose(() => { viewing = ""; }) },
       ...(library?.collections ?? []).map(name => ({ label: name, section: "Collections", checked: viewing === name, run: choose(() => { viewing = name; }) })),
-      { label: "Manage collections…", section: "Collections", run: () => { if (library) showManageCollections(sheet, collectionHost); } },
+      ...options.chooseOnly ? [] : [{ label: "Manage collections…", section: "Collections", run: () => { if (library) showManageCollections(sheet, collectionHost); } }],
       // A picker shows only files that fit the place; Add → Media's (every kind) can narrow to one.
       ...modal && options.accept ? [] : MEDIA_KIND_CHOICES.map(([value, label]) => ({ label, section: "Show", checked: kind === value, run: choose(() => { kind = value; }) })),
       ...([["grid", "Grid"], ["list", "List"]] as const).map(([value, label]) => ({ label, section: "View", checked: layout === value, run: choose(() => { layout = value; }) })),

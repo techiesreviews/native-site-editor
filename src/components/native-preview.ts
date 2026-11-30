@@ -1,7 +1,10 @@
+import { runtimeDoc } from "./preview-frame-doc";
 import { validImageSize, validImageStyle } from "./preview-protocol";
 import { imageResult } from "../page-builder/image-sizes";
 import { samePreviewFiles } from "./preview-files";
 import type { DropReport } from "../page-builder/drop-report";
+import type { GuestPageChange } from "../guest-changes";
+import type { TextSizeScale } from "../native-text-size";
 import type { FrameHost } from "./preview-protocol";
 import { createPreviewLink, iframeFramePort } from "./preview-link";
 import { handleChunkLoadFailure } from "../chunk-recovery";
@@ -21,6 +24,8 @@ import { expandStyleImports, resolveImportPath, rewriteCssUrls } from "../../sha
 import { withSlottedRules } from "../../shared/slotted-css";
 import type { NativeCascade, NativeSelectedRule } from "../style-cascade";
 import { watchEditorTheme } from "../theme";
+import { createChipUndo, type AgentMark, type ChipUndoOffer } from "../agent-presence";
+import { AGENT_COLOURS } from "../participant";
 import type { AddPanelHandlers } from "../page-builder/add-panel";
 import { createPageBuilder } from "../page-builder/page-builder";
 import type { DraggedBlock, DropTarget } from "../page-builder/drop-target";
@@ -30,6 +35,7 @@ import type { DragFeed, DragPress } from "../page-builder/insert-drag";
 import { createCanvasBar } from "./canvas-bar";
 import { linkCodeToCanvas } from "../page-builder/code-link";
 import { createPreviewFrameState } from "./preview-frame-state";
+import { showPageCarets, type PageCaretPoint, type PageCaretRect, type PageTextCaret } from "./page-caret-port";
 import "./native-preview.css";
 
 // Browser-native preview: a persistent sandboxed iframe that renders a
@@ -50,12 +56,7 @@ import "./native-preview.css";
 // not block it, but loads its runtime from a same-origin external script.
 // Production CSP keeps `script-src` free of `unsafe-inline`.
 //
-// The runtime (native-preview-runtime.js) is bundled with the rules it imports
-// into one classic script (vite-preview-runtime.ts): served readable in dev
-// and the test server, minified with a source map under a content-hashed
-// /assets/ URL in the build, cached as immutable.
-// The URL is absolute so the about:srcdoc frame needs no base URL.
-const RUNTIME_URL = new URL("./native-preview-runtime.js", import.meta.url).href;
+// The frame document and its runtime script: src/components/preview-frame-doc.ts.
 // A tab opened before a deploy asks for the previous hash, which is gone: the
 // sandboxed frame's failed <script> never reaches the parent, so the host
 // waits this long for `ready` once the frame is attached and then treats it
@@ -64,18 +65,11 @@ const RUNTIME_READY_TIMEOUT_MS = 8000;
 // The runtime answers a text patch at once; one not answered by then is let go
 // (its full update comes with the next render anyway).
 const PATCH_ANSWER_MS = 5000;
-const RUNTIME_DOC = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="ase-frame-load" content="__FRAME_LOAD__" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Native preview</title>
-<script src="${RUNTIME_URL}" defer></script>
-</head>
-<body><div id="root" data-key="root"><div id="page" data-key="page"></div></div></body>
-</html>`;
-const runtimeDoc = (load: number) => RUNTIME_DOC.replace("__FRAME_LOAD__", String(load));
+// At most this many characters of new assets go to a synced session's guests in one message (the rest follow), so
+// a message stays well under the session's 32 MiB.
+const MIRROR_ASSET_CHARS = 16 * 1024 * 1024;
+// How soon a render waiting in a hidden tab goes to a synced session's guests (no animation frames come there).
+const HIDDEN_RENDER_MS = 100;
 
 /** Edit component mode as the frame takes it. */
 export interface EditComponentFrameMode {
@@ -206,6 +200,10 @@ export interface NativeTextEdit {
   node: number[];
   before: string;
   after: string;
+  /** Typing goes on: sent letter by letter (ticket am-23), the element is not selected again after it. */
+  live?: boolean;
+  /** The typing it is part of: its letters stay one undo step. */
+  group?: string;
 }
 
 /**
@@ -222,7 +220,7 @@ export interface NativePreviewHandlers {
   onMediaEnded?: (id: number) => void;
   /** A right-click in the frame selected `selection`: open its element menu at `point` (host viewport). */
   onContextMenu?: (point: { x: number; y: number }, anchor: HTMLIFrameElement, selection: NativePreviewSelection) => void;
-  /** A press, scroll, re-render with other bytes or History view: close that menu. */
+  /** A press, the person's wheel (not the page's own scrolls), re-render with other bytes or History view: close that menu. */
   onDismissContextMenu?: () => void;
   /** The frame drew another page (the first, a followed link, a file opened): the host reads its images. */
   onRouteShown?: (route: string) => void;
@@ -239,7 +237,8 @@ export interface NativePreviewHandlers {
   // Alt+Up/Down (a selected section among its siblings) or Alt+Left/Right
   // ("out" of / "in" to a container) pressed inside the preview.
   onMove?: (direction: "up" | "down" | "out" | "in") => void;
-  onTextEdit?: (edit: NativeTextEdit) => void;
+  // Resolves once the edit is written or turned down.
+  onTextEdit?: (edit: NativeTextEdit) => void | Promise<void>;
   // Typing goes on in the element at `at`, or (`left`) it was left.
   onTyping?: (at: { path: string; node: number[] }, left: boolean) => void;
   onImageDrop?: (target: { path: string; node: number[]; width?: number }, files: File[]) => void;
@@ -262,10 +261,31 @@ export interface NativePreviewHandlers {
   // A request to agents dismissed from its pin, and the user's answer to an agent's question.
   onDismissRequest?: (id: string) => void;
   onAnswerRequest?: (id: string, text: string) => Promise<void>;
+  // The user's Undo of an agent's changes from a done pin's card, and whether they can be undone now (ticket am-15).
+  onUndoChanges?: (ids: string[], grant: string | undefined) => Promise<void>;
+  undoChangesState?: (ids: string[], grant: string | undefined) => "ready" | "undone" | undefined;
+  // The same Undo on an agent's chip, for its latest change to the page it shows on, and whether it is offered (ticket am-49).
+  onUndoAgentChip?: (mark: AgentMark, change: string) => Promise<void>;
+  agentChipUndoState?: (mark: AgentMark) => ChipUndoOffer | undefined;
   // Grids of repeated items: what each is and how to add to it (src/components/card-grid-controls.ts),
   // and the grids under the pointer and around the selection whenever they change.
   cards?: CardGridHandlers;
   onItemGrids?: (report: ItemGridsReport) => void;
+  // What a synced session's guests change beyond text (TOOLS-185, src/guest-edits.ts), on the page on show only.
+  // Loaded when a session starts (src/live-session.ts), so the editor's first paint does not carry it.
+  guestEdits?: () => Promise<GuestEditHandlers>;
+}
+/** What a guest's edit bar offers on a page (TOOLS-185): the site's pictures, the site's pages, the page's text sizes. */
+export interface GuestContext { path: string; links: { label: string; value: string }[]; pictures: string[]; sizes?: TextSizeScale }
+export interface GuestEditHandlers {
+  context(path: string): Omit<GuestContext, "path">;
+  /** The files the image popup reads for a picture of this page: the page, its components, media records, the site's settings. */
+  sources(path: string): Record<string, string>;
+  /** Small copies of these site pictures, as addresses a guest's page can show. */
+  pictures(paths: string[]): Promise<Record<string, string>>;
+  /** Writes a guest's change as this tab's own (an unsaved change here, its Undo here): true, or why it was not.
+   * `seen`: the page's source as the guest's copy showed it, so a change to an element that moved is refused. */
+  change(change: GuestPageChange, seen: string): Promise<true | string>;
 }
 
 // The part of a page document the preview renders: its <body> content.
@@ -337,7 +357,17 @@ function composeStyles(
 export interface AssetChanges { set: Record<string, string>; drop: string[] }
 
 /** A render the host posts to the frame (`update`). */
-export type UpdatePayload = ReturnType<typeof composePayload> & { viewing: boolean };
+export type UpdatePayload = ReturnType<typeof composePayload> & { viewing: boolean; typedSeq?: number };
+
+/** What a synced session's guests are sent (slice 30): each render of the page on show, or assets that arrived after
+ * it, with every asset their copy lacks. No selection, History or template editing goes with it. */
+/** Each render leaves out the components and stylesheets that did not change since that copy's last message. */
+type MirrorShared = "components" | "componentPaths" | "styles" | "componentStyles";
+export type MirrorMessage =
+  | { kind: "render"; payload: Omit<UpdatePayload, MirrorShared> & Partial<Pick<UpdatePayload, MirrorShared>> }
+  | { kind: "assets"; assets: Pick<UpdatePayload, "styles" | "componentStyles"> & { assetChanges: AssetChanges } };
+/** A guest's text change from that copy of the page, as its frame reported it. */
+export interface GuestTextEdit { path: string; node: number[]; before: string; after: string; live: boolean }
 
 function composePayload(
   site: NativeSite,
@@ -416,11 +446,34 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
   // The runtime draws its hover and selection boxes in the editor's color.
   let previewFocus = "";
   let componentColor = "";
-  let presenceColor = "";
-  const postTheme = () => link.send({ type: "theme", focus: previewFocus, component: componentColor, presence: presenceColor });
-  // An agent working on a section of the page shown (ticket 33): drawn as its presence box, sent again to a new document.
-  let agentPresence: { request: NativeNodeRequest; name: string } | undefined;
-  const postPresence = () => link.send({ type: "agent-presence", request: agentPresence?.request ?? null, name: agentPresence?.name ?? "" });
+  // The agents' colours in order of arrival, and a question's orange (src/agent-presence.ts).
+  let agentColors: string[] = [];
+  let questionColor = "";
+  const postTheme = () => link.send({ type: "theme", focus: previewFocus, component: componentColor });
+  // The agents working on sections of the site's pages (tickets 33, am-11): each drawn as its presence box on the page shown, sent again to a new document.
+  let agentMarks: readonly AgentMark[] = [];
+  // The chips' Undo (ticket am-49): what each offers, the press under way and a refusal said on the chip.
+  const chipUndo = createChipUndo({
+    offer: mark => handlers.agentChipUndoState?.(mark),
+    ...(handlers.onUndoAgentChip ? { undo: handlers.onUndoAgentChip } : {}),
+    changed: () => { if (frameState.ready) postPresence(false); },
+  });
+  // `again` false: sent only when it differs from the last sent (drafts changed, which may change a chip's Undo).
+  let presenceSent = "";
+  const postPresence = (again = true) => {
+    const agents = agentMarks.flatMap(mark => {
+      const color = agentColors[mark.colour] ?? "", chip = mark.asking ? questionColor : color;
+      // An agent working through a pin here has its name on the pin, not on its outline (ticket am-13).
+      if (!mark.node || !color || !chip) return [];
+      // An earlier version shown (History) offers no Undo: the change is the latest version's.
+      const undo = viewing ? undefined : chipUndo.fields(mark);
+      return [{ request: { path: mark.path, node: [...mark.node] }, name: mark.name, color, chip, ...(mark.pinned ? { bare: true as const } : {}), ...(mark.fade ? { fade: mark.fade } : {}), ...undo }];
+    });
+    const key = JSON.stringify(agents);
+    if (!again && key === presenceSent) return;
+    presenceSent = key;
+    link.send({ type: "agent-presence", agents });
+  };
   // The component whose template is open: its instances show outlined.
   let focusTag = "";
   const postFocus = () => {
@@ -477,6 +530,22 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
       (!slotSelection.exact || (slotSelection.node.length === report.hostNode.length && slotSelection.tag === report.tag))),
   });
   const cardGrids = handlers.cards ? createCardGridControls(pane, frame, handlers.cards, link.send, { inputs: thumbnailInputs, prepare: prepareStyles }) : undefined;
+  // Typing on the page (ticket am-23): the frame's document (a reload starts its text edits' numbers again), the
+  // latest text edit written or turned down, this tab's caret as typed, and others' carets: where the frame is asked
+  // to find them and where it found them, for the carets drawn over it (src/components/live-carets.ts).
+  let frameLoads = 0, typedSeq = 0, caretsAwaitReady = false;
+  let ownCaret: PageTextCaret | undefined;
+  let caretPoints: PageCaretPoint[] = [];
+  /** Each drawing's carets (page-caret-port.ts `show`): the frame is asked for all of them. */
+  const caretLists = new Map<object, PageCaretPoint[]>();
+  /** Where the frame last found each caret, by id. The frame reports only what moved, so a drawing that takes over a caret
+   * still where it was (a synced session's drawing and the open file's handing over, src/live-session-carets.ts) hears it
+   * from here. */
+  const caretRects = new Map<string, PageCaretRect>();
+  /** The last point the frame was asked to find for each caret id, as sent. */
+  const caretAsked = new Map<string, string>();
+  const caretListeners = new Set<() => void>(), caretRectListeners = new Set<(rects: PageCaretRect[]) => void>();
+  const caretChanged = () => { for (const listener of [...caretListeners]) listener(); };
   // The runtime finds each pin's element and reports where it is (`pin-rects`).
   let pinRequests: PinRequest[] = [];
   let pins: ReturnType<typeof createAgentPins> | undefined;
@@ -491,6 +560,8 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
         if (!handlers.onAnswerRequest) throw new Error("No agent is connected.");
         await handlers.onAnswerRequest(id, text);
       },
+      ...(handlers.onUndoChanges ? { onUndo: (_id: string, ids: string[], grant: string | undefined) => handlers.onUndoChanges!(ids, grant),
+        undoState: (ids: string[], grant: string | undefined) => handlers.undoChangesState?.(ids, grant) } : {}),
       onShowPage: (target) => void followRoute(target),
       onShowElement: (id) => link.send({ type: "show-pin", id }),
       onLayout: () => editBar.refit(),
@@ -508,19 +579,67 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
   // message carries only what changed: a page's images are posted once, not
   // with every render.
   const sentAssets = new Map<string, string>();
-  function assetChanges(): AssetChanges {
+  // `budget`: at most this many characters of new assets (at least one asset); the rest stay unsent (`more`).
+  function assetChanges(sent = sentAssets, budget = Infinity): AssetChanges & { more?: true } {
     const set: Record<string, string> = {};
     const drop: string[] = [];
-    for (const [path, url] of Object.entries(assets))
-      if (sentAssets.get(path) !== url) { set[path] = url; sentAssets.set(path, url); }
-    for (const path of [...sentAssets.keys()])
-      if (!Object.hasOwn(assets, path)) { drop.push(path); sentAssets.delete(path); }
-    return { set, drop };
+    let used = 0, more = false;
+    for (const [path, url] of Object.entries(assets)) {
+      if (sent.get(path) === url) continue;
+      if (used && used + url.length > budget) { more = true; continue; }
+      set[path] = url; sent.set(path, url); used += url.length;
+    }
+    for (const path of [...sent.keys()])
+      if (!Object.hasOwn(assets, path)) { drop.push(path); sent.delete(path); }
+    return more ? { set, drop, more } : { set, drop };
+  }
+  // A synced session's copies of the page (slice 30), each with the assets it was sent. Only the page on show goes,
+  // never while History shows an earlier version; `ended` hears this preview closing.
+  // `shared`: what the copy last got of the components and stylesheets, so a render sends them only when they changed.
+  type Mirror = { send(message: MirrorMessage): void; sent: Map<string, string>; ended(): void; shared?: Record<"components" | "styles" | "componentStyles", string>; more?: ReturnType<typeof setTimeout> };
+  const mirrors = new Set<Mirror>();
+  const mirrorable = () => Boolean(site && frameState.active && !viewing);
+  // Assets left over (past MIRROR_ASSET_CHARS) follow in their own messages, one after another.
+  const moreAssets = (mirror: Mirror, more: boolean | undefined) => {
+    if (!more || mirror.more) return;
+    mirror.more = setTimeout(() => { mirror.more = undefined; if (mirrors.has(mirror)) mirrorAssets(mirror); }, 0);
+  };
+  function mirrorRender(mirror: Mirror) {
+    if (!site || !mirrorable()) return;
+    const changes = assetChanges(mirror.sent, MIRROR_ASSET_CHARS);
+    const { more, ...assetChangesSent } = changes;
+    const payload = composePayload(site, sources, componentStyles, assets, assetChangesSent, route, alone, "", undefined, undefined, undefined, undefined, unreadable);
+    // Only the page on show goes: guests never hold the site's other pages.
+    const pages = Object.hasOwn(payload.pages, route) ? { [route]: payload.pages[route] } : {};
+    const pagePaths = Object.hasOwn(payload.pagePaths, route) ? { [route]: payload.pagePaths[route] } : {};
+    const { components, componentPaths, styles, componentStyles: styled, ...rest } = payload;
+    const shared = { components: JSON.stringify([components, componentPaths]), styles: JSON.stringify(styles), componentStyles: JSON.stringify(styled) };
+    const last = mirror.shared;
+    mirror.shared = shared;
+    mirror.send({ kind: "render", payload: {
+      ...rest, pages, pagePaths, viewing: false,
+      ...last?.components === shared.components ? {} : { components, componentPaths },
+      ...last?.styles === shared.styles ? {} : { styles },
+      ...last?.componentStyles === shared.componentStyles ? {} : { componentStyles: styled },
+    } });
+    moreAssets(mirror, more);
+  }
+  function mirrorAssets(only?: Mirror) {
+    if (!site || !mirrorable()) return;
+    for (const mirror of only ? [only] : mirrors) {
+      const { more, ...changes } = assetChanges(mirror.sent, MIRROR_ASSET_CHARS);
+      if (!Object.keys(changes.set).length && !changes.drop.length) continue;
+      const { styles, componentStyles: styled } = composeStyles(site, sources, componentStyles, assets, route, alone);
+      if (mirror.shared) mirror.shared = { ...mirror.shared, styles: JSON.stringify(styles), componentStyles: JSON.stringify(styled) };
+      mirror.send({ kind: "assets", assets: { assetChanges: changes, styles, componentStyles: styled } });
+      moreAssets(mirror, more);
+    }
   }
   // Assets that arrived after the page was drawn: the runtime shows them in
   // place (its images and stylesheets) without drawing the page again, so the
   // Page structure it reported stays current. A render on its way takes them.
   function postAssets() {
+    if (!rafHandle) mirrorAssets();
     if (!site || !frameState.ready || !frameState.active || rafHandle) return;
     const changes = assetChanges();
     if (!Object.keys(changes.set).length && !changes.drop.length) return;
@@ -578,6 +697,13 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
     reload: () => {
       sentAssets.clear();
       lastAvoid = "";
+      // A fresh document numbers its text edits from the start; its caret is not typed yet.
+      frameLoads++;
+      typedSeq = 0;
+      ownCaret = undefined;
+      // A caret the old document sent after this is not this one's: heard again from its `ready`.
+      caretsAwaitReady = true;
+      caretRects.clear();
       if (rafHandle) cancelAnimationFrame(rafHandle);
       rafHandle = 0;
       frame.setAttribute("srcdoc", runtimeDoc(link.reload()));
@@ -592,6 +718,8 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
       postAvoid();
       postFocus();
       postPresence();
+      if (caretPoints.length) link.send({ type: "carets", carets: caretPoints });
+      caretChanged();
     },
   });
   // A structure field's text, set in the page ahead of its render (patchText):
@@ -610,11 +738,36 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
     if ("drop" in patch) return link.send({ type: "patch-text", drop: true });
     void link.ask({ type: "patch-text", ...patch }, PATCH_ANSWER_MS).then((answer) => { if (answer && !answer.ok) miss?.(); });
   }
+  // The page shown to the carets (page-caret-port.ts): the editing preview's only, never a background page's.
+  const hidePageCarets = handlers.onTextEdit ? showPageCarets({
+    files: () => site && frameState.active && !viewing
+      ? [alone ? undefined : site.routes[route], editableTemplatePath].filter((path): path is string => path !== undefined)
+      : [],
+    source: (path) => sources[path],
+    own: () => ownCaret,
+    onChange(listener) { caretListeners.add(listener); return () => { caretListeners.delete(listener); }; },
+    show(carets, owner) {
+      if (carets.length) caretLists.set(owner, carets);
+      else caretLists.delete(owner);
+      const all = [...caretLists.values()].flat();
+      // A caret asked for at the very spot it was found at: its place is told again (the frame says nothing new for it).
+      const still = carets.flatMap((caret) => caretAsked.get(caret.id) === JSON.stringify(caret) && caretRects.has(caret.id) ? [caretRects.get(caret.id)!] : []);
+      if (still.length) queueMicrotask(() => { for (const listener of [...caretRectListeners]) listener(still); });
+      if (JSON.stringify(all) === JSON.stringify(caretPoints)) return;
+      caretPoints = all;
+      for (const caret of all) caretAsked.set(caret.id, JSON.stringify(caret));
+      if (frameState.ready) link.send({ type: "carets", carets: all });
+    },
+    onRects(listener) { caretRectListeners.add(listener); return () => { caretRectListeners.delete(listener); }; },
+    layer: pane,
+    frame,
+  }) : () => {};
   const stopTheme = watchEditorTheme(({ colors }) => {
     previewFocus = colors["preview-focus"];
     componentColor = colors.component;
-    presenceColor = colors["agent-presence"];
-    if (frameState.ready) postTheme();
+    agentColors = AGENT_COLOURS.map(token => colors[token]);
+    questionColor = colors["agent-question-strong"];
+    if (frameState.ready) { postTheme(); postPresence(); }
   });
   // A load/site failure (frame hidden) outranks a transient runtime error
   // (banner only), so runtime "clear-error" must not wipe a hard load error.
@@ -663,7 +816,8 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
     selectNode = held;
     selectText = undefined;
     scrollHash = undefined;
-    link.render({ ...payload, viewing: Boolean(viewing) }, sources, alone ? "/" : route);
+    link.render({ ...payload, viewing: Boolean(viewing), typedSeq }, sources, alone ? "/" : route);
+    for (const mirror of mirrors) mirrorRender(mirror);
   }
   // The route of each render the frame drew (its `ack`): the host reads that
   // page's images only then, so no image is read before the page is on screen.
@@ -694,8 +848,22 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
       Object.entries(sources).map(([path, source]) => `${path}:${source.length}:${source.charCodeAt(0) || 0}:${source.charCodeAt(source.length - 1) || 0}`).join("|"),
     ].join("\n"));
     pins?.update(pinRequests, route);
+    caretChanged();
     if (rafHandle) return;
     rafHandle = requestAnimationFrame(post);
+    renderHidden();
+  }
+  // A hidden tab gets no animation frames, yet a synced session's guests still type into it (slice 30): while one is
+  // copied, a render waiting there goes from a timer instead.
+  let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
+  function renderHidden() {
+    if (!mirrors.size || !document.hidden || hiddenTimer) return;
+    hiddenTimer = setTimeout(() => {
+      hiddenTimer = undefined;
+      if (!rafHandle) return;
+      cancelAnimationFrame(rafHandle);
+      post();
+    }, HIDDEN_RENDER_MS);
   }
 
   // Files a matched rule may come from: pages, components, their stylesheets,
@@ -735,11 +903,32 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
     handlers.onImageEdit?.({ path: message.path, node: message.node, width: message.width, paintedSource: painted[message.path] });
   });
   // Typed text is checked against the current source, so it counts even
-  // when a render was requested since.
+  // when a render was requested since. Each is numbered (ticket am-23): once it
+  // is written or turned down, renders say so (`typedSeq`), and the frame lets
+  // them redraw the text being typed in.
   link.on("text-edit", (message) => {
-    if (!site || !nativeSitePaths(site).includes(message.path)) return;
-    const edit: NativeTextEdit = { path: message.path, node: message.node, before: message.before, after: message.after };
-    handlers.onTextEdit?.(edit);
+    const load = frameLoads;
+    const handled = () => {
+      if (load !== frameLoads || message.seq <= typedSeq) return;
+      typedSeq = message.seq;
+      // A render already on its way carries it; else one goes now, so the text typed in follows its source again.
+      if (!rafHandle) { rafHandle = requestAnimationFrame(post); renderHidden(); }
+    };
+    if (!site || !nativeSitePaths(site).includes(message.path)) { handled(); return; }
+    const edit: NativeTextEdit = { path: message.path, node: message.node, before: message.before, after: message.after,
+      ...message.live ? { live: true } : {}, group: `page-typing:${load}:${message.session}` };
+    void Promise.resolve(handlers.onTextEdit?.(edit)).catch(() => undefined).then(handled);
+  });
+  // Carets on the page (ticket am-23): this tab's as typed, others' as found (page-caret-port.ts).
+  link.on("text-caret", (message) => {
+    if (caretsAwaitReady) return;
+    ownCaret = message.caret && site && nativeSitePaths(site).includes(message.caret.path) ? message.caret : undefined;
+    caretChanged();
+  });
+  link.on("caret-rects", (message) => {
+    caretRects.clear();
+    for (const rect of message.rects) caretRects.set(rect.id, rect);
+    for (const listener of [...caretRectListeners]) listener(message.rects);
   });
   // Where typing happens (ticket 52), and when it is left: after that element's text edit above.
   // Left is said whatever the site shown: a render of another site is what can leave it.
@@ -781,6 +970,7 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
   link.on("dismiss-context-menu", () => handlers.onDismissContextMenu?.());
   link.on("shortcut", (message) => handlers.onShortcut?.(message.name));
   link.on("refusal-note-action", () => handlers.onRefusalNoteAction?.());
+  link.on("agent-chip-undo", (message) => { if (!viewing) void chipUndo.press(agentMarks, message.token, message.change); });
   link.on("media-ended", (message) => handlers.onMediaEnded?.(message.id));
   link.on("slot-ghosts", (message) => {
     const report = site && frameState.active && !viewing && readSlotGhostReport(message.report,
@@ -790,6 +980,7 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
   // The frame's document loaded (a late `ready` from a replaced one is not heard).
   link.on("ready", () => {
     endPress();
+    caretsAwaitReady = false;
     sentAssets.clear();
     shownRoute = undefined;
     // A parked frame only records it; activate() sends the rest.
@@ -1098,6 +1289,8 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
       schedule();
       pageBuilder.sourcesChanged();
       cardGrids?.sourcesChanged();
+      // An agent chip's Undo reads the drafts: Undone once its change is put back, offered again once that is undone.
+      if (input.sources && agentMarks.length && frameState.ready) postPresence(false);
     },
     /**
      * Select an element of the rendered page now and bring it into the
@@ -1173,6 +1366,21 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
       if (!answer) throw new Error("The preview did not answer. Keep the editor tab visible and try again.");
       return answer.report;
     },
+    /**
+     * A picture of the page `path` shows, for an agent (ticket am-14): drawn in a hidden frame `width` × `height`
+     * (none: the preview's own size, as the user sees it), of its element `node` (none: the first screen). After any
+     * pending render, once the preview shows that page (it was just opened: at most 1.5 s). Its waits stay within the
+     * relay's ten seconds for the whole command (worker/agent-relay.ts), opening the page included: 1.5 s, then 5.5 s.
+     */
+    async picture(request: { path: string; width?: number; height?: number; node?: number[]; limit?: number }) {
+      for (let wait = 0; wait < 15 && site?.routes[route] !== request.path; wait++) await new Promise((resolve) => setTimeout(resolve, 100));
+      if (!frameState.active || !site || !frameState.ready || site.routes[route] !== request.path) throw new Error("The preview is not showing the page yet. Try again in a moment.");
+      if (rafHandle) await new Promise((resolve) => requestAnimationFrame(resolve));
+      const answer = await link.ask({ type: "picture", request }, 5500);
+      if (!answer) throw new Error("The preview did not answer. Keep the editor tab visible and try again.");
+      if ("error" in answer.report) throw new Error(answer.report.error);
+      return answer.report;
+    },
     paintedSource(path: string) { return site?.routes[route] === path ? link.painted()?.[path] : undefined; },
     /** Measure a rendered image without resizing the visible preview. */
     async measureImage(request: NativeNodeRequest & { image?: { width: number; height: number }; slot?: string; style?: string }, expectedSource?: string) {
@@ -1209,11 +1417,13 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
       if (frameState.active) link.send({ type: "select-parent" });
     },
     /**
-     * An agent working on the element at `request` (ticket 33): its outline in the agent's colour with
-     * the `name` chip on its corner, drawn while that page is shown; undefined ends it. Never a click target.
+     * The agents at work (tickets 33, am-11): each one's outline on its element in its colour, with its name
+     * chip on the corner (orange while it asks), drawn while that page is shown; none ends them. Only the chip's Undo
+     * (ticket am-49) is a click target.
      */
-    agentPresence(request: NativeNodeRequest | undefined, name = "Agent") {
-      agentPresence = request ? { request: { path: request.path, node: [...request.node] }, name } : undefined;
+    agentPresence(marks: readonly AgentMark[]) {
+      agentMarks = marks;
+      chipUndo.marks(marks);
       if (frameState.ready) postPresence();
     },
     /** The next selection of this element (a block just inserted or moved) flashes. */
@@ -1243,6 +1453,38 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
     /** Render the current sources again, e.g. to drop typed text that was not applied. */
     refresh() {
       schedule();
+    },
+    /**
+     * A copy of the page on show for a synced session's guests (slice 30): `send` hears a whole render now, with
+     * every asset, and each render and late asset after it. `ended` hears this preview closing. `render` sends the
+     * page again (only what the copy lacks); `stop` ends the copy.
+     */
+    mirror(send: (message: MirrorMessage) => void, ended: () => void) {
+      const mirror: Mirror = { send, sent: new Map(), ended };
+      mirrors.add(mirror);
+      mirrorRender(mirror);
+      return { render: () => mirrorRender(mirror), stop: () => { mirrors.delete(mirror); clearTimeout(mirror.more); } };
+    },
+    /**
+     * A guest's text change from that copy (slice 30), written as this tab's own (an unsaved change here, its Undo
+     * here); `typing` names the guest's typing, whose letters stay one Undo step. Only text of the page on show
+     * counts: false when it is not shown any more, or the change was not written.
+     */
+    async guestTextEdit(edit: GuestTextEdit, typing: string) {
+      if (!site || !mirrorable() || alone || edit.path !== site.routes[route] || !handlers.onTextEdit) return false;
+      try {
+        await handlers.onTextEdit({ path: edit.path, node: [...edit.node], before: edit.before, after: edit.after, ...edit.live ? { live: true } : {}, group: `guest:${typing}` });
+        return true;
+      } catch { return false; }
+    },
+    /** Loads what guests' edit bars change beyond text (TOOLS-185), for the page `guestShown` names. */
+    guestEdits() {
+      return handlers.guestEdits?.();
+    },
+    /** The page on show as a render sent now shows it to guests: its path and source; never a component shown by itself. */
+    guestShown() {
+      const path = site && mirrorable() && !alone ? site.routes[route] : undefined, source = path && sources[path];
+      return path && source !== undefined ? { path, source } : undefined;
     },
     /** The page the preview shows (a component shown alone has its own pseudo-route). */
     route() {
@@ -1280,6 +1522,8 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
         cardGrids?.clear();
         postClearSelection();
       }
+      // The chips' Undo goes with an earlier version shown and comes back with the latest.
+      if (frameState.ready) postPresence(false);
     },
     /** The top bar's "+ Add" opens the Add panel (src/page-builder/add-panel.ts). */
     attachAddButton(addButton: HTMLButtonElement) {
@@ -1369,8 +1613,8 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
       // Parks the pane and reloads its frame: the pane never leaves the host.
       if (!frameState.deactivate()) return;
       endPress();
-      // Every deactivation comes with a new load (nextLoad, just before or after it), which clears the agent's presence (src/agent-presence.ts).
-      agentPresence = undefined;
+      // The agents' marks stay for the new document (its `ready` sends them): every deactivation comes with a new load
+      // (nextLoad, just before or after it), which paints them again, cleared of what no longer holds (src/agent-presence.ts).
       site = undefined;
       shownRoute = undefined;
       editableTemplatePath = undefined;
@@ -1394,6 +1638,10 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
       return frameState.active;
     },
     destroy() {
+      clearTimeout(hiddenTimer);
+      for (const mirror of [...mirrors]) { clearTimeout(mirror.more); mirror.ended(); }
+      mirrors.clear();
+      hidePageCarets();
       link.close();
       endPress();
       frameState.destroy();

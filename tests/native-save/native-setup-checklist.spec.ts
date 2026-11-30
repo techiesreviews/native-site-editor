@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { publishButton } from "./publish";
 
-// The Set up your site checklist (a pill in the top bar and its popover),
-// against the fake GitHub's onboarding controls (see the top of server.ts).
+// Setup in the Inbox (TOOLS-188): a site Start your site made lists Name your site and Connect an agent (optional)
+// at the top of the Inbox until each is done, with no Setup pill in the slim top bar. Against the fake GitHub's
+// onboarding controls (see the top of server.ts).
 
 const frame = (page: Page) => page.frameLocator(".native-preview-frame");
 const pageErrors: string[] = [];
@@ -24,9 +25,12 @@ const control = (page: Page, baseURL: string | undefined, body: unknown) =>
   page.request.post(`${baseURL}/__demo/onboarding`, { data: body });
 const file = (page: Page, baseURL: string | undefined, repo: string, path: string) =>
   page.request.get(`${baseURL}/__demo/file?repo=${repo}&path=${encodeURIComponent(path)}`);
-const pill = (page: Page) => page.locator(".setup-pill");
-const panel = (page: Page) => page.locator("#setup-checklist-panel");
-const item = (page: Page, id: string) => panel(page).locator(`.setup-item[data-item="${id}"]`);
+const inboxButton = (page: Page) => page.getByRole("banner").getByRole("button", { name: "Inbox", exact: true });
+const inbox = (page: Page) => page.getByRole("dialog", { name: "Inbox", exact: true });
+const setupRows = (page: Page) => inbox(page).locator('[data-kind="setup"]');
+const nameRow = (page: Page) => inbox(page).getByRole("button", { name: /^Name your site/ });
+const agentRow = (page: Page) => inbox(page).getByRole("button", { name: /^Connect an agent/ });
+const waiting = (page: Page) => page.evaluate(() => document.documentElement.hasAttribute("data-inbox-waiting"));
 
 async function openRepository(page: Page, baseURL: string | undefined, name: string) {
   const repos = (await (await page.request.get(`${baseURL}/api/repositories`)).json()) as { id: number; name: string }[];
@@ -40,189 +44,209 @@ async function startBlankSite(page: Page, baseURL: string | undefined, name = "b
   await control(page, baseURL, { repositories: "none", add: [{ name, kind: "empty" }] });
   await openRepository(page, baseURL, name);
   await expect(page.getByRole("heading", { name: "Start your site" })).toBeVisible({ timeout: 30_000 });
-  await expect(pill(page), "nothing to set up before a starting point").toBeHidden();
   await page.getByRole("button", { name: /^Blank page/ }).click();
   await expect(frame(page).locator("a.site-name")).toBeVisible({ timeout: 30_000 });
 }
 
-async function openChecklist(page: Page) {
-  if (!(await panel(page).isVisible())) await pill(page).click();
-  await expect(panel(page)).toBeVisible();
+async function openInbox(page: Page) {
+  if (!(await inbox(page).isVisible())) await inboxButton(page).click();
+  await expect(inbox(page)).toBeVisible();
 }
 
-test("an empty repository's checklist goes from 1/3 to 3/3 as the site is saved and named", async ({ page, baseURL }) => {
+test("a new site lists its setup in the Inbox, not a pill, and Save name takes its row away", async ({ page, baseURL }) => {
   await startBlankSite(page, baseURL);
-  await expect(pill(page)).toHaveText("Setup 1/3");
-  await openChecklist(page);
-  await expect(page.locator(".setup-item")).toHaveCount(4);
-  await expect(panel(page).locator(".setup-item[data-item]")).toHaveText([/Start your site/, /Publish/, /Name your site/, /Connect an agent\s*Optional/]);
-  await expect(panel(page).getByText("Put it online")).toHaveCount(0);
-  await expect(item(page, "start")).toHaveClass(/is-done/);
-  await expect(item(page, "save")).not.toHaveClass(/is-done/);
-  await expect(item(page, "agent")).toContainText("Optional");
+  await expect(page.locator(".setup-pill, #setup-checklist")).toHaveCount(0);
+  // Open setup rows light the Inbox's dot.
+  await expect.poll(() => waiting(page)).toBe(true);
+  await openInbox(page);
+  await expect(setupRows(page)).toHaveText([/Name your site\s*Setup$/, /Connect an agent\s*Setup · Optional$/]);
+  // The setup rows come before anything the checks found.
+  await expect(inbox(page).locator(".inbox__row").first()).toHaveAttribute("data-key", "setup:name");
 
-  // Publish opens the Publish panel.
-  await item(page, "save").getByRole("button").click();
-  await expect(panel(page)).toBeHidden();
-  await expect(page.locator("#publish-files")).toBeVisible();
-  await publishButton(page).click();
-  await expect(page.locator(".publish-menu__message")).toContainText("Saved to GitHub", { timeout: 30_000 });
-  await expect(pill(page)).toHaveText("Setup 2/3", { timeout: 30_000 });
+  // Name your site opens its form in the row, the repository's name in its field.
+  await expect(nameRow(page)).toHaveAttribute("aria-expanded", "false");
+  await nameRow(page).click();
+  await expect(nameRow(page)).toHaveAttribute("aria-expanded", "true");
+  const field = inbox(page).getByLabel("Site name");
+  await expect(field).toBeFocused();
+  await expect(field).not.toHaveValue("");
+  await field.fill("Blank Studio");
+  await inbox(page).getByRole("button", { name: "Save name" }).click();
+  await expect(setupRows(page)).toHaveText([/Connect an agent/]);
+  await expect(inbox(page).getByLabel("Site name")).toHaveCount(0);
 
-  // Name your site: Site name field, saved as a draft, then with Save.
-  await openChecklist(page);
-  await item(page, "name").getByRole("button", { name: /Name it/ }).click();
-  await panel(page).getByLabel("Site name").fill("Blank Studio");
-  await panel(page).getByRole("button", { name: "Save name" }).click();
-  await expect(item(page, "name")).toHaveClass(/is-done/);
-  // Three required items done: the checklist is complete (the optional agent does not count).
-  await expect(panel(page).locator(".setup-panel__complete")).toBeVisible();
-  await expect(page.locator(".setup-checklist")).toHaveAttribute("data-complete", "true");
-  await expect(item(page, "agent")).not.toHaveClass(/is-done/);
   await page.keyboard.press("Escape");
   await publishButton(page).click();
   await expect(page.locator(".publish-menu__message")).toContainText("Saved to GitHub", { timeout: 30_000 });
   const config = JSON.parse(await (await file(page, baseURL, "blank-repo", ".editor/config.json")).text());
   expect(config.site.name).toBe("Blank Studio");
-  expect(config.site.url).toBeUndefined();
+  // The page shows it too: its title, sharing title and header, as saved to GitHub (TOOLS-188).
+  const home = await (await file(page, baseURL, "blank-repo", "index.html")).text();
+  expect(home).toContain("<title>Blank Studio</title>");
+  expect(home).toContain('<meta property="og:title" content="Blank Studio">');
+  expect(home).toContain('<meta property="og:site_name" content="Blank Studio">');
 
-  // "Your site is set up" for a moment, then the pill is gone, also after a reload.
-  await expect(pill(page)).toBeHidden({ timeout: 15_000 });
+  // Remembered: after a reload only Connect an agent is left, and the header says the new name.
   await page.reload();
-  await expect(frame(page).locator("a.site-name")).toBeVisible({ timeout: 30_000 });
-  await expect(pill(page)).toBeHidden();
+  await expect(frame(page).locator("a.site-name")).toHaveText("Blank Studio", { timeout: 30_000 });
+  await openInbox(page);
+  await expect(setupRows(page)).toHaveText([/Connect an agent/]);
 });
 
-test("dismissing setup keeps it hidden after reload and the repository menu offers no reopen entry", async ({ page, baseURL }) => {
+test("an empty name says so on the field, and the form keeps the keyboard", async ({ page, baseURL }) => {
   await startBlankSite(page, baseURL);
-  await openChecklist(page);
-  await panel(page).getByRole("button", { name: "Dismiss the checklist" }).click();
-  await expect(pill(page)).toBeHidden();
-  await page.reload();
-  await expect(frame(page).locator("a.site-name")).toBeVisible({ timeout: 30_000 });
-  await expect(pill(page)).toBeHidden();
-  // Dismissal remains effective; the removed menu entry does not reopen setup.
-  await page.getByRole("button", { name: /repository actions/ }).click();
-  const menu = page.locator("#repository-actions");
-  await expect(menu).toBeVisible();
-  await expect(menu.getByRole("button", { name: "Set up your site", exact: true })).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(menu).toBeHidden();
-  await expect(panel(page)).toBeHidden();
-  await expect(pill(page)).toBeHidden();
-});
-
-test("the checklist is keyboard operable and fits a narrow window", async ({ page, baseURL }) => {
-  await page.setViewportSize({ width: 390, height: 800 });
-  await startBlankSite(page, baseURL);
-  await pill(page).focus();
+  await openInbox(page);
+  await nameRow(page).focus();
   await page.keyboard.press("Enter");
-  await expect(panel(page)).toBeVisible();
-  const box = (await panel(page).boundingBox())!;
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(390);
-  await page.keyboard.press("Escape");
-  await expect(panel(page)).toBeHidden();
-  await expect(pill(page)).toBeFocused();
+  const field = inbox(page).getByLabel("Site name");
+  await expect(field).toBeFocused();
+  await field.fill("");
+  await page.keyboard.press("Enter");
+  await expect(inbox(page).getByText("Enter a name for the site.")).toBeVisible();
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  await expect(nameRow(page)).toHaveAttribute("aria-expanded", "true");
+  // The row closes its form again.
+  await nameRow(page).click();
+  await expect(nameRow(page)).toHaveAttribute("aria-expanded", "false");
+  await expect(inbox(page).getByLabel("Site name")).toHaveCount(0);
 });
 
-test("an ordinary repository keeps setup hidden and omits the removed menu entry", async ({ page, baseURL }) => {
-  await page.goto(`${baseURL}/#repo=501&branch=main&file=index.html`);
-  await expect(page.locator("#status")).toContainText("Up to date with main", { timeout: 30_000 });
-  await expect(frame(page).locator(".hero h1")).toBeVisible({ timeout: 30_000 });
-  await expect(pill(page)).toBeHidden();
-  await page.getByRole("button", { name: /repository actions/ }).click();
-  const menu = page.locator("#repository-actions");
-  await expect(menu).toBeVisible();
-  await expect(menu.getByRole("button", { name: "Set up your site", exact: true })).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(menu).toBeHidden();
-  await expect(panel(page)).toBeHidden();
-  await expect(pill(page)).toBeHidden();
-});
-
-// Connect an agent: says what an agent is for and spotlights the project menu's
-// tile (where the agent connection lives), dimming the rest of the page.
-const spotlight = (page: Page) => page.getByRole("dialog", { name: "Connect an agent" });
-const tile = (page: Page) => page.locator(".repository-menu__trigger");
-
-test("Connect an agent spotlights the project menu, and Show me opens it with Connect to MCP lit", async ({ page, baseURL }) => {
+test("Connect an agent opens the project menu with Connect to MCP lit and focused", async ({ page, baseURL }) => {
   await startBlankSite(page, baseURL);
-  await openChecklist(page);
-  await item(page, "agent").getByRole("button").click();
-  await expect(panel(page)).toBeHidden();
-  const callout = spotlight(page);
-  await expect(callout).toBeVisible();
-  await expect(callout).toContainText("An AI agent such as Claude Code or Codex can build and edit your site for you.");
-  await expect(callout).toContainText("It connects to this editor over MCP and its changes arrive here as drafts you review and save.");
-  await expect(callout).toContainText("You can always disconnect.");
-  await expect(callout).toContainText("Agents connect here, from the project menu. Open it and choose Connect to MCP to copy the setup for your agent.");
-  // The focus is in the callout; the highlight sits over the tile, and the callout beside it, not over it.
-  await expect(page.locator(".spotlight__callout")).toBeFocused();
-  const hole = (await page.locator(".spotlight__hole").boundingBox())!;
-  const target = (await tile(page).boundingBox())!;
-  expect(hole.x).toBeLessThanOrEqual(target.x);
-  expect(hole.y).toBeLessThanOrEqual(target.y);
-  expect(hole.x + hole.width).toBeGreaterThanOrEqual(target.x + target.width);
-  expect(hole.y + hole.height).toBeGreaterThanOrEqual(target.y + target.height);
-  const box = (await page.locator(".spotlight__callout").boundingBox())!;
-  expect(box.x).toBeGreaterThanOrEqual(hole.x + hole.width);
-  await expect(page.locator(".spotlight__callout")).toHaveAttribute("data-side", "right");
-
-  // It follows a resize.
-  await page.setViewportSize({ width: 900, height: 700 });
-  await expect(async () => {
-    const moved = (await page.locator(".spotlight__callout").boundingBox())!;
-    expect(moved.x + moved.width).toBeLessThanOrEqual(900);
-  }).toPass();
-  await page.setViewportSize({ width: 1440, height: 1000 });
-
-  // Show me: the menu opens with the entry lit and focused.
-  await callout.getByRole("button", { name: "Show me" }).click();
-  await expect(callout).toHaveCount(0);
+  await openInbox(page);
+  // The Inbox is a white card, as in the sketch (TOOLS-188 new-user test: it was the tinted panel colour).
+  const [panel, card] = await inbox(page).evaluate((element) => {
+    const probe = document.createElement("div");
+    probe.style.background = "var(--surface-card)";
+    document.body.append(probe);
+    const colours = [getComputedStyle(element).backgroundColor, getComputedStyle(probe).backgroundColor];
+    probe.remove();
+    return colours;
+  });
+  expect(panel).toBe(card);
+  await agentRow(page).click();
+  await expect(inbox(page)).toBeHidden();
   await expect(page.locator("#repository-actions")).toBeVisible();
   const entry = page.getByRole("button", { name: "Connect to MCP" });
-  await expect(entry).toBeVisible();
   await expect(entry).toHaveClass(/is-spotlit/);
   await expect(entry).toBeFocused();
+  // Lit means seen: a ring round the row, even when the click that got here leaves no focus ring.
+  expect(await entry.evaluate((element) => getComputedStyle(element).outlineStyle)).not.toBe("none");
+  await entry.blur();
+  expect(await entry.evaluate((element) => getComputedStyle(element).outlineStyle)).not.toBe("none");
   await page.keyboard.press("Escape");
+  await expect(page.locator("#repository-actions")).toBeHidden();
   await expect(page.locator(".agent-menu__action")).not.toHaveClass(/is-spotlit/);
 });
 
-test("the agent spotlight closes with Escape, Got it or a click outside, and gives the focus back", async ({ page, baseURL }) => {
+test("with every setup row done and nothing found, the Inbox says All done and its dot goes", async ({ page, baseURL }) => {
   await startBlankSite(page, baseURL);
-  const open = async () => {
-    await openChecklist(page);
-    await item(page, "agent").getByRole("button").click();
-    await expect(spotlight(page)).toBeVisible();
-  };
-  await open();
+  await openInbox(page);
+  await nameRow(page).click();
+  await inbox(page).getByLabel("Site name").fill("Blank Studio");
+  await inbox(page).getByRole("button", { name: "Save name" }).click();
+  await expect(setupRows(page)).toHaveCount(1);
+  // An agent connected once counts as done (what the editor remembers when one connects).
+  await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((each) => each.startsWith("native-site-editor:setup:"))!;
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), agent: true }));
+  });
   await page.keyboard.press("Escape");
-  await expect(spotlight(page)).toHaveCount(0);
-  await expect(page.locator("#repository-actions"), "Escape only closes the spotlight").toBeHidden();
-  await open();
-  await spotlight(page).getByRole("button", { name: "Got it" }).click();
-  await expect(spotlight(page)).toHaveCount(0);
-  await open();
-  await page.mouse.click(700, 600);
-  await expect(spotlight(page)).toHaveCount(0);
-  await expect(page.locator("#repository-actions")).toBeHidden();
-  // Tab stays inside the callout.
-  await open();
-  for (let press = 0; press < 4; press++) await page.keyboard.press("Tab");
-  expect(await page.evaluate(() => document.activeElement?.closest(".spotlight__callout") !== null)).toBe(true);
-  await page.keyboard.press("Escape");
+  await publishButton(page).click();
+  await expect(page.locator(".publish-menu__message")).toContainText("Saved to GitHub", { timeout: 30_000 });
+  await page.reload();
+  await expect(frame(page).locator("a.site-name")).toBeVisible({ timeout: 30_000 });
+  await openInbox(page);
+  await expect(inbox(page).getByText("All done")).toBeVisible({ timeout: 30_000 });
+  await expect(setupRows(page)).toHaveCount(0);
+  await expect.poll(() => waiting(page)).toBe(false);
 });
 
-test("with the project menu's tile out of sight, the agent spotlight is a centred dialog", async ({ page, baseURL }) => {
+// 320: the narrowest phone still keeps every button of the bar on screen.
+for (const width of [390, 320]) test(`on a phone the bar keeps the Inbox button, with its dot, on one row (${width})`, async ({ page, baseURL }) => {
+  // TOOLS-188 new-user test: the phone bar had no Inbox, as the sketch has (sketch-phone-06).
+  await page.setViewportSize({ width, height: 800 });
   await startBlankSite(page, baseURL);
-  await page.addStyleTag({ content: ".repository-menu__trigger { display: none !important; }" });
-  await openChecklist(page);
-  await item(page, "agent").getByRole("button").click();
-  await expect(spotlight(page)).toBeVisible();
-  await expect(page.locator(".spotlight")).toHaveAttribute("data-mode", "centered");
-  await expect(page.locator(".spotlight__hole")).toBeHidden();
-  const box = (await page.locator(".spotlight__callout").boundingBox())!;
-  expect(Math.abs(box.x + box.width / 2 - 720)).toBeLessThan(4);
-  await spotlight(page).getByRole("button", { name: "Got it" }).click();
+  const menuButton = page.getByRole("banner").getByRole("button", { name: "Menu", exact: true });
+  await menuButton.click();
+  const sheet = page.getByRole("dialog", { name: "Menu", exact: true });
+  await expect(sheet.getByRole("button", { name: /Set up your site|^Inbox/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect.poll(() => waiting(page)).toBe(true);
+  await expect(inboxButton(page)).toBeVisible();
+  const button = (await inboxButton(page).boundingBox())!;
+  expect(button.height).toBeGreaterThanOrEqual(44);
+  expect(button.x).toBeGreaterThanOrEqual(0);
+  expect(button.x + button.width).toBeLessThanOrEqual(width);
+  const menu = (await menuButton.boundingBox())!;
+  expect(menu.x + menu.width).toBeLessThanOrEqual(width);
+  expect((await page.locator(".topbar").boundingBox())!.height).toBeLessThanOrEqual(45);
+  expect(await inboxButton(page).evaluate((element) => getComputedStyle(element, "::after").scale)).toBe("1");
+  // One dot: the Menu's button leaves it to the Inbox's.
+  expect(await menuButton.evaluate((element) => getComputedStyle(element, "::after").content)).toBe("none");
+  await inboxButton(page).click();
+  await expect(inbox(page)).toBeVisible();
+  await expect(setupRows(page)).toHaveCount(2);
+  const box = (await inbox(page).boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(width);
+  await page.keyboard.press("Escape");
+  await expect(inboxButton(page)).toBeFocused();
+});
+
+test.describe("phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("the Inbox's fields show words of 16 px or more, so a phone does not zoom in on them", async ({ page, baseURL }) => {
+    await startBlankSite(page, baseURL);
+    await openInbox(page);
+    await nameRow(page).click();
+    await expect(inbox(page).getByLabel("Site name")).toBeFocused();
+    const fields = inbox(page).locator("input, textarea");
+    expect(await fields.count()).toBeGreaterThan(0);
+    for (const field of await fields.all())
+      expect(await field.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
+  });
+
+  // 195 and 160: the 390 and 320 phones at 200% zoom. A one-word project name as long as a sentence wraps in the
+  // Menu's heading instead of pushing the sheet wider than the screen.
+  const long = "NorthwindInternationalHoldingsCustomerSupportPortal";
+  for (const width of [390, 320, 195, 160]) test(`a long project name wraps in the Menu's heading, and every row stays on screen (${width})`, async ({ page, baseURL }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await startBlankSite(page, baseURL, long);
+    await page.getByRole("banner").getByRole("button", { name: "Menu", exact: true }).tap();
+    const sheet = page.getByRole("dialog", { name: "Menu", exact: true });
+    await expect(sheet).toBeVisible();
+    const heading = sheet.locator(".top-bar-menu__title");
+    await expect(heading).toContainText(long);
+    // Wrapped, not cut: the name takes more than one line, and the page name shows whole.
+    const name = heading.locator(".top-bar-menu__name");
+    expect(await name.evaluate((element) => element.getBoundingClientRect().height > parseFloat(getComputedStyle(element).lineHeight))).toBe(true);
+    const pageName = heading.locator(".top-bar-menu__page");
+    expect(await pageName.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    // Screen size is there, its buttons in the check below.
+    await expect(sheet.getByRole("group", { name: "Screen size" })).toBeVisible();
+    expect(await sheet.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    // The bar under the sheet needs about 290 px of its own; at 200% zoom only the sheet is checked.
+    if (width >= 320) expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    for (const shown of [heading, ...await sheet.getByRole("button").all()]) {
+      if (!(await shown.isVisible())) continue;
+      const box = (await shown.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width + 0.5);
+    }
+    await sheet.getByRole("button", { name: "Pages", exact: true }).tap();
+    await expect(sheet).toBeHidden();
+  });
+});
+
+test("an ordinary repository lists no setup rows", async ({ page, baseURL }) => {
+  await page.goto(`${baseURL}/#repo=501&branch=main&file=index.html`);
+  await expect(page.locator("#status")).toContainText("Up to date with main", { timeout: 30_000 });
+  await expect(frame(page).locator(".hero h1")).toBeVisible({ timeout: 30_000 });
+  await openInbox(page);
+  await expect(inbox(page).locator(".inbox__list, .inbox__empty").first()).toBeVisible({ timeout: 30_000 });
+  await expect(setupRows(page)).toHaveCount(0);
+  await expect(page.locator(".setup-pill")).toHaveCount(0);
 });

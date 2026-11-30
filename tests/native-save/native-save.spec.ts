@@ -179,7 +179,8 @@ test("multi-file save keeps every committed file's content (no revert to stale b
   const panel = page.locator("#publish-files");
   await expect(panel).toContainText(indexPath);
   await expect(panel).toContainText(cssPath);
-  await expect(saveTrigger(page).locator(".publish-menu__count")).toHaveText("2");
+  // The count lives in the menu (S2), never on the button.
+  await expect(saveTrigger(page).locator(".publish-menu__count")).toHaveCount(0);
   await expect(saveTrigger(page)).toHaveAttribute("title", "Publish 2 changes to main");
   for (const box of await panel.locator("input[type=checkbox]").all()) await expect(box).toBeChecked();
   const summary = panel.locator(".publish-menu__total-summary");
@@ -228,7 +229,7 @@ test("a post-save edit becomes a fresh draft and re-enables saving", async ({ pa
   await expect(page.frameLocator(".native-preview-frame").getByRole("heading", { name: "Second edit after save" })).toBeVisible({ timeout: 30_000 });
 });
 
-test("a conflicting save keeps the draft and the preview", async ({ page, baseURL }) => {
+test("a conflicting save folds GitHub's commit in, the draft's words one Undo away", async ({ page, baseURL }) => {
   const frame = page.frameLocator(".native-preview-frame");
   await expect(frame.getByRole("heading", { name: "A native browser preview" })).toBeVisible({ timeout: 30_000 });
 
@@ -242,11 +243,17 @@ test("a conflicting save keeps the draft and the preview", async ({ page, baseUR
 
   await openSaveMenu(page);
   await saveSubmit(page).click();
-  await expect(page.locator(".publish-menu__message")).toContainText(/GitHub changed these files|drafts are kept/i, { timeout: 30_000 });
 
-  // The draft is retained: the preview still shows our unsaved text.
+  // The refusal has the branch's head checked, and GitHub's commit folds in (ticket am-33): the same words changed on
+  // both sides, so the latest version shows and the draft's words are one Undo away; saved again, they go through.
+  // (The refusal's message can be gone again by then: the fold that follows it settles the save menu.)
+  await expect(frame.getByRole("heading", { name: "Someone else edited" })).toBeVisible({ timeout: 15_000 });
+  await page.locator("#editor-toolbar-host .code-editor__undo").click();
   await expect(frame.getByRole("heading", { name: "My conflicting draft" })).toBeVisible();
   await expect(saveTrigger(page)).toBeEnabled();
+  await openSaveMenu(page);
+  await saveSubmit(page).click();
+  await expect(page.locator(".publish-menu__message")).toContainText("Saved to GitHub", { timeout: 30_000 });
 });
 
 test("typing while a slow save is in flight keeps the newer draft", async ({ page, baseURL }) => {
@@ -268,7 +275,8 @@ test("typing while a slow save is in flight keeps the newer draft", async ({ pag
   await pasteSource(page, "", indexSource.replace("A native browser preview", "Typed during save"));
   await expect(page.locator(".publish-menu__message")).toContainText("Saved to GitHub", { timeout: 30_000 });
   // The edit typed meanwhile waits: the button offers to publish it.
-  await expect(page.locator(".publish-menu__trigger")).toContainText("Publish1");
+  await expect(page.locator(".publish-menu__trigger")).toHaveAttribute("title", "Publish 1 change to main");
+  await expect(page.locator(".publish-menu__trigger")).toHaveText("Publish");
 
   // The in-flight edit survives as a new draft on top of the committed content.
   await expect(frame.getByRole("heading", { name: "Typed during save" })).toBeVisible();

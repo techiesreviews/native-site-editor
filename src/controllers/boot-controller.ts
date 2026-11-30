@@ -1,9 +1,10 @@
 import type { ApiReceipt } from "../boot-api-response";
 import { repositoryReceipt } from "../boot-api-response";
-import { startBootReads } from "../boot-reads";
+import { startBootReads, takeEarlyRead } from "../boot-reads";
 import { autoSignInPlan, AUTO_SIGNIN_DELAY_MS, markAutoSignInTried, rememberSignedIn } from "../auto-signin";
 import type { Repository, SessionInfo } from "../../shared/types";
 import type { WorkspaceLocation } from "../workspace-state";
+import type { WarmCopy } from "../warm-copy";
 import type { SessionStamp } from "../workspace-session";
 
 export type Onboarding = "install" | "create";
@@ -27,24 +28,23 @@ export function planRepositoryOpen(input: {
   linked?: WorkspaceLocation;
   hashPresent: boolean;
   knownBefore?: readonly number[];
-  remembered?: WorkspaceLocation;
 }): RepositoryOpenPlan {
   const { list, linked } = input;
   if (!list.length) return { kind: "empty" };
   if (input.hashPresent && !linked) return { kind: "invalid-link" };
-  if (linked && !list.some((repo) => repo.id === linked.repoId)) return { kind: "unavailable-link" };
+  if (linked && !list.some(repo => repo.id === linked.repoId)) return { kind: "unavailable-link" };
   // Back from giving the editor access: the one repository that is new opens.
   if (input.knownBefore) {
     const known = new Set(input.knownBefore);
     const added = list.filter((repo) => !known.has(repo.id));
     if (added.length === 1 && !linked) return { kind: "open", id: added[0].id };
   }
-  const previous = linked ?? input.remembered;
-  const remembered = previous && list.find((repo) => repo.id === previous.repoId);
-  if (remembered) return { kind: "open", id: remembered.id, resume: previous };
-  if (list.length === 1) return { kind: "open", id: list[0].id };
+  if (linked) return { kind: "open", id: linked.repoId, resume: linked };
   return { kind: "choose" };
 }
+
+/** A repository listing and its onboarding hint; the hint is adopted (adoptOnboarding) only from the latest listing. */
+export interface Listed { repositories: Repository[]; onboarding?: Onboarding }
 
 export interface BootMenu {
   setRepositories(list: Repository[], message?: string): void;
@@ -59,8 +59,9 @@ export interface BootPorts {
   replaceUrl(url: URL): void;
   redirect(url: string): void;
   assign(url: string): void;
-  readSession(): Promise<ApiReceipt<SessionInfo>>;
-  readRepositories(refresh: boolean): Promise<ApiReceipt<Repository[]>>;
+  /** `early`: the page's own first try (src/boot-early.ts), taken once by the boot's first reads. */
+  readSession(early?: Promise<Response>): Promise<ApiReceipt<SessionInfo>>;
+  readRepositories(refresh: boolean, early?: Promise<Response>): Promise<ApiReceipt<Repository[]>>;
   loadDrafts(login: string): Promise<void>;
   /** Installed once the drafts have loaded. */
   onDraftError(): void;
@@ -68,7 +69,9 @@ export interface BootPorts {
   adoptSession(session: SessionInfo): void;
   /** Resume the link, mount the workspace and start the agent. */
   enterWorkspace(): void;
-  loadRepositories(prefetched?: Repository[], hooks?: { onStarted(at: SessionStamp): void }): Promise<void>;
+  loadRepositories(prefetched?: Repository[], hooks?: { onStarted(at: SessionStamp): void; warm?: { copy: WarmCopy; listing: Promise<Listed | undefined> } }): Promise<void>;
+  /** The site this browser showed last, when it is the one this boot opens for `login` (src/warm-copy.ts). */
+  warmCopy(login: string): Promise<WarmCopy | undefined>;
   renderLogin(mode?: LoginMode): void;
   retainLink(): void;
   showError(error: unknown): void;
@@ -89,8 +92,15 @@ export function createBootController(ports: BootPorts) {
   let state: "uninitialized" | "loading" | "ready" | "failed" = "uninitialized";
   let listRequest: Promise<void> | undefined;
   let cancelAuto: (() => void) | undefined;
+  /** Boots started: the sign-in screen belongs to the latest (its login drawing ends the session stamp's hold). */
+  let boots = 0;
   let sessionTag: string | null | undefined;
 
+  /** The listing and its hint, the hint not adopted (a list that may lose to a newer one; adoptOnboarding). */
+  async function readList(refresh = false): Promise<Listed> {
+    const response = await ports.readRepositories(refresh);
+    return { repositories: response.value, onboarding: response.onboarding };
+  }
   /** Read the array endpoint and its onboarding hint without expanding the session. */
   async function fetchList(refresh = false): Promise<Repository[]> {
     const response = await ports.readRepositories(refresh);
@@ -130,13 +140,13 @@ export function createBootController(ports: BootPorts) {
   }
 
   async function start() {
-    const at = ports.begin();
+    const boot = ++boots, at = ports.begin();
     let handoff: { at: SessionStamp; session: SessionInfo } | undefined;
     const source = ports.source();
     const current = () => at.holds() && ports.source() === source;
     const reads = startBootReads({
-      readSession: () => ports.readSession(),
-      readRepositories: async () => repositoryReceipt(await ports.readRepositories(false)),
+      readSession: () => ports.readSession(takeEarlyRead("session")),
+      readRepositories: async () => repositoryReceipt(await ports.readRepositories(false, takeEarlyRead("repositories"))),
       scope: { source, epoch: at.load },
       isCurrent: scope => current() && scope.source === source,
     });
@@ -174,14 +184,26 @@ export function createBootController(ports: BootPorts) {
           ports.replaceUrl(returned);
           openNew = true;
         }
-        const prefetched = installed ? undefined : await reads.takeRepositories(sessionResponse);
-        // Navigation or another boot won while the speculative list was arriving.
+        // Capture at the increment, before setup callbacks can throw or navigate.
+        const hooks = { onStarted: (started: SessionStamp) => { handoff = { at: started, session }; } };
+        // A repeat visit shows the site this browser showed last at once; the listing comes behind it (TOOLS-242),
+        // taken while this boot's session is the one adopted (the open itself begins loads of its own).
+        const copy = installed || !new URL(ports.url()).hash ? undefined : await ports.warmCopy(session.user.login);
         if (!current()) return;
-        if (prefetched) onboarding = prefetched.value.onboarding;
-        await ports.loadRepositories(installed ? undefined : prefetched?.value.repositories ?? session.repositories ?? undefined, {
-          // Capture at the increment, before setup callbacks can throw or navigate.
-          onStarted: started => { handoff = { at: started, session }; },
-        });
+        if (copy) {
+          const held = () => ports.source() === source && ports.session() === session;
+          // The hint goes with the list: adopted only while it is the latest listing (src/repository-list.ts openWarm).
+          await ports.loadRepositories(undefined, { ...hooks, warm: { copy, listing: reads.takeRepositories(sessionResponse, held).then((prefetched) => {
+            const repositories = prefetched?.value.repositories ?? session.repositories ?? undefined;
+            return repositories && { repositories, onboarding: prefetched?.value.onboarding };
+          }) } });
+        } else {
+          const prefetched = installed ? undefined : await reads.takeRepositories(sessionResponse);
+          // Navigation or another boot won while the speculative list was arriving.
+          if (!current()) return;
+          if (prefetched) onboarding = prefetched.value.onboarding;
+          await ports.loadRepositories(installed ? undefined : prefetched?.value.repositories ?? session.repositories ?? undefined, hooks);
+        }
       } else if (
         autoSignInPlan({ configured: session.configured, hasSession: false, pathname: new URL(ports.url()).pathname, search: new URL(ports.url()).search, local: ports.storage("local"), session: ports.storage("session") }) === "auto"
       ) {
@@ -204,12 +226,16 @@ export function createBootController(ports: BootPorts) {
       } else {
         ports.renderLogin();
       }
-      const error = new URL(ports.url()).searchParams.get("error");
-      if (error) {
-        ports.showError(new Error(error));
-        const cleanUrl = new URL(ports.url());
-        cleanUrl.searchParams.delete("error");
-        ports.replaceUrl(cleanUrl);
+      // A failed sign-in's code: its fixed words, never words from the link (src/sign-in-words.ts, loaded only then).
+      const url = new URL(ports.url()), code = url.searchParams.get("error");
+      if (code) {
+        url.searchParams.delete("error");
+        ports.replaceUrl(url);
+        // A boot that started meanwhile owns the screen. Words that fail to load are reported as such (a stale page
+        // offers its reload), the sign-in button left alone.
+        const owns = () => boot === boots && ports.source() === source;
+        const words = await import("../sign-in-words").catch((error: unknown) => { if (owns()) ports.showError(error); });
+        if (words && owns()) ports.showError(new Error(words.signInErrorText(code)));
       }
     } catch (error) {
       const ownsFailure = handoff
@@ -241,6 +267,9 @@ export function createBootController(ports: BootPorts) {
     /** The adopted signed-in session's correlation tag (src/boot-reads.ts). */
     sessionTag: () => sessionTag,
     fetchList,
+    readList,
+    /** A list read with readList was installed: its hint is the one now. */
+    adoptOnboarding(hint: Onboarding | undefined) { onboarding = hint; },
     ensureList,
     recover,
     needsRecovery,

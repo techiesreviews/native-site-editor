@@ -2,10 +2,14 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
-// @ts-expect-error Shared kit helpers are plain JavaScript without declarations.
-import { kitMainRoot, kitOwner, kitResult, kitRoot, nodeEnv } from "../kit-lib.mjs";
+import { pathToFileURL } from "node:url";
+// @ts-expect-error This editor's helper is plain JavaScript without declarations.
+import { kitLibraryOrExit } from "../kit-home.mjs";
 import { findingsSections } from "./findings-list";
 import { contactOutput, parseArgs, parseSteps, screens, type Shot } from "./core";
+
+// The shared kit library comes from the kit (KIT_HOME, else the one the launcher picks), never from this project.
+const { kitMainRoot, kitOwner, kitResult, kitRoot, nodeEnv } = await import(pathToFileURL(kitLibraryOrExit()).href);
 
 const featuresFolder = "scripts/agents/shots/features";
 
@@ -23,12 +27,14 @@ or this checkout's ${featuresFolder}/ (feature tries; kit ux runs them).
 JSON: {"screen":"media-gallery","steps":["hover first tile"],"name":"after"}
 YAML subset: one mapping with screen/name scalars and an indented steps list;
 plain, single-quoted or JSON double-quoted strings, comments on separate lines.
-Steps: click "<name>"; type "<text>" in <label>; hover first|last|nth N tile;
-hover "<name>"; press <key>; scroll down|up; wait for "<text>";
+Steps: click "<name>"; click exactly "<name>" (not a longer button name); type "<text>" in <label>;
+hover first|last|nth N tile; hover "<name>"; press <key>; scroll down|up; wait for "<text>";
 drag "<name>" to "<target>" [edge top|bottom|left|right] (pointer to 3 px inside that edge);
 record <name> <ms> (8 frames over 100-9999 ms, saved as <shot>-<name>-strip.webp);
 expect visible "<text>" (a visible element whose whole text, or a button whose name, is exactly
 <text>; otherwise fails the try: expect visible "<text>" failed: nothing visible says "<text>").
+on phone <step> runs it only in the editor's phone layout (650 px wide or less); on wide <step>
+runs it only above 650 px. A phone user opens Menu first: on phone click exactly "Menu".
 nth is 1-based. 'search' means the searchbox. Button names can match a substring.
 Before/after: use name "before" and "after" with the same screen, width, theme
 and --out across runs; contact sheet includes both. Each screen retries at most once.

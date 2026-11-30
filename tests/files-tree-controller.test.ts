@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createFilesTreeController, fileCount, type FilesTreePorts } from "../src/controllers/files-tree-controller";
+import { createFilesTreeController, type FilesTreePorts } from "../src/controllers/files-tree-controller";
 import type { FileOperationsTreeState } from "../src/controllers/file-operations-controller";
 import type { TreeEntry } from "../shared/types";
 
@@ -41,7 +41,8 @@ function harness(entries = [entry("a.txt")]) {
   const node = (_tag: string, className = "", text = "") => Object.assign(new Element(), { className, textContent: text });
   // eslint-disable-next-line no-restricted-syntax -- The minimal Element class models tree interactions; it deliberately omits the rest of the browser DOM.
   const ports = {
-    ui: { node, button: (text: string, action: () => void, className: string) => { const row = node("button", className, text); row.addEventListener("click", action); return row; }, setIcon: () => {} },
+    ui: { node, button: (text: string, action: () => void, className: string) => { const row = node("button", className, text); row.addEventListener("click", action); return row; }, setIcon: () => {},
+      iconButton: (label: string, _glyph: unknown, options: { className?: string; action?: () => void } = {}) => { const icon = node("button", `icon-button ${options.className ?? ""}`.trim()); icon.setAttribute("aria-label", label); if (options.action) icon.addEventListener("click", options.action); return icon; } },
     snapshot: () => snapshot, repo: () => repo, epoch: () => epoch, root: () => root,
     state: () => state, openFile: () => "a.txt", scope: () => undefined, draft: () => undefined,
     load: () => load(), images: () => calls.push("images"), clearError: () => calls.push("clear"),
@@ -147,19 +148,6 @@ test("failed folder load reports only current epoch and always enables row", asy
   }
 });
 
-test("the header counts the branch's files with the drafts applied, when the whole tree is known", () => {
-  const removed = { version: 1 as const, account: "a", repoId: 1, repo: "a/r", branch: "main", path: "b.txt", baseSha: "sha", original: "", content: "", updatedAt: 0, deleted: true as const };
-  const tree = [entry("a.txt"), entry("b.txt"), entry("folder", "tree"), entry("folder/c.txt")];
-  assert.equal(fileCount(undefined, { deleted: new Map(), drafted: [] }), undefined);
-  assert.equal(fileCount(tree, { deleted: new Map(), drafted: [] }), 3);
-  // b.txt deleted, new.txt added, a renamed file counted once at its new path.
-  assert.equal(fileCount(tree, { deleted: new Map([["b.txt", removed]]), drafted: ["new.txt", "folder/c.txt", "new.txt"] }), 3);
-  const counts: (number | undefined)[] = [];
-  const h = harness();
-  h.ports.count = (total) => counts.push(total);
-  h.snapshot({ entries: [entry("a.txt")], tree: [entry("a.txt")] }); h.controller.render();
-  assert.deepEqual(counts, [1]);
-});
 test("an empty repository says so instead of an empty list", () => {
   const h = harness([]); h.controller.render();
   const empty = h.root.querySelectorAll(".file-list__empty");

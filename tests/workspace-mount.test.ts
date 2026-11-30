@@ -2,9 +2,12 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { signal } from "@preact/signals-core";
+import { forEachAwait } from "./support/await-race.ts";
 import type { SourceFile } from "../src/components/source-editor.ts";
+import type { NativePreviewHandlers, NativePreviewSelection } from "../src/components/native-preview.ts";
 import { draftKey, type DraftScope } from "../src/drafts.ts";
 import type { NativeSite } from "../shared/native-project.ts";
+import type { GuardedEdits } from "../src/guarded-edit.ts";
 import type { WorkspaceMountPorts } from "../src/workspace-mount.ts";
 import type { WorkspaceScope } from "../src/workspace-session.ts";
 import type { Directory, Repository, SessionInfo, Snapshot } from "../shared/types.ts";
@@ -14,7 +17,7 @@ class FakeElement {
   children: FakeElement[] = [];
   listeners = new Map<string, (() => unknown)[]>();
   className = ""; textContent = ""; innerHTML = ""; id = ""; type = ""; value = "";
-  disabled = false; open = false;
+  disabled = false; open = false; dataset: Record<string, string> = {};
   constructor(readonly tag = "div") {}
   setAttribute() {}
   append(...children: FakeElement[]) { this.children.push(...children); }
@@ -32,7 +35,9 @@ class FakeElement {
 }
 let focused: FakeElement | undefined;
 const fakeGlobals = globalThis as Record<string, unknown>;
-const saved = ["document", "matchMedia", "window", "requestAnimationFrame"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+const saved = ["document", "matchMedia", "window", "requestAnimationFrame", "location", "localStorage"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+Object.defineProperty(globalThis, "location", { configurable: true, value: { hash: "#repo=501&branch=main" } });
+Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => null, setItem: () => {} } });
 fakeGlobals.document = { createElement: (tag: string) => new FakeElement(tag), getElementById: () => null };
 fakeGlobals.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 const windowListeners = new Map<string, (() => void)[]>();
@@ -63,15 +68,18 @@ function make(kind: string) {
 const last = (kind: string) => made.filter((record) => record.kind === kind).at(-1)!;
 fakeGlobals.workspaceMountStubs = {
   preview: make("preview"), structure: make("structure"), rail: make("rail"), dropdown: make("dropdown"), menu: make("menu"),
+  overview: make("overview"),
   siteActions: make("siteActions"), sidebar: make("sidebar"), rowMenu: make("rowMenu"), resize: make("resize"),
   // Set: the code editor (Monaco) chunk fails to load.
   codeEditorFails: false,
   // What the refusal note said.
   refused: [],
+  refusedNear: [],
 };
-const stubGlobals = fakeGlobals.workspaceMountStubs as { codeEditorFails: boolean; refused: string[] };
+const stubGlobals = fakeGlobals.workspaceMountStubs as { codeEditorFails: boolean; refused: string[]; refusedNear: unknown[] };
 const stub = (name: string, kind: string) => `export const ${name} = (...args) => globalThis.workspaceMountStubs.${kind}(...args);`;
 const stubs: Record<string, string> = {
+  "components/project-overview.ts": stub("createProjectOverview", "overview"),
   "components/native-preview.ts": stub("createNativePreview", "preview"),
   "components/page-structure.ts": stub("createPageStructure", "structure"),
   "components/block-rail.ts": stub("mountBlockRail", "rail"),
@@ -80,9 +88,10 @@ const stubs: Record<string, string> = {
   "components/site-actions.ts": stub("mountSiteActions", "siteActions"),
   "components/sidebar-resize.ts": stub("mountSidebarResize", "sidebar"),
   "components/row-menu.ts": stub("createRowMenu", "rowMenu"),
-  "components/code-resize.ts": `${stub("mountCodeResize", "resize")}\n${stub("mountCodeWidthResize", "resize")}`,
+  // The code pane as a person left it open: its code loads as before.
+  "components/code-resize.ts": `export const mountCodeResize = (...args) => Object.assign(globalThis.workspaceMountStubs.resize(...args), { collapsed: () => false });\n${stub("mountCodeWidthResize", "resize")}`,
   "components/code-editor.ts": "export const monacoView = 'Monaco view';",
-  "components/refusal-note.ts": "export const dismissRefusalNote = () => {}; export const refuse = (text) => { globalThis.workspaceMountStubs.refused.push(text); };",
+  "components/refusal-note.ts": "export const dismissRefusalNote = () => {}; export const refuse = (text, near) => { globalThis.workspaceMountStubs.refused.push(text); globalThis.workspaceMountStubs.refusedNear.push(near); };",
 };
 registerHooks({
   // A failing load is its own URL, so the next import of the chunk can succeed.
@@ -132,6 +141,9 @@ function setup() {
     site: undefined as NativeSite | undefined, holds: true, template: undefined as { template: string; tag: string } | undefined, sources: {} as Record<string, string>, mountedPaths: new Set<string>(), sectionTags: new Set<string>(), typingLanded: true,
     startSite: undefined as ((panel: HTMLElement) => void) | undefined,
     mountListener: undefined as WorkspaceMountPorts["nativeMountListener"],
+    painted: [] as (() => void)[],
+    // How many component tools loads fail next, and a wait each load holds before it lands.
+    toolsFail: 0, toolsWait: undefined as Promise<void> | undefined,
   };
   type Editor = WorkspaceMountPorts["editorModule"];
   let unmountedText: Parameters<Editor["onUnmountedText"]>[0] | undefined;
@@ -139,7 +151,7 @@ function setup() {
   let mounted: { content: unknown; file: unknown } | undefined;
   const proof = { isCurrent: () => true };
   const begin = () => ({ load: 1, scope: undefined, holds: () => true, changed: () => undefined });
-  const appStore = { openFile: signal<string | undefined>(undefined), branch: signal<string | undefined>(undefined), repository: signal<Repository | undefined>(undefined), snapshot: signal<Snapshot | undefined>(undefined), reset: say("appStore.reset") };
+  const appStore = { openFile: signal<string | undefined>(undefined), branch: signal<string | undefined>(undefined), repository: signal<Repository | undefined>(undefined), snapshot: signal<Snapshot | undefined>(undefined), selection: signal<NativePreviewSelection | undefined>(undefined), reset: say("appStore.reset") };
   const ports = {
     app: fake<HTMLElement>(app),
     element: <T extends HTMLElement>(id: string) => fake<T>(byId(id)),
@@ -161,42 +173,55 @@ function setup() {
       closeActiveEditGroup: say("closeActiveEditGroup"),
       clearDrafts: say("clearDrafts"),
     } satisfies Editor,
-    workspaceSession: { begin },
+    // The shared host modules (src/host-modules.ts), one fake each.
+    notices: {
+      errorMessage: (error: unknown) => { calls.push(`error ${error instanceof Error ? error.message : String(error)}`); },
+      announce: say("announce"),
+    } satisfies WorkspaceMountPorts["notices"],
+    session: {
+      begin, draftScope: () => state.scope, shownScope: () => state.shown,
+      nextLoad: () => { calls.push("nextLoad"); return begin(); },
+    } satisfies WorkspaceMountPorts["session"],
+    view: {
+      setCurrentPage: say("setCurrentPage"),
+      get fileGeneration() { return state.fileGeneration; }, set fileGeneration(value) { state.fileGeneration = value; },
+    } satisfies WorkspaceMountPorts["view"],
+    preview: {
+      nativeModeActive: () => state.native, updateNativePreviewSources: say("updateNativePreviewSources"), nativeRouteForPath: () => undefined,
+      get nativePreviewBehind() { return state.nativePreviewBehind; },
+    } satisfies WorkspaceMountPorts["preview"],
+    textIndex: { noteNativePainted: say("noteNativePainted") } satisfies WorkspaceMountPorts["textIndex"],
     runtime: { get site() { return state.site; }, get engaged() { return state.engaged; }, source: (path: string) => state.sources[path] } satisfies WorkspaceMountPorts["runtime"],
     finishedWork: { open: say("finishedWork.open"), shown: say("finishedWork.shown") } satisfies WorkspaceMountPorts["finishedWork"],
     mediaHistoryHome: { adopt: say("mediaHistoryHome.adopt"), clear: say("mediaHistoryHome.clear") } satisfies WorkspaceMountPorts["mediaHistoryHome"],
     parkedSteps: { adopt: say("parkedSteps.adopt"), clear: say("parkedSteps.clear") } satisfies WorkspaceMountPorts["parkedSteps"],
     // A stamp from the repository holds while `state.holds` does.
-    guardedEdits: { stamp: (key?: string) => ({ holds: () => key !== "repository" || state.holds, changed: () => undefined }) } satisfies WorkspaceMountPorts["guardedEdits"],
-    mediaController: { disposeGallery: say("disposeGallery"), mediaEnded: say("mediaEnded"), chooseImage: sayAsync("chooseImage") } satisfies WorkspaceMountPorts["mediaController"],
-    paletteController: { shortcut: say("shortcut"), mount: say("palette.mount"), dispose: say("palette.dispose") } satisfies WorkspaceMountPorts["paletteController"],
-    previewSelection: { handlers: () => ({ onSelect: () => {}, onSelectionRect: () => {}, onTextSelection: () => {}, onItemGrids: () => {} }) } satisfies WorkspaceMountPorts["previewSelection"],
-    pageStructureController: {
-      nativeFormatActions: {}, applyNativeTextEdit: sayAsync("applyNativeTextEdit"), textEdits: async () => {}, nativeElementMoveAction: undefined,
-      removeRow: () => false, isNativeSectionTag: (tag: string) => state.sectionTags.has(tag),
-      moveBlock: (_at, _step, options) => { calls.push(`moveBlock ${options.stale}`); return "stayed" as const; },
-    } satisfies WorkspaceMountPorts["pageStructureController"],
+    guardedEdits: {
+      stamp: (key?: string) => ({ holds: () => key !== "repository" || state.holds, changed: () => undefined }),
+      peek: fake<GuardedEdits["peek"]>({ source: (path: string) => state.sources[path] }),
+    } satisfies WorkspaceMountPorts["guardedEdits"],
+    media: {
+      mediaController: { disposeGallery: say("disposeGallery"), mediaEnded: say("mediaEnded"), chooseImage: sayAsync("chooseImage") },
+    } satisfies WorkspaceMountPorts["media"],
     linkedStyles: { updateBodyStyles: say("updateBodyStyles"), clearSources: say("linkedStyles.clearSources") } satisfies WorkspaceMountPorts["linkedStyles"],
     versions: { view: undefined, history: { destroy: say("history.destroy") } } satisfies WorkspaceMountPorts["versions"],
-    cards: fake<WorkspaceMountPorts["cards"]>({}),
     pagesAndFiles: {
       pageActions: undefined, mountExplorer: say("mountExplorer"), loadPagesActions: async () => {},
       filesTreeController: { refresh: say("filesTree.refresh") },
     },
     setup: {
-      setupController: { mount: async () => { calls.push("setupController.mount"); }, dispose: say("setupController.dispose") } satisfies WorkspaceMountPorts["setup"]["setupController"],
-      setupEntry: { remove: say("setupEntry.remove") },
+      setupController: { dispose: say("setupController.dispose") } satisfies WorkspaceMountPorts["setup"]["setupController"],
+      setupEntry: { remove: say("setupEntry.remove"), open: async () => {} },
       startSitePanel: () => new Promise<HTMLElement>((resolve) => { state.startSite = resolve; }),
     },
     repositoryIndex: { clear: say("repositoryIndex.clear") },
     cleanSources: { clear: say("cleanSources.clear") },
     get info() { return state.info; },
     get repositories() { return state.repositories; }, set repositories(value) { state.repositories = value; },
-    get fileGeneration() { return state.fileGeneration; }, set fileGeneration(value) { state.fileGeneration = value; },
     get nativePreview() { return state.nativePreview; }, set nativePreview(value) { state.nativePreview = value; },
     get pageStructure() { return state.pageStructure; }, set pageStructure(value) { state.pageStructure = value; },
     get componentTools() { return state.componentTools; }, set componentTools(value) { state.componentTools = value; },
-    get nativePreviewBehind() { return state.nativePreviewBehind; }, get nativeMountListener() { return state.mountListener; },
+    get nativeMountListener() { return state.mountListener; },
     get boot() { return { ensureList: async () => {}, reset: say("boot.reset") } satisfies WorkspaceMountPorts["boot"]; },
     get agentController() { return { ensure: async () => { calls.push("agent.ensure"); }, dismiss: async () => {}, answer: async () => {}, destroy: say("agent.destroy") } satisfies WorkspaceMountPorts["agentController"]; },
     get workspaceBoot() { return { dropGuess: say("dropGuess") }; },
@@ -207,63 +232,88 @@ function setup() {
       choose: async () => { calls.push("chooseRepository"); },
       load: async () => { calls.push(`loadSnapshot ${appStore.branch.value}`); },
     },
-    draftScope: () => state.scope,
-    shownScope: () => state.shown,
-    nextLoad: () => { calls.push("nextLoad"); return begin(); },
-    setCurrentPage: say("setCurrentPage"),
-    errorMessage: (error: unknown) => { calls.push(`error ${error instanceof Error ? error.message : String(error)}`); },
-    announce: say("announce"),
+    // The component tools' wait after the first paint, run when a test lets it.
+    afterPaint: (callback: () => void) => {
+      state.painted.push(callback);
+      return () => { state.painted = state.painted.filter((each) => each !== callback); calls.push("toolsWait.cancel"); };
+    },
     site: {
-      active: () => state.native,
       deactivate: say("deactivateNative"),
-      update: say("updateNativePreviewSources"),
-      painted: say("noteNativePainted"),
       assets: async () => {},
       shown: async () => {},
       routeSources: () => ({}),
       styles: async () => {},
       files: async () => undefined,
-      route: () => undefined,
     },
-    builder: {
-      choices: () => [],
-      addPoint: () => undefined,
-      addPoints: new WeakMap(),
-      insert: async () => {},
-      drag: () => undefined,
-      dropTree: () => undefined,
-      loadDrag: async () => fake<Awaited<ReturnType<WorkspaceMountPorts["builder"]["loadDrag"]>>>({}),
-      loadInsert: async () => fake<Awaited<ReturnType<WorkspaceMountPorts["builder"]["loadInsert"]>>>({}),
-      insertPorts: { target: () => undefined, refuse: say("refuse") } satisfies WorkspaceMountPorts["builder"]["insertPorts"],
-      finishTyping: async () => state.typingLanded,
-      menuItems: () => [{ label: "Remove", run: say("remove") }],
-      fields: () => "",
-      moveItems: () => () => false,
-      tools: () => { calls.push("mountComponentTools"); return fake<NonNullable<WorkspaceMountPorts["componentTools"]>>({
+    pageBuilder: {
+      paletteController: { shortcut: say("shortcut"), mount: say("palette.mount"), dispose: say("palette.dispose") },
+      previewSelection: { handlers: () => ({ onSelect: () => {}, onSelectionRect: () => {}, onTextSelection: () => {}, onItemGrids: () => {} }) },
+      pageStructureController: {
+        nativeFormatActions: {}, applyNativeTextEdit: sayAsync("applyNativeTextEdit"), textEdits: async () => {}, nativeElementMoveAction: undefined,
+        removeRow: () => false, isNativeSectionTag: (tag: string) => state.sectionTags.has(tag),
+        moveBlock: (_at, _step, options) => { calls.push(`moveBlock ${options.stale}`); return "stayed" as const; },
+        renderEditBar: (selection: NativePreviewSelection) => { calls.push(`renderEditBar ${selection.path}`); },
+      },
+      cards: fake<WorkspaceMountPorts["pageBuilder"]["cards"]>({}),
+      nativeSectionChoices: () => [],
+      nativeElementAddPoint: () => undefined,
+      nativeAddPoints: new WeakMap(),
+      insertNativeComponent: async () => {},
+      dragPageBlock: () => undefined,
+      structureDrop: () => undefined,
+      loadBlockDrag: async () => fake<Awaited<ReturnType<WorkspaceMountPorts["pageBuilder"]["loadBlockDrag"]>>>({}),
+      loadBlockInsert: async () => fake<Awaited<ReturnType<WorkspaceMountPorts["pageBuilder"]["loadBlockInsert"]>>>({}),
+      blockInsertPorts: { target: () => undefined, refuse: say("refuse") },
+      finishRailTyping: async () => state.typingLanded,
+      elementMenuItems: () => [{ label: "Remove", run: say("remove") }],
+      nativeComponentFieldsRevision: () => "",
+      nativeMoveItems: () => () => false,
+      mountComponentTools: async () => {
+        calls.push("mountComponentTools");
+        if (state.toolsFail) { state.toolsFail--; throw new Error("The component tools did not load."); }
+        await state.toolsWait;
+        return fake<NonNullable<WorkspaceMountPorts["componentTools"]>>({
         destroy: say("componentTools.destroy"), refresh: say("componentTools.refresh"),
         mode: { now: () => state.template, opened: () => false, sync: say("mode.sync") },
+        instanceSelection: (selection: NativePreviewSelection) => selection,
+        newComponent: async (tag: string) => { calls.push(`newComponent ${tag}`); return true; },
       }); },
-    },
-    page: {
-      meta: () => undefined,
-      writeMeta: async () => undefined,
-      settings: async () => {},
-      navigation: async () => {},
-      siteSettings: async () => { calls.push("siteSettings"); },
-    },
+      nativePageMeta: () => undefined,
+      writeNativePageMeta: async () => undefined,
+      openNativePageSettings: async () => {},
+      openNativeNavigation: async () => {},
+      openNativeSiteSettings: async () => { calls.push("siteSettings"); },
+    } satisfies WorkspaceMountPorts["pageBuilder"],
   } satisfies WorkspaceMountPorts;
   const workspace = createWorkspaceMount(ports);
   return { workspace, ports, state, calls, appStore, byId, proof, unmounted: () => unmountedText, viewLoader: () => viewLoader, mounted: () => mounted };
 }
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise<void>((resolve) => setImmediate(resolve)); };
+// The preview reports its first structure, and the wait after the paint ends: the component tools load.
+async function paint(state: ReturnType<typeof setup>["state"]) {
+  (last("preview").options as { onStructure(structure: unknown): void }).onStructure({ path: "index.html", paintedSource: "A", items: [] });
+  for (const run of state.painted.splice(0)) run();
+  await flush();
+}
 const directory = fake<Directory>({ entries: [{}, {}] });
 
-test("mountWorkspace hands the preview, Page Structure and the component tools to the host through its setters", () => {
-  const { workspace, state, calls, byId } = setup();
+test("mountWorkspace hands the preview, Page Structure and the component tools to the host through its setters", async () => {
+  const { workspace, state, calls, byId, appStore } = setup();
   workspace.mountWorkspace();
   assert.equal(state.nativePreview, last("preview").value);
   assert.equal(state.pageStructure, last("structure").value);
+  // The component tools load only after the first paint; then Page Structure and the edit bar draw with them.
+  assert.equal(state.componentTools, undefined);
+  assert.ok(!calls.includes("mountComponentTools"));
+  state.sources["index.html"] = "A";
+  appStore.selection.value = fake<NativePreviewSelection>({ path: "index.html", paintedSource: "A" });
+  await paint(state);
   assert.ok(state.componentTools);
+  assert.ok(last("structure").calls.includes("refresh"));
+  assert.ok(calls.includes("renderEditBar index.html"));
+  // A second paint loads nothing more.
+  await paint(state);
+  assert.equal(calls.filter((call) => call === "mountComponentTools").length, 1);
   assert.equal(workspace.content, byId("content"));
   assert.equal(workspace.files, byId("files"));
   assert.equal(workspace.repositorySelect, byId("repository"));
@@ -271,7 +321,7 @@ test("mountWorkspace hands the preview, Page Structure and the component tools t
   assert.equal(workspace.repositoryMenu, last("menu").value);
   assert.equal(workspace.siteActions, last("siteActions").value);
   assert.equal(workspace.sidebarResize, last("sidebar").value);
-  assert.deepEqual(calls.filter((call) => /mountExplorer|mountComponentTools|palette.mount/.test(call)), ["mountExplorer", "mountComponentTools", "palette.mount"]);
+  assert.deepEqual(calls.filter((call) => /mountExplorer|mountComponentTools|palette.mount/.test(call)), ["mountExplorer", "palette.mount", "mountComponentTools"]);
   // A remount leaves nothing of the first behind.
   const first = last("preview"), tools = state.componentTools;
   workspace.mountWorkspace();
@@ -281,8 +331,178 @@ test("mountWorkspace hands the preview, Page Structure and the component tools t
   assert.deepEqual(menus[0].calls, ["close"]);
   for (const listener of windowListeners.get("blur") ?? []) listener();
   assert.deepEqual(menus.at(-1)!.calls, ["close"]);
-  assert.notEqual(state.componentTools, tools);
+  assert.equal(state.componentTools, undefined);
   assert.ok(calls.includes("componentTools.destroy"));
+  // A wait after a paint of the preview replaced loads nothing; the new preview loads its own.
+  (last("preview").options as { onStructure(structure: unknown): void }).onStructure({ path: "index.html", paintedSource: "A", items: [] });
+  workspace.mountWorkspace();
+  for (const run of state.painted.splice(0)) run();
+  await flush();
+  assert.equal(state.componentTools, undefined);
+  assert.equal(calls.filter((call) => call === "mountComponentTools").length, 1);
+  await paint(state);
+  assert.ok(state.componentTools && state.componentTools !== tools);
+});
+
+test("the preview's text edit hands back the write, so the page waits for it before it redraws the text typed in (am-23)", async () => {
+  const { workspace, ports } = setup();
+  let land!: () => void;
+  const written = new Promise<void>((resolve) => { land = resolve; });
+  ports.pageBuilder.pageStructureController.applyNativeTextEdit = () => written;
+  workspace.mountWorkspace();
+  const handlers = last("preview").options as NativePreviewHandlers;
+  let settled = false;
+  void Promise.resolve(handlers.onTextEdit?.({ path: "index.html", node: [0], before: "A", after: "AB", live: true })).then(() => { settled = true; });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(settled, false);
+  land();
+  await written;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(settled, true);
+});
+
+test("a right-click before the component tools land loads them at once and opens the menu when they do, unless dismissed", async () => {
+  const { workspace, state, calls } = setup();
+  workspace.mountWorkspace();
+  const preview = last("preview").options as { onStructure(structure: unknown): void; onContextMenu(point: unknown, anchor: unknown, selection: unknown): void; onDismissContextMenu(): void };
+  preview.onStructure({ path: "index.html", paintedSource: "A", items: [] });
+  let land!: () => void;
+  state.toolsWait = new Promise<void>((resolve) => { land = resolve; });
+  preview.onContextMenu({ x: 1, y: 2 }, {}, { path: "index.html", node: [0] });
+  // Asked for now, not after the wait.
+  assert.ok(calls.includes("mountComponentTools"));
+  assert.equal(state.painted.length, 1);
+  assert.ok(!last("rowMenu").calls.includes("open"));
+  land();
+  await flush();
+  const [, entries] = last("rowMenu").args.get("open") as [unknown, { label: string }[]];
+  assert.deepEqual(entries.map((entry) => entry.label), ["Remove"]);
+  // The wait after the paint finds them there and loads nothing more.
+  for (const run of state.painted.splice(0)) run();
+  await flush();
+  assert.equal(calls.filter((call) => call === "mountComponentTools").length, 1);
+  // A right-click dismissed before they land opens nothing.
+  const second = setup();
+  second.workspace.mountWorkspace();
+  const options = last("preview").options as typeof preview;
+  second.state.toolsWait = new Promise<void>((resolve) => { land = resolve; });
+  options.onContextMenu({ x: 1, y: 2 }, {}, { path: "index.html", node: [0] });
+  options.onDismissContextMenu();
+  land();
+  await flush();
+  assert.ok(second.state.componentTools);
+  assert.deepEqual(last("rowMenu").calls, ["close"]);
+});
+
+test("a component tools load that fails is reported once and not tried again for that preview; a remount tries again", async () => {
+  const { workspace, state, calls } = setup();
+  workspace.mountWorkspace();
+  state.toolsFail = 2;
+  await paint(state);
+  assert.deepEqual(calls.filter((call) => call.startsWith("error")), ["error The component tools did not load."]);
+  assert.equal(state.componentTools, undefined);
+  // Later structures (every edit repaints) and later asks load nothing more and report nothing more.
+  await paint(state);
+  await paint(state);
+  assert.equal(await workspace.loadComponentTools(), undefined);
+  const preview = last("preview").options as { onNewComponent(tag: string, point: unknown): Promise<boolean> };
+  assert.equal(await preview.onNewComponent("x-new", {}), false);
+  assert.equal(calls.filter((call) => call === "mountComponentTools").length, 1);
+  assert.equal(calls.filter((call) => call.startsWith("error")).length, 1);
+  // A remount (another branch, a reload of the list) tries again.
+  workspace.mountWorkspace();
+  state.toolsFail = 0;
+  await paint(state);
+  assert.ok(state.componentTools);
+  assert.equal(calls.filter((call) => call.startsWith("error")).length, 1);
+});
+
+test("tools that land while an edit is on its way to the preview leave the edit bar for the preview's next selection", async () => {
+  const { workspace, state, calls, appStore } = setup();
+  workspace.mountWorkspace();
+  // A Bold pressed: the source moved on, the selection is still the one painted from "A".
+  state.sources["index.html"] = "B";
+  appStore.selection.value = fake<NativePreviewSelection>({ path: "index.html", paintedSource: "A" });
+  await paint(state);
+  assert.ok(state.componentTools);
+  assert.ok(!calls.some((call) => call.startsWith("renderEditBar")));
+  assert.ok(last("structure").calls.includes("refresh"));
+});
+
+test("the Add panel's New component before the component tools land waits for them", async () => {
+  const { workspace, state, calls } = setup();
+  workspace.mountWorkspace();
+  let land!: () => void;
+  state.toolsWait = new Promise<void>((resolve) => { land = resolve; });
+  const preview = last("preview").options as { onNewComponent(tag: string, point: unknown): Promise<boolean> };
+  const made = preview.onNewComponent("x-new", { parent: [0], index: 0 });
+  assert.ok(calls.includes("mountComponentTools"));
+  land();
+  assert.equal(await made, true);
+  assert.ok(calls.includes("newComponent x-new"));
+});
+
+test("component tools that land after the workspace closed are destroyed; a wait after it closed loads nothing", async () => {
+  const { workspace, state, calls } = setup();
+  workspace.mountWorkspace();
+  (last("preview").options as { onStructure(structure: unknown): void }).onStructure({ path: "index.html", paintedSource: "A", items: [] });
+  workspace.closeWorkspace();
+  for (const run of state.painted.splice(0)) run();
+  await flush();
+  assert.ok(!calls.includes("mountComponentTools"));
+  assert.equal(state.componentTools, undefined);
+  // Asked for (an agent's make_component) and closed while it loads.
+  let land!: () => void;
+  state.toolsWait = new Promise<void>((resolve) => { land = resolve; });
+  workspace.mountWorkspace();
+  const load = workspace.loadComponentTools();
+  // A second ask waits for the same load.
+  assert.equal(workspace.loadComponentTools(), load);
+  workspace.closeWorkspace();
+  land();
+  assert.equal(await load, undefined);
+  assert.equal(state.componentTools, undefined);
+  assert.ok(calls.includes("componentTools.destroy"));
+  // With no preview there is nothing to load.
+  assert.equal(await workspace.loadComponentTools(), undefined);
+});
+
+test("closing the workspace cancels the wait after the paint, and destroys the tools that landed", async () => {
+  const { workspace, state, calls } = setup();
+  workspace.mountWorkspace();
+  await paint(state);
+  assert.ok(state.componentTools);
+  workspace.closeWorkspace();
+  assert.ok(calls.includes("componentTools.destroy"));
+  assert.equal(state.componentTools, undefined);
+  // An agent's make_component after the close hears that there are no tools.
+  assert.equal(await workspace.loadComponentTools(), undefined);
+  // A wait armed and then closed (or replaced) is cancelled, not left to run.
+  workspace.mountWorkspace();
+  (last("preview").options as { onStructure(structure: unknown): void }).onStructure({ path: "index.html", paintedSource: "A", items: [] });
+  assert.equal(state.painted.length, 1);
+  workspace.closeWorkspace();
+  assert.deepEqual(state.painted, []);
+  workspace.mountWorkspace();
+  (last("preview").options as { onStructure(structure: unknown): void }).onStructure({ path: "index.html", paintedSource: "A", items: [] });
+  workspace.mountWorkspace();
+  assert.deepEqual(state.painted, []);
+  assert.equal(calls.filter((call) => call === "toolsWait.cancel").length, 2);
+});
+
+test("a remount at the component tools' await hands over nothing", async () => {
+  const points = await forEachAwait((race) => {
+    const run = setup();
+    const tools = run.ports.pageBuilder.mountComponentTools;
+    run.ports.pageBuilder.mountComponentTools = race.port("tools", () => tools());
+    run.workspace.mountWorkspace();
+    return { ...run, done: run.workspace.loadComponentTools() };
+  }, (run) => { run.workspace.mountWorkspace(); }, async (run) => {
+    assert.equal(await run.done, undefined);
+    assert.equal(run.state.componentTools, undefined);
+    assert.ok(run.calls.includes("componentTools.destroy"));
+  });
+  assert.equal(points, 1);
 });
 
 test("choosing a branch sets it before the snapshot loads, and hands over to the explorer", () => {
@@ -318,14 +538,15 @@ test("a finished-elsewhere note, the repository menu opening and Site settings r
   assert.ok(last("menu").calls.includes("close"));
   assert.ok(last("dropdown").calls.includes("open"));
   assert.equal(focused, byId("explorer-toggle"));
-  // The menu's panel opening loads the agent connection and the Setup checklist; closing it does not.
+  // The menu's panel opening loads the agent connection; closing it does not.
   const panel = byId("repository-actions");
   panel.dispatch("toggle");
   panel.open = true;
   panel.dispatch("toggle");
-  byId("site-settings-toggle").dispatch("click");
+  // Site settings is the project menu's row (mock-up 05 v2): it opens the settings.
+  (last("menu").options as { onSiteSettings(): void }).onSiteSettings();
   await flush();
-  assert.deepEqual(calls.filter((call) => /^(agent\.ensure|setupController\.mount|siteSettings)$/.test(call)), ["agent.ensure", "setupController.mount", "siteSettings"]);
+  assert.deepEqual(calls.filter((call) => /^(agent\.ensure|siteSettings)$/.test(call)), ["agent.ensure", "siteSettings"]);
 });
 
 test("closeWorkspace closes what is open and clears the host's state through its setters", () => {
@@ -359,7 +580,7 @@ test("showDirectory shows a folder's summary in the content pane and moves fileG
   assert.equal(state.fileGeneration, 1);
   assert.ok(calls.includes("setCurrentPage"));
   const text = byId("content").text();
-  assert.match(text, /✦ Native site/);
+  assert.doesNotMatch(text, /Native site|Explore this folder/);
   assert.match(text, /guides/);
   assert.match(text, /2 entries\. Pages, components and styles render live/);
   assert.match(text, /lex\/site/);
@@ -493,15 +714,29 @@ test("a Structure row keeps the bytes it was painted from: stale rows offer no a
   const item = { node: [0], tag: "section", className: "hero", children: [] };
   const preview = last("preview").options as { onStructure(structure: unknown): void };
   const structure = last("structure").options as {
-    menuItems(path: string, item: unknown, opening?: boolean): { label: string }[];
+    menuItems(path: string, item: unknown, opening?: { anchor: unknown; at?: { x: number; y: number } }): { label: string; run(opener?: unknown): void }[];
     onMove(path: string, item: unknown, direction: string): unknown;
   };
   state.sources["index.html"] = "A";
   preview.onStructure({ path: "index.html", paintedSource: "A", items: [item] });
-  assert.deepEqual(structure.menuItems("index.html", item, true).map((entry) => entry.label), ["Remove"]);
+  const opener = { name: "the row's ⋯ button" };
+  const painted = structure.menuItems("index.html", item, { anchor: opener });
+  assert.deepEqual(painted.map((entry) => entry.label), ["Remove"]);
   state.sources["index.html"] = "B";
-  assert.deepEqual(structure.menuItems("index.html", item, true), []);
-  assert.ok(calls.includes("announce The source changed. Wait for the preview before using this action."));
+  stubGlobals.refused.length = stubGlobals.refusedNear.length = 0;
+  // Opened on stale bytes: no menu, and the reason is shown by the button it was opened from (or the pointer's place).
+  assert.deepEqual(structure.menuItems("index.html", item, { anchor: opener, at: { x: 4, y: 5 } }), []);
+  assert.deepEqual(stubGlobals.refused, ["The source changed. Wait for the preview before using this action."]);
+  assert.deepEqual(stubGlobals.refusedNear, [{ anchor: opener, pointer: { x: 4, y: 5 } }]);
+  // A menu already open when the source changed: pressing its item says it by the same button.
+  stubGlobals.refused.length = stubGlobals.refusedNear.length = 0;
+  painted[0].run(opener);
+  assert.deepEqual(stubGlobals.refused, ["The source changed. Wait for the preview before using this action."]);
+  assert.deepEqual(stubGlobals.refusedNear, [{ anchor: opener }]);
+  // Painting the rows stays silent on stale source.
+  stubGlobals.refused.length = 0;
+  structure.menuItems("index.html", item);
+  assert.deepEqual(stubGlobals.refused, []);
   // The page open and mounted: its row moves now, or waits for the preview.
   state.mountedPaths.add("index.html");
   appStore.openFile.value = "index.html";
@@ -534,6 +769,7 @@ test("a page shown by following a link redraws the preview when it fell behind, 
 test("a block dropped from the rail is refused while typing has not landed, or once Edit component mode was left", async () => {
   const { workspace, state, calls } = setup();
   workspace.mountWorkspace();
+  await paint(state);
   const rail = last("rail").options as { drag(kind: string): Promise<unknown> };
   const target = { container: { path: [0], kind: "flow" }, index: 0 };
   const dropOf = () => (last("preview").args.get("blockDrag")![1] as { drop: (target: unknown, where: string, painted: string, pointer: { x: number; y: number }) => void }).drop;

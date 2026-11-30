@@ -1,22 +1,20 @@
-// Login and setup: the login page, Start your site, the Setup checklist, the
-// Setup wizard, a starting point that stopped part way, and Get started. The
+// Login and setup: the welcome page (signed out it is the login page), Start
+// your site, setup in the Inbox, the Setup wizard and a starting point that
+// stopped part way. The
 // host (src/main.ts) keeps the session, the repositories, the workspace and
 // the lazy loaders, and hands them in as live ports; it clears the workspace
 // before the login page shows (`closeWorkspace`).
 
 import type { OwnerInstallation, Repository, SessionInfo } from "../shared/types";
-import { NATIVE_CONFIG_PATH, NATIVE_HOME_PAGE, nativeSiteSettings } from "../shared/native-project";
-import { siteNameFromRepository, type StartingPoint } from "../shared/starting-point";
-import { isNewDraft } from "../shared/site-overlay";
+import { NATIVE_CONFIG_PATH, nativeSiteSettings, siteNameFromRepository } from "../shared/native-project";
+import type { StartingPoint } from "../shared/starting-point";
 import type { AppStore } from "./app-store";
-import type { createGetStarted } from "./components/get-started";
 import type { createStartSite } from "./components/start-site";
 import type { createBootController } from "./controllers/boot-controller";
 import { createSetupChecklistController, type SetupChecklistPorts } from "./controllers/setup-checklist-controller";
 import { createSetupEntryController, type SetupEntryPorts } from "./controllers/setup-entry-controller";
-import type { DraftScope, SavedDraft } from "./drafts";
+import type { DraftScope } from "./drafts";
 import type { createSetupActions } from "./setup-actions";
-import type { SetupState } from "./setup-checklist";
 import { clearWizard, connectionFromOnboarding, readWizard, writeWizard, type Connection, type WizardRepo } from "./setup-wizard";
 import { button, link, node } from "./ui/dom";
 import type { SessionStamp } from "./workspace-session";
@@ -30,11 +28,8 @@ export interface SetupHostPorts {
   readonly repositories: Repository[];
   readonly content: HTMLElement;
   readonly repositoryMenu: ReturnType<SetupChecklistPorts["menu"]>;
-  readonly nativeEngaged: boolean;
   /** Loaded with the wizard and the start panel (loadAgentPrompts). */
   readonly agentPrompts: Pick<typeof import("./agent-prompts"), "setupPrompt"> | undefined;
-  /** Loaded with the spotlight (loadSpotlight). */
-  readonly onboardingCopy: Pick<typeof import("./onboarding-copy"), "AGENT_EXPLAINER" | "agentWhere"> | undefined;
   readonly boot: Pick<ReturnType<typeof createBootController>, "cancelAutoSignIn" | "start" | "onboarding" | "fetchList">;
   readonly agentController: { connected(): boolean; ensure(): Promise<unknown> };
   appStore: Pick<AppStore, "repository" | "snapshot">;
@@ -44,25 +39,31 @@ export interface SetupHostPorts {
   element<T extends HTMLElement>(id: string): T;
   setupScope(): string;
   draftScope(): DraftScope | undefined;
-  draftStore(): { get(scope: DraftScope, path: string): SavedDraft | undefined };
   nativeEffectiveSource(path: string, scope?: DraftScope): string | undefined;
   api<T>(action: string, params?: Record<string, string>): Promise<T>;
   loadRepositories(prefetched?: Repository[]): Promise<void>;
   loadSetupActions(): Promise<SetupActions>;
   loadWizard: SetupEntryPorts["loadWizard"];
-  loadChecklist: SetupChecklistPorts["loadChecklist"];
-  loadSpotlight: SetupChecklistPorts["loadSpotlight"];
-  loadGetStarted(): Promise<{ createGetStarted: typeof createGetStarted }>;
   loadStartSite(): Promise<{ createStartSite: typeof createStartSite }>;
   loadAgentPrompts(): Promise<Pick<typeof import("./agent-prompts"), "setupPrompt">>;
   status(message: string): void;
   errorMessage(error: unknown): void;
-  refuse(message: string): void;
 }
 
 // Addresses of the editor itself, independent of the opened site.
-const EDITOR_HOME = "/";
 export const EDITOR_LOGIN = "/auth/login";
+
+/**
+ * The first page for a visitor or an account without projects. Its one action
+ * leads to GitHub or the account's setup flow.
+ */
+function welcomeMarkup(titleId: string, actionId: string, signedIn = false) {
+  return `
+      <span class="repository-menu__initial" aria-hidden="true">n</span>
+      <h1 id="${titleId}">${signedIn ? "No sites in your list" : "Sign in to open your sites"}</h1>
+      <p>${signedIn ? "Pick a repository from GitHub to open it here." : "Your sites stay in your GitHub repositories."}</p>
+      <div id="${actionId}" class="login-action"></div>`;
+}
 
 export function createSetupHost(ports: SetupHostPorts) {
   function renderLogin(
@@ -70,19 +71,23 @@ export function createSetupHost(ports: SetupHostPorts) {
   ) {
     ports.closeWorkspace();
     ports.app.className = "login-page";
+    const info = ports.info;
     // One layout for every state, so nothing jumps when the answer arrives: the
     // loading and automatic states keep the card's size and hide what is below.
+    const checking = mode === "loading" || mode === "auto";
+    // The slim top bar of the approved sketch (TOOLS-188, components/welcome-bar.ts). While the session is still
+    // checked it stays empty, and hidden from screen readers so they meet no empty banner: a returning visitor most
+    // likely has projects. Then its menu loads, so only a signed-out visitor fetches it.
     ports.app.innerHTML = `
-    <main class="login-card" aria-labelledby="login-title" data-mode="${mode}">
-      <a class="brand login-brand" href="${EDITOR_HOME}" aria-label="Native Site Editor home"><span class="brand-mark">n<span>✦</span></span><span>Native <strong>Site Editor</strong></span></a>
-      <h1 id="login-title">Welcome to Native Site Editor</h1>
-      <div id="login-action" class="login-action"></div>
+    <header class="welcome-bar" id="welcome-bar" aria-hidden="true"></header>
+    <main class="login-card welcome-page" aria-labelledby="login-title" data-mode="${mode}">${welcomeMarkup("login-title", "login-action")}
       <div id="notice" class="login-notice" role="alert" hidden></div>
     </main>
   `;
-    const action = ports.element("login-action");
-    const info = ports.info;
-    if (mode === "loading" || mode === "auto") {
+    // Where the card's button leads, offered by the bar's menu too.
+    let way: string | undefined;
+    const bar = ports.element("welcome-bar"), action = ports.element("login-action");
+    if (checking) {
       const loading = node("p", "login-state login-busy");
       loading.setAttribute("role", "status");
       const spinner = node("span", "login-spinner");
@@ -103,12 +108,12 @@ export function createSetupHost(ports: SetupHostPorts) {
       // One button for everyone: the Worker decides where the sign-in leads
       // (the editor, GitHub's install page for an account without the App, or
       // the Setup wizard for a first site), so there is no choice to make here.
-      action.append(link("Continue with GitHub", "/auth/login", "button primary login-button login-signin"));
+      action.append(link("Continue with GitHub", way = EDITOR_LOGIN, "button primary login-button login-signin"));
     } else if (info?.ownerSetupOpen && info.ownerSetupUrl) {
       // A fresh self-hosted editor (Deploy to Cloudflare): its owner has one
       // thing left to do, which the Setup wizard's Connect step explains and
       // starts. Nothing leaves this page before that click.
-      action.append(link("Connect your editor to GitHub", info.ownerSetupUrl, "button primary login-button"));
+      action.append(link("Connect your editor to GitHub", way = info.ownerSetupUrl, "button primary login-button"));
       if (mode === "ready") void setupEntry.openOwner(info.ownerSetupUrl).catch((error: unknown) => ports.errorMessage(error));
     } else {
       const disabled = button(
@@ -117,23 +122,18 @@ export function createSetupHost(ports: SetupHostPorts) {
         "button primary login-button",
       );
       disabled.disabled = true;
-      action.append(
-        disabled,
-        node("p", "login-state", "GitHub sign-in has not been configured for this editor yet."),
-      );
-      const details = node("details", "login-setup");
-      details.append(
-        node("summary", "", "Owner setup"),
-        node(
-          "p",
-          "",
-          "Is this your editor? In its GitHub repository, set OWNER_GITHUB in wrangler.jsonc to your GitHub username and commit. Cloudflare deploys it again within a minute or two; then reload this page. (An editor with an OWNER_SETUP_TOKEN uses its private setup link instead.)",
-        ),
-      );
-      if (info?.ownerSetupUrl)
-        details.append(link("Open owner setup", info.ownerSetupUrl, "text-link"));
-      action.append(details);
+      action.append(disabled);
+      // Words only an editor without GitHub sign-in shows, loaded then (src/sign-in-words.ts).
+      void import("./sign-in-words").then(({ SIGN_IN_ERRORS, OWNER_SETUP_HELP }) => {
+        const details = node("details", "login-setup");
+        details.append(node("summary", "", "Owner setup"), node("p", "", OWNER_SETUP_HELP));
+        if (info?.ownerSetupUrl)
+          details.append(link("Open owner setup", info.ownerSetupUrl, "text-link"));
+        action.append(node("p", "login-state", SIGN_IN_ERRORS.setup), details);
+      }, (error: unknown) => ports.errorMessage(error));
     }
+    // A page drawn again meanwhile has a bar of its own; a bar that could not load stays empty, as the card offers the same way in.
+    if (!checking) import("./components/welcome-bar").then(({ fillWelcomeBar }) => { if (bar.isConnected) fillWelcomeBar(bar, way); }, () => {});
   }
 
   // Start your site: in place of the preview when the repository has nothing
@@ -158,57 +158,34 @@ export function createSetupHost(ports: SetupHostPorts) {
     }).root;
   }
 
-  // ---- Set up your site (src/setup-checklist.ts, components/setup-checklist.ts) ----
-  // A pill in the top bar for a repository that went through Get started or
-  // Start your site, and for any repository from the project menu. Its items
-  // are ticked from the state the editor holds, each time it may have changed.
+  // ---- Setup in the Inbox (src/setup-checklist.ts, TOOLS-188) ----
+  // A site the setup wizard or Start your site made lists Name your site and
+  // Connect an agent in the Inbox until each is done, worked out from the state
+  // the editor holds each time it may have changed.
   const setupController = createSetupChecklistController({
     account: () => ports.info.user?.login,
     repository: () => ports.appStore.repository.value,
     scope: () => ports.setupScope(),
-    state: setupState,
-    host: () => ports.element("setup-checklist"),
+    site: setupSite,
     menu: () => ports.repositoryMenu,
     connected: () => ports.agentController.connected(),
     ensureAgent: () => ports.agentController.ensure(),
-    agentText: () => ports.onboardingCopy ? [ports.onboardingCopy.AGENT_EXPLAINER.join(" "), ports.onboardingCopy.agentWhere()] : [],
     storage: localStorage,
-    loadChecklist: () => ports.loadChecklist(),
-    loadSpotlight: () => ports.loadSpotlight(),
     onError: error => ports.errorMessage(error),
-    start: () => {
-      const choice = ports.content.querySelector<HTMLElement>(".start-site .onboard-choice");
-      if (choice) choice.focus();
-      else ports.refuse("This repository has a home page already.");
-    },
-    save: () => {
-      const trigger = document.querySelector<HTMLButtonElement>(".publish-menu__trigger");
-      if (!trigger || trigger.disabled) { ports.refuse("There is nothing to save yet."); return; }
-      trigger.focus();
-      trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-    },
     saveName: name => writeSiteSettings({ name }),
   });
 
-  function setupState(): Omit<SetupState, "nameConfirmed" | "agent"> | undefined {
+  function setupSite(): { siteName?: string; defaultName: string } | undefined {
     const repo = ports.appStore.repository.value;
     const scope = ports.draftScope();
     if (!repo || !scope || !ports.appStore.snapshot.value) return undefined;
-    const home = ports.draftStore().get(scope, NATIVE_HOME_PAGE);
-    const drafted = Boolean(home && !home.deleted);
     const settings = nativeSiteSettings(ports.nativeEffectiveSource(NATIVE_CONFIG_PATH, scope));
-    return {
-      homePage: drafted || (ports.nativeEngaged && !home?.deleted),
-      committed: !ports.appStore.snapshot.value.empty,
-      homeUnsaved: isNewDraft(home),
-      siteName: settings.name,
-      defaultName: siteNameFromRepository(repo.name),
-    };
+    return { siteName: settings.name, defaultName: siteNameFromRepository(repo.name) };
   }
 
   // ---- Setup wizard (src/setup-wizard.ts, components/setup-wizard.ts) ----
   // A full-screen guide over the page for a signed-in account with no
-  // repository, in place of Get started: Connect GitHub, Create your site, then
+  // repository, opened from the welcome page: Connect GitHub, Create your site, then
   // a page that celebrates the new site and opens the editor. Connect GitHub is its first
   // step: done for an account with the App, and a retry for one that came back
   // from GitHub's install page without installing it (the worker sends a new
@@ -245,12 +222,15 @@ export function createSetupHost(ports: SetupHostPorts) {
       loadOwners: () => ports.api<OwnerInstallation[]>("owners"),
       create: createSiteInWizard,
       findRepository: findWizardRepository,
+      listRepositories: wizardRepositories,
+      // Read when the wizard opens (spread into its options).
+      get accessUrl() { return ports.info.installUrl; },
       loadPreview: wizardPreview,
       // Loaded with the wizard (loadWizard).
       agentPrompt: (choice, about) => ports.agentPrompts?.setupPrompt({ editor: location.origin, installUrl: ports.info.installUrl, name: choice.name, private: choice.private, owner: choice.owner, about, repository: choice.repository }) ?? "",
-      finish: repo => void finishWizard(repo),
+      finish: (repo, made) => void finishWizard(repo, made),
     },
-    onExit: () => { if (ports.info.user && !ports.repositories.length) void showGetStarted().catch((error: unknown) => ports.errorMessage(error)); },
+    onExit: () => showWelcome(),
   });
 
   /** Create site: the repository, with its starting point already committed (POST /api/repositories). */
@@ -301,17 +281,17 @@ export function createSetupHost(ports: SetupHostPorts) {
     ports.app.insertBefore(banner, document.querySelector(".workspace"));
   }
 
-  /** The last step: the editor opens on the new repository, and the Setup checklist takes over. */
-  async function finishWizard(repo: WizardRepo) {
+  /** The editor opens on the repository; one the wizard made gets its setup steps in the Inbox, one the account had does not. */
+  async function finishWizard(repo: WizardRepo, made: boolean) {
     setupEntry.complete();
-    setupController.start(repo.id);
+    if (made) setupController.start(repo.id);
     history.replaceState(null, "", `#repo=${repo.id}&branch=${encodeURIComponent(repo.defaultBranch)}`);
     // GitHub may not list a repository it has just made yet: the one made here is added.
     const listed = await ports.boot.fetchList(true).catch(() => ports.repositories);
     await ports.loadRepositories(wizardCreated && !listed.some((known) => known.id === wizardCreated!.id) ? [...listed, wizardCreated] : listed);
   }
 
-  // Get started: the screen of an account with no repository in the editor.
+  // The welcome page of a signed-in account with no repository in the editor.
   // Coming back to the tab (from GitHub, where access was given or a
   // repository made) lists the repositories again.
   let waitingForRepositories = false;
@@ -329,33 +309,28 @@ export function createSetupHost(ports: SetupHostPorts) {
       return undefined;
     }
   }
-  async function showGetStarted() {
-    const host = ports.content, login = ports.info.user?.login;
-    const { createGetStarted } = await ports.loadGetStarted();
-    if (host !== ports.content || login !== ports.info.user?.login || ports.repositories.length) return;
-    const screen = createGetStarted({
-      login: ports.info.user?.login ?? "",
-      installUrl: ports.info.installUrl,
-      editor: location.origin,
-      create: createSite,
-      reload: () => void ports.loadRepositories(),
-      loadOwners: () => ports.api<OwnerInstallation[]>("owners"),
-    });
-    ports.content.replaceChildren(screen.root);
-    ports.status("Connected. Create a site or choose a repository.");
+  function showWelcome() {
+    if (!ports.info.user || ports.repositories.length) return;
+    const page = node("section", "welcome-page");
+    page.setAttribute("aria-labelledby", "welcome-title");
+    page.innerHTML = welcomeMarkup("welcome-title", "welcome-action", true);
+    ports.content.replaceChildren(page);
+    // Signed in already: the GitHub card goes straight to the Setup wizard.
+    ports.element("welcome-action").append(button("Continue with GitHub", () => setupEntry.open(), "button primary login-button"));
+    ports.status("Connected. Create your first site.");
     waitingForRepositories = true;
   }
   async function checkNewRepositories() {
-    if (!waitingForRepositories || document.visibilityState !== "visible" || !ports.content.querySelector(".get-started")) return;
+    if (!waitingForRepositories || document.visibilityState !== "visible" || !ports.content.querySelector(".welcome-page")) return;
     try {
       const next = await ports.boot.fetchList(true);
-      if (next.length && waitingForRepositories && ports.content.querySelector(".get-started")) await ports.loadRepositories(next);
+      if (next.length && waitingForRepositories && ports.content.querySelector(".welcome-page")) await ports.loadRepositories(next);
     } catch {
       // Listed again on the next visit.
     }
   }
 
-  // The starting point chosen on Get started when the repository was made on
+  // The starting point chosen in the wizard when the repository was made on
   // GitHub's own page: kept (localStorage, by account, owner and repository name, as
   // the way back may be a new tab) until that repository opens.
   const startingPointKey = (owner: string | undefined, name: string) => `native-site-editor:starting-point:${ports.info.user?.login.toLowerCase() ?? ""}/${(owner ?? ports.info.user?.login ?? "").toLowerCase()}/${name.toLowerCase()}`;
@@ -383,16 +358,12 @@ export function createSetupHost(ports: SetupHostPorts) {
     return (await ports.loadSetupActions()).findWizardRepository(...args);
   }
 
-  async function wizardPreview(...args: Parameters<SetupActions["wizardPreview"]>) {
-    return (await ports.loadSetupActions()).wizardPreview(...args);
+  async function wizardRepositories() {
+    return (await ports.loadSetupActions()).wizardRepositories();
   }
 
-  // Create a site: a new empty repository on the account (the Worker needs
-  // the App's Administration permission for it), opened with the chosen
-  // starting point written as drafts. When the editor may not create it,
-  // Get started offers GitHub's own New repository page instead.
-  async function createSite(...args: Parameters<SetupActions["createSite"]>) {
-    return (await ports.loadSetupActions()).createSite(...args);
+  async function wizardPreview(...args: Parameters<SetupActions["wizardPreview"]>) {
+    return (await ports.loadSetupActions()).wizardPreview(...args);
   }
 
   // The site's name or address into `.editor/config.json` as a draft (the
@@ -412,7 +383,7 @@ export function createSetupHost(ports: SetupHostPorts) {
   }
 
   return {
-    renderLogin, startSitePanel, setupController, setupEntry, showGetStarted, checkNewRepositories,
+    renderLogin, startSitePanel, setupController, setupEntry, showWelcome, checkNewRepositories,
     rememberRepositories, knownRepositories, rememberStartingPoint, takeStartingPoint,
     rememberPartialStart, readPartialStart, forgetPartialStart, offerFinishStarter, removeFinishStarter,
     writeStartingPoint,

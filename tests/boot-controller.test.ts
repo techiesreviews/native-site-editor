@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createBootController, planRepositoryOpen, type BootMenu, type BootPorts } from "../src/controllers/boot-controller.ts";
+import { createBootController, planRepositoryOpen, type BootMenu, type BootPorts, type Listed } from "../src/controllers/boot-controller.ts";
 import type { ApiReceipt } from "../src/boot-api-response.ts";
 import { createWorkspaceSession, type SessionStamp } from "../src/workspace-session.ts";
 import type { Repository, SessionInfo } from "../shared/types.ts";
+import type { WarmCopy } from "../src/warm-copy.ts";
+import { SIGN_IN_ERRORS } from "../shared/sign-in-error.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void, reject!: (error: unknown) => void;
@@ -14,6 +16,8 @@ const flush = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 const repo = (id: number) => ({ id, name: `r${id}`, full_name: `lex/r${id}` }) as Repository;
 const signedIn = (repositories?: Repository[]): SessionInfo => ({ configured: true, user: { login: "lex", avatar_url: "" }, installUrl: null, repositories });
 const signedOut: SessionInfo = { configured: true, user: null, installUrl: null };
+const keptCopy = (id: number): WarmCopy => ({ login: "lex", source: "https://editor.test/", repo: repo(id), branch: "main",
+  snapshot: { commit: "c".repeat(40), branch: "main", entries: [], tree: [] }, files: [] });
 function store() {
   const values = new Map<string, string>();
   return { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); }, removeItem: (key: string) => { values.delete(key); } };
@@ -24,17 +28,20 @@ function fixture(href = "https://editor.test/") {
   let info: SessionInfo | undefined, url = new URL(href), menu: BootMenu | undefined = { setRepositories: () => {} };
   const log: string[] = [];
   const sessions: ReturnType<typeof deferred<ApiReceipt<SessionInfo>>>[] = [];
-  const lists: { refresh: boolean; read: ReturnType<typeof deferred<ApiReceipt<Repository[]>>> }[] = [];
-  const loads: { prefetched?: Repository[]; started?: number }[] = [];
+  const lists: { refresh: boolean; early?: Promise<Response>; read: ReturnType<typeof deferred<ApiReceipt<Repository[]>>> }[] = [];
+  const sessionEarly: (Promise<Response> | undefined)[] = [];
+  const loads: { prefetched?: Repository[]; started?: number; warm?: { copy: WarmCopy; listing: Promise<Listed | undefined> } }[] = [];
+  let warm: WarmCopy | undefined;
   const errors: unknown[] = [];
   const drafts = deferred<void>();
-  let loadImpl: (prefetched?: Repository[], hooks?: { onStarted(at: SessionStamp): void }) => Promise<void> = async (prefetched, hooks) => {
+  let loadImpl: (prefetched?: Repository[], hooks?: { onStarted(at: SessionStamp): void; warm?: { copy: WarmCopy; listing: Promise<Listed | undefined> } }) => Promise<void> = async (prefetched, hooks) => {
     workspace.next(undefined);
     const at = workspace.begin();
     hooks?.onStarted(at);
-    loads.push({ prefetched, started: at.load });
+    loads.push({ prefetched, started: at.load, ...(hooks?.warm ? { warm: hooks.warm } : {}) });
   };
   const local = store(), session = store();
+  let onLogin: (() => void) | undefined;
   const ports: BootPorts = {
     begin: () => workspace.begin(),
     source: () => `${url.origin}${url.pathname}`,
@@ -42,15 +49,16 @@ function fixture(href = "https://editor.test/") {
     replaceUrl: next => { url = new URL(next); log.push(`replace ${next.href}`); },
     redirect: target => { log.push(`redirect ${target}`); },
     assign: target => { log.push(`assign ${target}`); },
-    readSession: () => { const read = deferred<ApiReceipt<SessionInfo>>(); sessions.push(read); log.push("read session"); return read.promise; },
-    readRepositories: refresh => { const read = deferred<ApiReceipt<Repository[]>>(); lists.push({ refresh, read }); log.push(`read repositories${refresh ? " refresh" : ""}`); return read.promise; },
+    readSession: early => { const read = deferred<ApiReceipt<SessionInfo>>(); sessions.push(read); sessionEarly.push(early); log.push("read session"); return read.promise; },
+    readRepositories: (refresh, early) => { const read = deferred<ApiReceipt<Repository[]>>(); lists.push({ refresh, early, read }); log.push(`read repositories${refresh ? " refresh" : ""}`); return read.promise; },
     loadDrafts: () => { log.push("drafts"); return drafts.promise; },
+    warmCopy: async login => { log.push(`warm ${login}`); return warm; },
     onDraftError: () => { log.push("draft onError"); },
     session: () => info,
     adoptSession: value => { info = value; },
     enterWorkspace: () => { log.push("enter"); },
     loadRepositories: (prefetched, hooks) => { log.push("load"); return loadImpl(prefetched, hooks); },
-    renderLogin: mode => { workspace.next(undefined); log.push(`login ${mode ?? "ready"}`); controller.reset(); },
+    renderLogin: mode => { workspace.next(undefined); log.push(`login ${mode ?? "ready"}`); controller.reset(); onLogin?.(); },
     retainLink: () => { log.push("retain"); },
     showError: error => { errors.push(error); },
     storage: kind => kind === "local" ? local : session,
@@ -61,12 +69,15 @@ function fixture(href = "https://editor.test/") {
   };
   const controller = createBootController(ports);
   return {
-    controller, log, sessions, lists, loads, errors, drafts,
+    controller, log, sessions, sessionEarly, lists, loads, errors, drafts,
     bump: () => { workspace.next(undefined); },
     begin: () => workspace.begin(),
     setInfo: (value: SessionInfo) => { info = value; },
     setMenu: (value: BootMenu | undefined) => { menu = value; },
     setLoad: (impl: typeof loadImpl) => { loadImpl = impl; },
+    setWarm: (value: WarmCopy | undefined) => { warm = value; },
+    /** Runs once each time the login is drawn. */
+    setOnLogin: (hook: typeof onLogin) => { onLogin = hook; },
     url: () => url.href,
   };
 }
@@ -81,6 +92,47 @@ test("both reads start before the session resolves and a matching tag is adopted
   assert.deepEqual(f.loads.map(load => load.prefetched?.map(item => item.id)), [[1]]);
   assert.equal(f.controller.onboarding(), "create");
   assert.deepEqual(f.log.slice(2, 5), ["drafts", "enter", "load"]);
+});
+
+test("a kept copy for the account opens before the listing answers; the listing follows with its onboarding hint (TOOLS-242)", async () => {
+  const f = fixture("https://editor.test/#repo=1&branch=main"), copy = keptCopy(1);
+  f.setWarm(copy);
+  const started = f.controller.start();
+  f.sessions[0].resolve(receipt(signedIn()));
+  await started;
+  assert.equal(f.loads.length, 1, "the workspace opens with the listing still unanswered");
+  assert.equal(f.loads[0].prefetched, undefined);
+  assert.equal(f.loads[0].warm?.copy, copy);
+  f.lists[0].read.resolve(receipt([repo(1), repo(2)], "t1", "create"));
+  const listed = await f.loads[0].warm?.listing;
+  assert.deepEqual(listed?.repositories.map(item => item.id), [1, 2]);
+  assert.equal(listed?.onboarding, "create");
+  assert.equal(f.controller.onboarding(), undefined, "the hint is adopted only with its list installed");
+  f.controller.adoptOnboarding(listed?.onboarding);
+  assert.equal(f.controller.onboarding(), "create");
+});
+
+test("a kept copy's listing with another session's tag falls back to the session's listing", async () => {
+  const f = fixture("https://editor.test/#repo=1&branch=main");
+  f.setWarm(keptCopy(1));
+  const started = f.controller.start();
+  f.lists[0].read.resolve(receipt([repo(1)], "other", "install"));
+  f.sessions[0].resolve(receipt(signedIn([repo(3)])));
+  await started;
+  assert.deepEqual((await f.loads[0].warm?.listing)?.repositories.map(item => item.id), [3]);
+  assert.equal(f.controller.onboarding(), undefined);
+});
+
+test("back from installing the App, a kept copy is not asked for and the listing is read afresh", async () => {
+  const f = fixture("https://editor.test/?installation_id=5");
+  f.setWarm(keptCopy(1));
+  const started = f.controller.start();
+  f.lists[0].read.resolve(receipt([repo(1)]));
+  f.sessions[0].resolve(receipt(signedIn([repo(1)])));
+  await started;
+  assert.ok(!f.log.includes("warm lex"));
+  assert.equal(f.loads[0].warm, undefined);
+  assert.equal(f.loads[0].prefetched, undefined);
 });
 
 test("a mismatched tag falls back to the session's listing and ignores speculative onboarding", async () => {
@@ -256,10 +308,60 @@ test("planRepositoryOpen decides the repository to open", () => {
     ["one added after install", { list, hashPresent: false, knownBefore: [1] }, { kind: "open", id: 2 }],
     ["added ignored with link", { list, hashPresent: true, knownBefore: [1], linked: { repoId: 1, branch: "main" } }, { kind: "open", id: 1, resume: { repoId: 1, branch: "main" } }],
     ["two added", { list, hashPresent: false, knownBefore: [] }, { kind: "choose" }],
-    ["remembered", { list, hashPresent: false, remembered: { repoId: 1, branch: "main", path: "a.html" } }, { kind: "open", id: 1, resume: { repoId: 1, branch: "main", path: "a.html" } }],
-    ["remembered gone", { list, hashPresent: false, remembered: { repoId: 7, branch: "main" } }, { kind: "choose" }],
-    ["only one", { list: [repo(3)], hashPresent: false }, { kind: "open", id: 3 }],
+    ["only one", { list: [repo(3)], hashPresent: false }, { kind: "choose" }],
     ["choose", { list, hashPresent: false }, { kind: "choose" }],
   ];
   for (const [name, input, expected] of cases) assert.deepEqual(planRepositoryOpen(input), expected, name);
+});
+
+test("the page's early session and listing (src/boot-early.ts) stand for the first reads, each used once and not asked again", async () => {
+  const session = Promise.resolve(new Response("{}")), repositories = Promise.resolve(new Response("[]"));
+  globalThis.aseEarlyReads = { session, repositories };
+  try {
+    const f = fixture(), started = f.controller.start();
+    assert.deepEqual(f.log, ["read session", "read repositories"]);
+    assert.equal(f.sessionEarly[0], session);
+    assert.equal(f.lists[0].early, repositories);
+    assert.deepEqual(globalThis.aseEarlyReads, {}, "taken");
+    f.lists[0].read.resolve(receipt([repo(1)]));
+    f.sessions[0].resolve(receipt(signedIn()));
+    await started;
+    void f.controller.start();
+    assert.equal(f.sessions.length, 2);
+    assert.equal(f.sessionEarly[1], undefined, "a later boot asks afresh");
+    assert.equal(f.lists[1].early, undefined);
+  } finally {
+    globalThis.aseEarlyReads = undefined;
+  }
+});
+
+test("the sign-in screen shows only fixed words for an error code, never a link's own words (TOOLS-264 S1)", async () => {
+  for (const [search, shown] of [
+    ["?error=expired", SIGN_IN_ERRORS.expired],
+    ["?error=Your%20account%20is%20locked%2C%20sign%20in%20at%20evil.example", SIGN_IN_ERRORS.failed],
+    ["?error=constructor", SIGN_IN_ERRORS.failed],
+  ] as const) {
+    const f = fixture(`https://editor.test/${search}`), started = f.controller.start();
+    f.sessions[0].resolve(receipt(signedOut));
+    f.lists[0].read.resolve(receipt([]));
+    await started;
+    assert.equal((f.errors[0] as Error).message, shown, search);
+    assert.equal(f.url(), "https://editor.test/", "the code leaves the address");
+  }
+});
+
+test("a boot that wins while the sign-in words load owns the screen: the first boot's error is not shown", async () => {
+  const f = fixture("https://editor.test/?error=expired"), first = f.controller.start();
+  // The first boot draws its login and then loads the words; a second boot starts before they arrive.
+  let second: Promise<void> | undefined;
+  f.setOnLogin(() => { f.setOnLogin(undefined); second = f.controller.start(); });
+  f.sessions[0].resolve(receipt(signedOut));
+  f.lists[0].read.resolve(receipt([]));
+  await first;
+  assert.ok(second, "the second boot started while the first drew its login");
+  assert.equal(f.errors.length, 0, "the replaced boot shows nothing");
+  f.sessions[1].resolve(receipt(signedOut));
+  f.lists[1].read.resolve(receipt([]));
+  await second;
+  assert.equal(f.errors.length, 0, "the address no longer carries the code");
 });

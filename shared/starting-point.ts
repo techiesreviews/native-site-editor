@@ -14,7 +14,7 @@ export type StartingPoint = "starter" | "blank";
 /** The public template the Starter site comes from. */
 export const STARTER_TEMPLATE = { owner: "techiesreviews", name: "native-site-editor-starter", branch: "main" } as const;
 
-/** The repository name the Get started form suggests. */
+/** The repository name the setup wizard suggests. */
 export const DEFAULT_REPOSITORY_NAME = "my-site";
 
 /** Why `name` cannot be a GitHub repository name, or nothing. */
@@ -35,12 +35,6 @@ export function suggestedRepositoryName(text: string): string {
     .replace(/[^A-Za-z0-9._-]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 100);
-}
-
-/** A repository name as a site name: "my-site" → "My site". */
-export function siteNameFromRepository(name: string): string {
-  const words = name.replace(/[-_.]+/g, " ").trim();
-  return words ? words[0].toUpperCase() + words.slice(1) : name;
 }
 
 const escapeHtml = (text: string) =>

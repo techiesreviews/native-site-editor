@@ -100,6 +100,9 @@ import { testCsp } from "./test-csp";
 //   ase_demo_signed_out=1   no demo session is minted for it
 //   ase_demo_browser=KEY    names its onboarding state, so the controls above apply before
 //                           and after it signs in (a session id would not exist yet)
+// A browser that carries `ase_demo_login=NAME` before its first load is signed in as another
+// GitHub person, NAME, a collaborator on the demo account's repositories (slice am-31): GitHub
+// lists the demo account's installation to them as well, so both open the same site.
 //
 // A repository created through POST /user/repos is empty, joins the listing
 // (installation 1) and takes the first commit through
@@ -158,12 +161,17 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { realpathSync } from "node:fs";
-import { createServer, preview, type Connect, type Plugin } from "vite";
+import { createServer, preview, type Connect, type Plugin, type ViteDevServer } from "vite";
 import { handle, type Env } from "../../worker/app.ts";
 import { admitRegistration, isBudgetKey, REGISTRATION_ROUTE } from "../../worker/oauth-registration.ts";
 import { clearHub, hubView, type HubStorage } from "../../worker/agent-store.ts";
 import { fakeHubRoute, fakeRelayRoute, resetFixtureRelays, restartFixtureRelays, serializeObject, type RelayConnect } from "./fake-hub.ts";
-import { installRelayUpgrade } from "./fake-websocket.ts";
+import { installRelayUpgrade, livePingedAt, type LiveConnect } from "./fake-websocket.ts";
+import { DEMO_WEBHOOK_SECRET } from "./fake-webhook.ts";
+import { LiveRooms } from "../../worker/agent-relay.ts";
+import { liveAccess } from "../../shared/live-room.ts";
+import { PREVIEW_TURNED_OFF } from "../../shared/preview-link.ts";
+import { previewHost } from "../../worker/preview-host.ts";
 import { accountPending, PENDING_KEY, PENDING_ROUTE, type PendingAction } from "../../worker/oauth-pending.ts";
 import type { AgentHub } from "../../worker/agent-context.ts";
 import { tarball } from "../tar-helper.ts";
@@ -219,7 +227,7 @@ interface Git {
   blobs: Map<string, Buffer>;
   trees: Map<string, TreeEntry[]>;
   // A commit's message and date show in the file history (`/commits`).
-  commits: Map<string, { tree: string; parents: string[]; message?: string; date?: string }>;
+  commits: Map<string, { tree: string; parents: string[]; message?: string; date?: string; author?: string }>;
   head: string;
   // GitHub's read lag after a write, as a test sets it (`/__demo/lag`): the
   // next `reads` reads of the branch after each ref update name the commit
@@ -546,6 +554,10 @@ function starterArchive(): Uint8Array {
   return starterTarball;
 }
 
+// GitHub's answering time, for timing runs only (ASE_FAKE_GITHUB_MS, e.g. 300):
+// each fake GitHub call waits that long first, as the real one's network does.
+const GITHUB_MS = Math.max(0, Number(process.env.ASE_FAKE_GITHUB_MS ?? 0) || 0);
+
 // A fake `fetch` bound to one session's git models: the demo repository's,
 // and the fixture repositories' (cloned on first use).
 function githubFetch(
@@ -557,6 +569,8 @@ function githubFetch(
 ): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(typeof input === "string" ? input : input.toString());
+    // fixed-wait: the fake GitHub's injected latency (GITHUB_MS), set by a spec that needs a slow GitHub.
+    if (GITHUB_MS && url.hostname !== "api.cloudflare.com") await new Promise((done) => setTimeout(done, GITHUB_MS));
     const path = url.pathname;
     const method = (init?.method ?? "GET").toUpperCase();
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -847,7 +861,7 @@ function githubFetch(
           .map(([file]) => ({ filename: file, status: before.has(file) ? "modified" : "added" })),
         ...[...before.keys()].filter((file) => !after.has(file)).map((file) => ({ filename: file, status: "removed" })),
       ];
-      return jsonResponse({ sha: single[1], files });
+      return jsonResponse({ sha: single[1], files, author: { login: commit.author ?? DEMO_LOGIN }, commit: { author: { name: commit.author ?? DEMO_LOGIN } } });
     }
     if (path.startsWith(`${repoBase}/git/commits/`) && method === "GET") {
       const sha = path.slice(`${repoBase}/git/commits/`.length);
@@ -974,7 +988,37 @@ function newSessionId(): string {
   return createHash("sha256").update(`${Date.now()}:${Math.random()}`).digest("hex");
 }
 
-function env(connect?: RelayConnect, relaySession = "anonymous"): Env {
+// Live rooms (ADR 0003), one instance per Durable Object name as SessionStore holds them: shared by every
+// sign-in, so two browsers on the same repository and branch meet, whatever their clones.
+const liveRooms = new Map<string, LiveRooms>();
+// Preview links turned off (slice 35), by instance, as SessionStore keeps its "preview-off" mark.
+const previewsOff = new Set<string>();
+function liveJoin(id: string, request: Request, live?: LiveConnect) {
+  let identity: { room?: unknown; access?: unknown; rejoin?: unknown; routed?: unknown; preview?: unknown; commit?: unknown } | null = null;
+  try { identity = JSON.parse(request.headers.get(LiveRooms.identityHeader) ?? "null"); } catch { /* Refused below. */ }
+  const room = identity?.room, access = identity?.access, rejoin = identity?.rejoin, routed = identity?.routed;
+  // Agents come in as the Worker lets them (a bearer connection), and a synced session's guests by its link (slice 30):
+  // the room admits them only while a tab has it open.
+  const rooms = liveRooms.get(id) ?? liveRooms.set(id, new LiveRooms([], () => Date.now(), livePingedAt)).get(id)!;
+  if (new URL(request.url).pathname === "/live/preview-off") {
+    previewsOff.add(id);
+    rooms.endAll(PREVIEW_TURNED_OFF, "This preview link is turned off.");
+    return new Response(null, { status: 204 });
+  }
+  if (identity?.preview === true && previewsOff.has(id)) return new Response(null, { status: 410 });
+  // A signed GitHub push (ticket am-32, worker/github-webhook.ts): the instance's open tabs hear it.
+  if (new URL(request.url).pathname === "/live/pushed")
+    return typeof identity?.commit === "string" ? Response.json({ told: rooms.pushed(identity.commit) }) : new Response(null, { status: 400 });
+  if (new URL(request.url).pathname === "/live/admits")
+    return new Response(null, { status: typeof room === "string" && liveAccess(access) && rooms.admits(room, access) ? 204 : 409 });
+  // A synced session's guest whose frames each say where they go (TOOLS-385), as worker/index.ts checks it.
+  if (!live || typeof room !== "string" || !/^[a-f\d]{64}$/.test(room) || !liveAccess(access) || (rejoin !== undefined && typeof rejoin !== "string") ||
+    (routed !== undefined && (routed !== true || access !== "guest")))
+    return new Response(null, { status: 400 });
+  return live(rooms, { room, access, ...(typeof rejoin === "string" ? { rejoin } : {}), ...(routed === true ? { routed: true as const } : {}) });
+}
+
+function env(connect?: RelayConnect, relaySession = "anonymous", live?: LiveConnect): Env {
   // eslint-disable-next-line no-restricted-syntax -- The local server implements only the Durable Object namespace surface exercised by worker requests.
   return {
     ...agentControlsBySession.get(relaySession),
@@ -984,7 +1028,7 @@ function env(connect?: RelayConnect, relaySession = "anonymous"): Env {
       const prefix = `/native-static-starter/${NATIVE_STARTER_VERSION}/`;
       if (process.env.ASE_NATIVE_STARTER_SOURCE !== "native-static" || !path.startsWith(prefix)) return new Response("Not found", { status: 404 });
       const relative = path.slice(prefix.length);
-      if (relative !== "manifest.json" && !/^files\/(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]+\.asset$/.test(relative)) return new Response("Not found", { status: 404 });
+      if (relative !== "manifest.json" && relative !== "starter.pack" && !/^files\/(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]+\.asset$/.test(relative)) return new Response("Not found", { status: 404 });
       if (relative.split("/").some(part => part === "." || part === "..")) return new Response("Not found", { status: 404 });
       const file = resolve(projectRoot, "public", prefix.slice(1), relative);
       return existsSync(file) ? new Response(readFileSync(file)) : new Response("Not found", { status: 404 });
@@ -992,6 +1036,10 @@ function env(connect?: RelayConnect, relaySession = "anonymous"): Env {
     GITHUB_CLIENT_ID: "demo-client-id",
     GITHUB_CLIENT_SECRET: "demo-client-secret",
     GITHUB_APP_SLUG: "native-site-editor-demo",
+    // The push webhook's secret (ticket am-32): tests sign their fake deliveries with it (fake-webhook.ts, native-push-notice.spec.ts).
+    GITHUB_WEBHOOK_SECRET: DEMO_WEBHOOK_SECRET,
+    // Preview links (slice 35): the preview Worker's address, another host than the editor's (below).
+    ...(demoMode ? {} : { PREVIEW_ORIGIN: previewOrigin }),
     SESSIONS: {
       idFromName: (name: string) => name,
       get: (id: string) => ({
@@ -1001,6 +1049,7 @@ function env(connect?: RelayConnect, relaySession = "anonymous"): Env {
           // Real relay core over Node sockets; absent owners refuse tools immediately.
           // Each demo sign-in has its own clone and browser ownership database, even though
           // all fixture accounts use DEMO_LOGIN. Tabs of that sign-in still share one relay.
+          if (url.pathname === "/live/join" || url.pathname === "/live/admits" || url.pathname === "/live/preview-off" || url.pathname === "/live/pushed") return liveJoin(id, request, live);
           const relayResponse = await fakeRelayRoute(`${relaySession}:${id}`, request, connect);
           if (relayResponse) return relayResponse;
           // The agent hub, as worker/index.ts runs it.
@@ -1125,13 +1174,13 @@ function cookieNamed(req: Connect.IncomingMessage, name: string): string | null 
   return match ? match.slice(name.length + 1) : null;
 }
 
-function mintSession(): string {
+function mintSession(login = DEMO_LOGIN): string {
   const id = newSessionId();
   sessions.set(id, {
     value: {
       kind: "user",
       token: "demo-token",
-      login: DEMO_LOGIN,
+      login,
       avatar_url: "",
       expiresAt: Date.now() + 24 * 60 * 60 * 1000,
     },
@@ -1154,7 +1203,7 @@ const gitOf = (key: string, id: string | null, repoName: string | null) =>
   (repoName && onboardingOf(key).repos.get(repoName)?.git) || sessions.get(id ?? key)!.git!;
 
 // HTTP and WebSocket requests share the real Worker's session/repository authorization.
-async function workerResponse(req: Connect.IncomingMessage, bodyBuffer: Buffer, connect?: RelayConnect): Promise<Response> {
+async function workerResponse(req: Connect.IncomingMessage, bodyBuffer: Buffer, connect?: RelayConnect, live?: LiveConnect): Promise<Response> {
   const request = toRequest(req, bodyBuffer);
   // An MCP request carries an agent token, not a cookie: it reads the
   // repositories of the editor session the token belongs to.
@@ -1180,13 +1229,44 @@ async function workerResponse(req: Connect.IncomingMessage, bodyBuffer: Buffer, 
   if (slot && !slot.fixtureGits) slot.fixtureGits = new Map();
   const fixtureGits = slot?.fixtureGits ?? new Map<string, Git>();
 
-  return handle(request, env(connect, id ?? "anonymous"), githubFetch(git, fixtureGits, (id && sessionActions.get(id)) || NO_ACTIONS, onboardingKey ? onboardingOf(onboardingKey) : newOnboarding(), id ? hostingOf(id) : newHosting()));
+  return handle(request, env(connect, id ?? "anonymous", live), githubFetch(git, fixtureGits, (id && sessionActions.get(id)) || NO_ACTIONS, onboardingKey ? onboardingOf(onboardingKey) : newOnboarding(), id ? hostingOf(id) : newHosting()));
+}
+
+// Preview links (slice 35): the preview Worker (worker/preview-host.ts) answers on `localhost`, the editor on 127.0.0.1:
+// two hosts, so the editor's host-only cookies never go to the preview's, as with two workers.dev addresses. Its room
+// reaches the editor's Worker as the EDITOR service binding does: a fresh request, with no cookie.
+const previewOrigin = `http://localhost:${appPort}`;
+const onPreviewHost = (req: { headers: { host?: string } }) => (req.headers.host ?? "").split(":")[0] === "localhost";
+let devServer: ViteDevServer | undefined;
+async function previewResponse(req: Connect.IncomingMessage, live?: LiveConnect): Promise<Response> {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(req.headers)) if (typeof value === "string") headers.set(key, value);
+  return previewHost(new Request(`${previewOrigin}${req.url ?? "/"}`, { method: req.method ?? "GET", headers }), {
+    ASSETS: { fetch: async (asset: Request) => {
+      if (new URL(asset.url).pathname !== "/preview-visit.html") return new Response("Not found", { status: 404 });
+      const html = readFileSync(resolve(projectRoot, distMode ? `${distDir}/preview-visit.html` : "preview-visit.html"), "utf8");
+      return new Response(devServer ? await devServer.transformIndexHtml("/preview-visit.html", html) : html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    } },
+    EDITOR: { fetch: (forwarded: Request) => handle(forwarded, env(undefined, "anonymous", live), githubFetch(initialGit, new Map(), NO_ACTIONS, newOnboarding(), newHosting())) },
+  });
+}
+/** The preview host's own answers; the build's files (and, in dev, Vite's modules) pass through. */
+async function previewMiddleware(req: Connect.IncomingMessage, res: Parameters<Connect.NextHandleFunction>[1], next: () => void, path: string) {
+  const own = path === "/" || path.startsWith("/s/") || path === "/robots.txt" || path === "/preview-sw.js";
+  if (distMode ? path.startsWith("/assets/") : !own) return next();
+  const response = await previewResponse(req);
+  // Nothing of the editor's (its CSP from public/_headers) goes with the preview host's answers, as on Cloudflare.
+  for (const name of res.getHeaderNames()) res.removeHeader(name);
+  res.statusCode = response.status;
+  response.headers.forEach((value, key) => res.setHeader(key, value));
+  res.end(Buffer.from(await response.arrayBuffer()));
 }
 
 function workerMiddleware(): Connect.NextHandleFunction {
   const run = async (...[req, res, next]: Parameters<Connect.NextHandleFunction>) => {
     const url = new URL(req.url ?? "/", `http://127.0.0.1:${appPort}`);
     const path = url.pathname;
+    if (!demoMode && onPreviewHost(req)) return previewMiddleware(req, res, next, path);
     // Dist mode already applied public/_headers; do not weaken its worker policy.
     if (!distMode) res.setHeader("Content-Security-Policy", testCsp);
 
@@ -1381,7 +1461,8 @@ function workerMiddleware(): Connect.NextHandleFunction {
         // `delete: true` removes the file instead; `repo` names a fixture
         // repository (such as "native-cards") to commit to instead of the demo's;
         // `base64` gives the file's bytes instead of `content` (bytes that are not UTF-8 text).
-        const { path: filePath, content, base64, delete: remove, repo } = JSON.parse(bodyBuffer.toString() || "{}");
+        // `author` names who made the commit (ticket am-33's chip).
+        const { path: filePath, content, base64, delete: remove, repo, author } = JSON.parse(bodyBuffer.toString() || "{}");
         const slot = sessions.get(id)!;
         const fixture = repo === undefined ? undefined : FIXTURE_REPOS.find((item) => item.repo.name === repo);
         if (repo !== undefined && !fixture) {
@@ -1407,7 +1488,7 @@ function workerMiddleware(): Connect.NextHandleFunction {
               : { segments: String(filePath).split("/"), mode: "100644", content: String(content) },
         ]);
         const commit = commitSha(tree + ":external:" + Date.now());
-        git.commits.set(commit, { tree, parents: [git.head], message: `Edit ${filePath} on GitHub`, date: new Date().toISOString() });
+        git.commits.set(commit, { tree, parents: [git.head], message: `Edit ${filePath} on GitHub`, date: new Date().toISOString(), ...(typeof author === "string" ? { author } : {}) });
         git.head = commit;
         res.statusCode = 204;
         return res.end();
@@ -1427,7 +1508,8 @@ function workerMiddleware(): Connect.NextHandleFunction {
       const existingSession = sessionCookie(req);
       const slot = existingSession ? sessions.get(existingSession) : undefined;
       if (isDocument && !cookieNamed(req, "ase_demo_signed_out") && (!existingSession || !slot || slot.value.expiresAt <= Date.now())) {
-        const id = mintSession();
+        const collaborator = cookieNamed(req, "ase_demo_login");
+        const id = mintSession(collaborator && /^[a-z\d-]{1,39}$/i.test(collaborator) ? collaborator : undefined);
         const cookieName = sessionCookieName();
         mintedCookie = `${cookieName}=${id}; Path=/; HttpOnly; SameSite=Lax${publicOrigin().startsWith("https://") ? "; Secure" : ""}`;
         // Make the freshly minted cookie visible to same-request worker calls.
@@ -1441,7 +1523,7 @@ function workerMiddleware(): Connect.NextHandleFunction {
     const id = sessionCookie(req);
     const delay = id ? (publishDelays.get(id) ?? 0) : 0;
     if (path === "/api/publish" && delay > 0)
-      await new Promise((r) => setTimeout(r, delay));
+      await new Promise((r) => setTimeout(r, delay)); // fixed-wait: a publish delay a spec set for its session
     const response = await workerResponse(req, bodyBuffer);
 
     res.statusCode = response.status;
@@ -1536,7 +1618,7 @@ async function main() {
       preview: { host: "127.0.0.1", port: appPort, strictPort: true },
     });
     keepIdleConnections(server.httpServer);
-    installRelayUpgrade(server.httpServer, (request, connect) => workerResponse(request, Buffer.alloc(0), connect));
+    installRelayUpgrade(server.httpServer, (request, connect, live) => onPreviewHost(request) ? previewResponse(request, live) : workerResponse(request, Buffer.alloc(0), connect, live));
     const close = () => void server.close().catch(() => undefined).finally(() => process.exit(0));
     process.once("SIGTERM", close);
     process.once("SIGINT", close);
@@ -1578,8 +1660,9 @@ async function main() {
   await app.listen();
   if (app.httpServer) {
     keepIdleConnections(app.httpServer);
-    installRelayUpgrade(app.httpServer, (request, connect) => workerResponse(request, Buffer.alloc(0), connect));
+    installRelayUpgrade(app.httpServer, (request, connect, live) => onPreviewHost(request) ? previewResponse(request, live) : workerResponse(request, Buffer.alloc(0), connect, live));
   }
+  devServer = app;
   const cleanup = async () => {
     await app.close().catch(() => undefined);
   };

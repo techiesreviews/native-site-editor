@@ -31,14 +31,15 @@ async function open(page: Page, baseURL: string | undefined) {
 
 const background = (page: Page, name: string) => row(page, name).evaluate(element => getComputedStyle(element).backgroundColor);
 
-test("desktop: calm head, 32px rows, names without the site's name, guide lines, one URL column, the current page marked", async ({ page, baseURL }) => {
+test("desktop: one head row, 32px rows, names without the site's name, guide lines, URLs at the row's end, the current page marked", async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page, baseURL);
-  await expect(explorer(page).locator("#pages-heading")).toHaveText("Pages");
-  await expect(explorer(page).locator(".pages-heading")).toHaveCSS("text-transform", "none");
-  // Home, About, Journal, its two posts and the first note: six pages.
-  await expect(explorer(page).locator(".pages-total")).toHaveText("6");
+  // No heading row or count (mock-up 05 v2): the head row holds the switch, the search and + New page.
+  await expect(explorer(page).locator(".pages-heading")).toBeHidden();
   await expect(explorer(page).getByRole("tree", { name: "Pages", exact: true })).toBeVisible();
+  const head = await explorer(page).locator(".explorer-head").boundingBox();
+  for (const control of [explorer(page).getByRole("tablist"), explorer(page).getByLabel("Search pages", { exact: true }), explorer(page).getByRole("button", { name: "+ New page" })])
+    expect(Math.abs((await control.boundingBox())!.y - head!.y)).toBeLessThanOrEqual(4);
 
   for (const name of ["Home", "Journal", "Spring planting", "Notes"])
     expect((await row(page, name).boundingBox())!.height).toBe(32);
@@ -62,11 +63,52 @@ test("desktop: calm head, 32px rows, names without the site's name, guide lines,
   const line = await group.evaluate(element => element.getBoundingClientRect().left + parseFloat(getComputedStyle(element).backgroundPositionX));
   expect(Math.abs(line - (chevron.x + chevron.width / 2))).toBeLessThanOrEqual(1.5);
 
-  // URLs start in one column, whatever the nesting, after the title.
-  const starts = await Promise.all(["Home", "Journal", "Spring planting"].map(async name => (await row(page, name).locator(".pages-url").boundingBox())!.x));
-  expect(Math.max(...starts) - Math.min(...starts)).toBeLessThanOrEqual(1);
+  // URLs end at the row's end, whatever the nesting, after the title, in muted mono type.
+  const ends = await Promise.all(["Home", "Journal", "Spring planting"].map(async name => { const box = (await row(page, name).locator(".pages-url").boundingBox())!; return box.x + box.width; }));
+  expect(Math.max(...ends) - Math.min(...ends)).toBeLessThanOrEqual(1);
   const title = (await row(page, "Spring planting").locator(".pages-label").boundingBox())!;
-  expect(starts[0]).toBeGreaterThan(title.x + title.width);
+  expect(ends[2] - (await row(page, "Spring planting").locator(".pages-url").boundingBox())!.width).toBeGreaterThan(title.x + title.width);
+  await expect(row(page, "Journal").locator(".pages-url")).toHaveCSS("font-family", /mono/i);
+
+  // The search keeps the pages whose title or URL has it, with the rows leading to them.
+  // A collapsed parent opens for the search, and says so; clearing it puts the row's own state back.
+  await item(page, "Journal").locator(":scope > .pages-row > .pages-twisty").click();
+  await expect(item(page, "Journal")).toHaveAttribute("aria-expanded", "false");
+  await explorer(page).getByLabel("Search pages", { exact: true }).fill("spring");
+  await expect(item(page, "Spring planting")).toBeVisible();
+  await expect(item(page, "Journal")).toBeVisible();
+  await expect(item(page, "Journal")).toHaveAttribute("aria-expanded", "true");
+  const caret = () => row(page, "Journal").locator(".pages-twisty svg").evaluate(svg => svg.outerHTML);
+  const opened = await caret();
+  await expect(item(page, "Home")).toBeHidden();
+  // The keyboard's tab stop moves to a row that shows.
+  expect(await explorer(page).locator("[role='treeitem'][tabindex='0']").evaluate(row => row.checkVisibility())).toBe(true);
+  // A screen reader hears what the search found (a polite live region): the count, or that nothing matches.
+  const said = explorer(page).locator("#explorer-pages [role='status']");
+  await expect(said).toHaveText("1 page found");
+  await explorer(page).getByLabel("Search pages", { exact: true }).fill("zzzz");
+  await expect(explorer(page).getByText("No page matches", { exact: true })).toBeVisible();
+  await expect(said).toHaveText("No page matches");
+  await explorer(page).getByLabel("Search pages", { exact: true }).fill("");
+  await expect(said).toHaveText("");
+  await expect(item(page, "Home")).toBeVisible();
+  await expect(item(page, "Journal")).toHaveAttribute("aria-expanded", "false");
+  // Its arrow pointed down while the search opened it, and points right again now.
+  await expect.poll(caret).not.toBe(opened);
+  await item(page, "Journal").locator(":scope > .pages-row > .pages-twisty").click();
+  await expect.poll(caret).toBe(opened);
+  // Opened again, the panel starts afresh (mock-up 05 v2): the search empty with the cursor in it, every page back.
+  await explorer(page).getByLabel("Search pages", { exact: true }).fill("spring");
+  await expect(item(page, "Home")).toBeHidden();
+  await page.locator("#explorer-toggle").press("Escape");
+  await expect(explorer(page)).toBeHidden();
+  // A hover opens it afresh too, and leaves the focus where it was (someone may be typing); a click puts the cursor in the search.
+  await page.locator("#explorer-toggle").hover();
+  await expect(item(page, "Home")).toBeVisible();
+  await expect(explorer(page).getByLabel("Search pages", { exact: true })).toHaveValue("");
+  await expect(page.locator("#explorer-toggle")).toBeFocused();
+  await page.locator("#explorer-toggle").click();
+  await expect(explorer(page).getByLabel("Search pages", { exact: true })).toBeFocused();
 
   // + and ⋯ rest hidden, and show on hover with a gentle tint.
   const add = row(page, "Journal").getByRole("button", { name: /^Add subpage to Journal/ });
@@ -96,6 +138,8 @@ test.describe("touch", () => {
       expect(box.x + box.width - (more.x + more.width)).toBeLessThanOrEqual(8);
     }
     await expect(explorer(page).getByRole("button", { name: "+ New page" })).toHaveCSS("min-height", "44px");
+    // The search's text is 16 px on touch, so focusing it never zooms the page.
+    expect(parseFloat(await explorer(page).getByLabel("Search pages", { exact: true }).evaluate((input) => getComputedStyle(input).fontSize))).toBeGreaterThanOrEqual(16);
 
     await row(page, "Journal").getByRole("button", { name: /^Actions for Journal/ }).tap();
     await page.getByRole("menuitem", { name: "Add subpage" }).tap();
@@ -110,29 +154,145 @@ test.describe("touch", () => {
 
 test.describe("touch tablet", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 768, height: 1024 } });
-  test("a wide touch list keeps one URL column, clear of the ⋯ at the row's end", async ({ page, baseURL }) => {
+  test("a wide touch list ends every URL just before the ⋯ at the row's end", async ({ page, baseURL }) => {
     await open(page, baseURL);
-    const starts: number[] = [];
+    const ends: number[] = [];
     for (const name of ["Home", "Journal", "Spring planting", "Winter pruning"]) {
       expect((await row(page, name).boundingBox())!.height).toBeGreaterThanOrEqual(44);
       const url = (await row(page, name).locator(".pages-url").boundingBox())!;
       const more = (await row(page, name).locator(".pages-more").boundingBox())!;
       const box = (await row(page, name).boundingBox())!;
-      starts.push(url.x);
+      ends.push(url.x + url.width);
       expect(url.x + url.width).toBeLessThanOrEqual(more.x + 0.5);
       expect(box.x + box.width - (more.x + more.width)).toBeLessThanOrEqual(8);
       await expect(row(page, name).locator(".pages-add")).toBeHidden();
     }
-    expect(Math.max(...starts) - Math.min(...starts)).toBeLessThanOrEqual(1);
+    expect(Math.max(...ends) - Math.min(...ends)).toBeLessThanOrEqual(1);
   });
 });
 
-test("in the URL column only the URL's text changes the URL; the rest of the row opens the page", async ({ page, baseURL }) => {
+test("a page added while the search hides it starts the search afresh, and shows in the list", async ({ page, baseURL }) => {
+  await open(page, baseURL);
+  const search = explorer(page).getByLabel("Search pages", { exact: true });
+  await search.fill("journal");
+  await expect(item(page, "Home")).toBeHidden();
+  await explorer(page).getByRole("button", { name: "+ New page" }).click();
+  await explorer(page).getByRole("textbox", { name: "New page title" }).fill("Summer opening hours");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#status")).toHaveText(/^Created the page Summer opening hours/);
+  if (!(await explorer(page).isVisible())) await page.locator("#explorer-toggle").click();
+  await expect(search).toHaveValue("");
+  await expect(item(page, "Summer opening hours")).toBeVisible();
+  await expect(item(page, "Home")).toBeVisible();
+});
+
+test("only the URL's text changes the URL; the rest of the row opens the page", async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await open(page, baseURL);
   const url = (await row(page, "Winter pruning").locator(".pages-url").boundingBox())!;
   const box = (await row(page, "Winter pruning").boundingBox())!;
-  await page.mouse.click(url.x + url.width + 24, box.y + box.height / 2);
+  await page.mouse.click(url.x - 24, box.y + box.height / 2);
   await expect(page.locator("#explorer-toggle")).toContainText("Winter pruning");
   await expect(explorer(page).locator(".pages-url-change")).toHaveCount(0);
+});
+
+test("a page the person renames, gives another URL or moves where the search would hide it is in view, the search started afresh", async ({ page, baseURL }) => {
+  await open(page, baseURL);
+  const search = explorer(page).getByLabel("Search pages", { exact: true });
+  // A rename: "project" is only in the title.
+  await search.fill("project");
+  await expect(item(page, "Home")).toBeHidden();
+  await row(page, "About this project").click({ button: "right" });
+  await page.getByRole("menu", { name: "Actions for About this project" }).getByRole("menuitem", { name: /^Rename/ }).click();
+  const title = explorer(page).getByRole("textbox", { name: "Title of About this project", exact: true });
+  await title.fill("Studio story");
+  await title.press("Enter");
+  await expect(item(page, "Studio story")).toBeVisible();
+  await expect(search).toHaveValue("");
+  await expect(item(page, "Studio story")).toBeFocused();
+  await expect(item(page, "Home")).toBeVisible();
+  // Another URL: "notes" is only in the URL.
+  await search.fill("notes");
+  await expect(item(page, "First note")).toBeVisible();
+  await row(page, "First note").click({ button: "right" });
+  await page.getByRole("menu", { name: "Actions for First note" }).getByRole("menuitem", { name: "Change URL…" }).click();
+  await explorer(page).getByRole("textbox", { name: "URL of First note" }).fill("/jottings/");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#status")).toContainText("URL changed to /jottings/");
+  await expect(search).toHaveValue("");
+  await expect(item(page, "First note")).toBeVisible();
+  // A move: "blog" is only in the URL, which leaves it for the top level.
+  await search.fill("blog");
+  await expect(item(page, "Winter pruning")).toBeVisible();
+  await row(page, "Winter pruning").click({ button: "right" });
+  await page.getByRole("menu", { name: "Actions for Winter pruning" }).getByRole("menuitem", { name: "Move to…" }).click();
+  await expect(page.getByRole("dialog", { name: /^Move Winter pruning( · Studio)? to…$/ }).getByRole("treeitem", { name: "Top level" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.getByRole("dialog", { name: /^Move Winter pruning( · Studio)? to \/winter-pruning\/\?/ }).getByRole("button", { name: "Move" }).click();
+  await expect(page.locator("#status")).toContainText("URL changed to /winter-pruning/");
+  if (!(await explorer(page).isVisible())) await page.locator("#explorer-toggle").click();
+  await expect(search).toHaveValue("");
+  await expect(item(page, "Winter pruning")).toBeVisible();
+});
+
+test("a search typed while a page's change is still being made stays, once the change is made", async ({ page, baseURL }) => {
+  await open(page, baseURL);
+  const search = explorer(page).getByLabel("Search pages", { exact: true });
+  await search.fill("notes");
+  await expect(item(page, "First note")).toBeVisible();
+  await row(page, "First note").click({ button: "right" });
+  await page.getByRole("menu", { name: "Actions for First note" }).getByRole("menuitem", { name: "Change URL…" }).click();
+  await explorer(page).getByRole("textbox", { name: "URL of First note" }).fill("/jottings/");
+  // The change waits on the server from here until `release`.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/**", async (route) => { await held; await route.continue(); });
+  await page.keyboard.press("Enter");
+  await search.fill("winter");
+  await expect(item(page, "Winter pruning")).toBeVisible();
+  release();
+  await expect(page.locator("#status")).toContainText("URL changed to /jottings/");
+  await page.unroute("**/api/**");
+  await expect(search).toHaveValue("winter");
+  await expect(item(page, "Winter pruning")).toBeVisible();
+  await expect(item(page, "First note")).toBeHidden();
+});
+
+test("an Undo, a Redo or Discard changes that brings a page back where the Pages search would hide it shows it", async ({ page, baseURL }) => {
+  await open(page, baseURL);
+  const search = explorer(page).getByLabel("Search pages", { exact: true });
+  const reopen = async () => { if (!(await explorer(page).isVisible())) await page.locator("#explorer-toggle").click(); };
+  const moveFirstNote = async () => {
+    await row(page, "First note").click({ button: "right" });
+    await page.getByRole("menu", { name: "Actions for First note" }).getByRole("menuitem", { name: "Change URL…" }).click();
+    await explorer(page).getByRole("textbox", { name: "URL of First note" }).fill("/jottings/");
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#status")).toContainText("URL changed to /jottings/");
+  };
+  // Its folder starts closed: a search for it opens the way.
+  await search.fill("first");
+  await moveFirstNote();
+  // Undo puts it back at /notes/first/, which "jottings" leaves out.
+  await search.fill("jottings");
+  await expect(item(page, "First note")).toBeVisible();
+  await page.locator(".code-editor__undo").first().click();
+  await reopen();
+  await expect(search).toHaveValue("");
+  await expect(item(page, "First note")).toBeVisible();
+  await expect(item(page, "First note").locator(":scope > .pages-row .pages-url")).toHaveText("/notes/first/");
+  // Redo takes it to /jottings/ again, which "notes" leaves out.
+  await search.fill("notes");
+  await expect(item(page, "First note")).toBeVisible();
+  await page.locator(".code-editor__redo").first().click();
+  await reopen();
+  await expect(search).toHaveValue("");
+  await expect(item(page, "First note").locator(":scope > .pages-row .pages-url")).toHaveText("/jottings/");
+  // Discard changes puts it back at /notes/first/ too.
+  await search.fill("jottings");
+  await row(page, "First note").click({ button: "right" });
+  await page.getByRole("menu", { name: "Actions for First note" }).getByRole("menuitem", { name: "Discard changes" }).click();
+  await page.getByRole("dialog", { name: /^Discard the changes to / }).getByRole("button", { name: "Discard" }).click();
+  await reopen();
+  await expect(search).toHaveValue("");
+  await expect(item(page, "First note").locator(":scope > .pages-row .pages-url")).toHaveText("/notes/first/");
 });

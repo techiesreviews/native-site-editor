@@ -1,9 +1,12 @@
-import { agentControls, agentsPaused, type AgentControlEnv } from "./agent-controls";
+import { AGENTS_PAUSED, agentControls, agentsPaused, type AgentControlEnv } from "./agent-controls";
 import { AGENT_PERMISSION_LIFETIME } from "./agent-lifecycle";
 import { cleanupRoute, inventoryRoute } from "./agent-maintenance";
 import { requestJson } from "./http";
+import { GITHUB_WEBHOOK_PATH, githubWebhook } from "./github-webhook";
 import { ASSET_TYPES } from "../shared/asset-types";
-import { AgentRelay, relayObjectName } from "./agent-relay";
+import { AgentRelay, LiveRooms, liveRoomObjectName, liveRoomTag, livePreviewObjectName, livePreviewRoomTag, liveSessionObjectName, liveSessionRoomTag, relayObjectName, type LiveAgent } from "./agent-relay";
+import { LIVE_SESSION_HOST, LIVE_SESSION_TOKEN, liveRoomFile, type LiveAccess } from "../shared/live-room";
+import { PREVIEW_DAYS, PREVIEW_HOST, PREVIEW_TOKEN, previewSlug, previewTokenEnds } from "../shared/preview-link";
 import {
   validAgentBranch,
   authenticateAgent,
@@ -23,7 +26,7 @@ import {
   resourceMetadataUrl,
   type OAuthRecord,
 } from "./oauth";
-import { MAX_PUBLISH_REQUEST_BYTES, publish } from "./publish";
+import { publish } from "./publish";
 import { requestBytes, uploadBlob } from "./blobs";
 import { commitFiles, fileAtRevision, history, restore } from "./history";
 import { changeStatus } from "./change-status";
@@ -32,6 +35,8 @@ import { starterProvider } from "./starter";
 import { StartingPointError, commitStartingPoint, startingPointFiles, startingSiteName } from "./first-commit";
 import { GitHub, HttpError, type RepositoryCache } from "./github";
 import { SIGNED_OUT, isDailyQuotaError, nextUtcMidnight, type AgentQuotaBody } from "../shared/agent-failure";
+import { SIGN_IN_ERRORS, signInErrorCode } from "../shared/sign-in-error";
+import { EditorUpdatedError, MethodNotAllowedError, bodyLimit, guard, type Rule } from "./routes";
 
 /** The editor session ended; the answer carries a code so the browser asks to sign in again. */
 class SignedOutError extends HttpError {
@@ -94,12 +99,24 @@ export interface Env extends AgentControlEnv {
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   GITHUB_APP_SLUG?: string;
+  /** The GitHub App's webhook secret (ticket am-32): set, it wins over the one owner setup kept; neither refuses every delivery. */
+  GITHUB_WEBHOOK_SECRET?: string;
   OWNER_SETUP_TOKEN?: string;
   OWNER_GITHUB?: string;
   EDITOR_ORIGIN?: string;
   EDITOR_ALIASES?: string;
   /** Where the Starter site comes from: unset for the template repository, "native-static" for the vendored native starter. */
   STARTER_SOURCE?: string;
+  /** The preview Worker's address (worker/preview-host.ts, slice 35); unset leaves Share preview out of the editor. */
+  PREVIEW_ORIGIN?: string;
+}
+
+/** The preview Worker's origin, when one is set up: an http(s) address. */
+function previewOrigin(env: Env) {
+  try {
+    const url = new URL(env.PREVIEW_ORIGIN ?? "");
+    return url.protocol === "https:" || url.protocol === "http:" ? url.origin : undefined;
+  } catch { return undefined; }
 }
 
 async function config(env: Env) {
@@ -358,10 +375,10 @@ export async function handle(
     const message =
       error instanceof HttpError
         ? error.message
-        : quota ? "The editor's service has used up today's allowance. It resets at midnight UTC."
+        : quota ? SIGN_IN_ERRORS.quota
         : "Something went wrong. Please try again.";
     response = ["/auth/login", "/auth/install", "/auth/callback"].includes(url.pathname)
-      ? redirect(`/?error=${encodeURIComponent(message)}`, [
+      ? redirect(`/?error=${signInErrorCode(message)}`, [
           setCookie(url, "oauth", "", 0),
           setCookie(url, "install", "", 0),
         ])
@@ -369,13 +386,14 @@ export async function handle(
           {
             error: message,
             ...(quota ? { error: message, code: "daily-quota", resetAt: nextUtcMidnight(Date.now()) } satisfies AgentQuotaBody : {}),
-            ...(error instanceof SignedOutError ? { code: error.code } : {}),
+            ...(error instanceof SignedOutError || error instanceof EditorUpdatedError ? { code: error.code } : {}),
             ...(error instanceof HttpError && error.conflicts
               ? { conflicts: error.conflicts, gone: error.gone ?? [] }
               : {}),
           },
           status,
         );
+    if (error instanceof MethodNotAllowedError) response.headers.set("Allow", error.allow);
   }
   // Preserve the runtime's WebSocket endpoint on a successful upgrade.
   if (response.status === 101) return response;
@@ -399,11 +417,146 @@ export async function handle(
   return secured;
 }
 
-// Ticket 07 rollback: stale tabs still cost Worker requests until reloaded, never DO work.
-const OBSOLETE_AGENT_ROUTES = new Set([
-  "/api/agent/hub", "/api/agent/context", "/api/agent/drafts", "/api/agent/claim",
-  "/api/agent/ack", "/api/agent/pause", "/api/agent/ask", "/api/agent/answer", "/api/agent/dismiss",
-]);
+/** The live room access check (ADR 0003): editor sign-in to a repository the GitHub connection
+ * lists, or an agent connection pinned to this repository and branch. Encryption keeps strangers
+ * from reading edits; this keeps them from joining at all. A synced session's guests come in by its own route
+ * (`/api/live/guest`, slice 30) into that session's room only. The route table's guard already refused another
+ * site's upgrade and checked the sign-in (`who`). A plain request (no upgrade) gets the same answer, so a tab can tell
+ * "refused" from "network" (426 when allowed). */
+async function liveRoomAccess(env: Env, fetcher: typeof fetch, who: SignedIn, fullName: string, branch: string): Promise<{ repoId: number; access: LiveAccess; agent?: LiveAgent }> {
+  const connection = who.agent;
+  if (connection) {
+    // GitHub names are case-insensitive; the repository id is the identity (authenticateAgent checked it).
+    if (connection.workspace.repo.toLowerCase() !== fullName.toLowerCase() || connection.workspace.branch !== branch)
+      throw new HttpError(403, "This agent connection is for another repository or branch.");
+    const { repoId } = connection.workspace;
+    return { repoId, access: "agent", agent: { id: connection.id, sessionId: connection.grant.sessionId, generation: connection.grant.generation, repoId, branch } };
+  }
+  const user = who.user as Session;
+  const repo = await sessionGitHub(user, env, fetcher).authorizeRepository(user.login, fullName);
+  return { repoId: repo.id, access: "editor" };
+}
+
+const hexOf = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+/** Two hex strings compared in time that does not depend on where they differ. */
+function sameHex(a: string, b: string) {
+  let differ = a.length ^ b.length;
+  for (let index = 0; index < Math.min(a.length, b.length); index++) differ |= a.charCodeAt(index) ^ b.charCodeAt(index);
+  return differ === 0;
+}
+/** Synced sessions' tags (slice 30), keyed from the GitHub App's secret, which only this Worker holds: a token's tag over
+ * its 128 random bits, and the sharing tab's proof over them, its login and repository id. None before the App exists. */
+async function liveSessionKeys(env: Env) {
+  const app = await config(env);
+  if (!app) return undefined;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(`native-site-editor live session v1\0${app.clientSecret}`),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const tag = async (text: string) => hexOf(new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text))));
+  return {
+    guest: async (nonce: string) => (await tag(`guest\0${nonce}`)).slice(0, 32),
+    host: (nonce: string, login: string, repoId: number) => tag(`host\0${nonce}\0${login.toLowerCase()}\0${repoId}`),
+    // A preview link's (slice 35): its tag covers when it ends, so a changed end is a made-up link.
+    preview: async (nonce: string, ends: string) => (await tag(`preview\0${nonce}\0${ends}`)).slice(0, 32),
+    previewHost: (nonce: string, login: string, repoId: number) => tag(`preview-host\0${nonce}\0${login.toLowerCase()}\0${repoId}`),
+  };
+}
+
+/**
+ * A preview link (slice 35; shared/preview-link.ts). The signed-in share call (POST `/api/live/preview`) mints it: a
+ * token whose tag covers when it ends, and the sharing tab's own proof, never in the link. That tab holds the link's
+ * room open with both (GET `/api/live/preview`, a socket) whenever the editor is open on the site; visitors join with
+ * the token alone (`/api/live/visit`), through the preview Worker's service binding, so their pages never reach this
+ * origin. A plain visit request learns whether the preview runs (204), not now (409), or is over (410). Turning it off
+ * (POST `/api/live/preview/off`, with the proof) closes every socket and refuses the link until it would have ended.
+ * `user`: the signed-in editor, on the routes whose rule asks for one (never a visit).
+ */
+async function previewRoute(request: Request, env: Env, url: URL, fetcher: typeof fetch, user: Session): Promise<Response> {
+  const keys = await liveSessionKeys(env), address = previewOrigin(env);
+  const path = url.pathname;
+  if (path === "/api/live/preview" && request.method === "POST") {
+    const data = await requestJson(request, bodyLimit(request));
+    if (!validAgentBranch(data?.branch)) throw new HttpError(400, "Choose a repository and branch.");
+    const repo = await sessionGitHub(user, env, fetcher).authorizeRepository(user.login, String(data?.repo ?? ""));
+    if (!keys || !address) throw new HttpError(503, "Preview links are not set up on this editor.");
+    const nonce = hexOf(crypto.getRandomValues(new Uint8Array(16)));
+    const ends = Math.floor(Date.now() / 1000) + PREVIEW_DAYS * 86_400;
+    const endsHex = ends.toString(16).padStart(8, "0");
+    const token = nonce + endsHex + await keys.preview(nonce, endsHex);
+    // The link's address, its key still to come after `#` (the tab makes it): the site's name, then the token.
+    const link = `${address}/s/${previewSlug(typeof data?.site === "string" ? data.site : repo.name)}-${token}/`;
+    return json({ token, host: await keys.previewHost(nonce, user.login, repo.id), link, ends: ends * 1000 });
+  }
+  const token = url.searchParams.get("token") ?? "", rejoin = url.searchParams.get("rejoin");
+  if (url.searchParams.getAll("token").length !== 1 || !PREVIEW_TOKEN.test(token) || url.searchParams.getAll("rejoin").length > 1 ||
+    (rejoin !== null && !/^[a-f\d]{32}$/.test(rejoin)) || !keys || !sameHex(token.slice(40), await keys.preview(token.slice(0, 32), token.slice(32, 40))))
+    throw new HttpError(400, "This preview link is not valid.");
+  if (previewTokenEnds(token) <= Date.now()) throw new HttpError(410, "This preview link has ended.");
+  const nonce = token.slice(0, 32), ends = previewTokenEnds(token);
+  const store = env.SESSIONS.get(env.SESSIONS.idFromName(await livePreviewObjectName(nonce)));
+  // Lex's own calls: signed in, from this editor (the route table's guard checked both), with access to the repository
+  // and the proof the share call gave his tab.
+  const owner = async (repoName: string, proof: string) => {
+    const repo = await sessionGitHub(user, env, fetcher).authorizeRepository(user.login, repoName);
+    if (!PREVIEW_HOST.test(proof) || !sameHex(proof, await keys.previewHost(nonce, user.login, repo.id))) throw new HttpError(403, "This preview link is someone else's.");
+  };
+  if (path === "/api/live/preview/off") {
+    const data = await requestJson(request, bodyLimit(request));
+    await owner(String(data?.repo ?? ""), String(data?.host ?? ""));
+    const done = await store.fetch(new Request("https://session.internal/live/preview-off", { method: "POST", headers: { [LiveRooms.identityHeader]: JSON.stringify({ ends }) } }));
+    if (!done.ok) throw new HttpError(502, "The preview link could not be turned off.");
+    return new Response(null, { status: 204 });
+  }
+  // Only a socket carries the room's traffic: the guard refused another site's upgrade. Visitors come through the
+  // preview Worker, whose forwarded requests carry no Origin, or from a page on its address; serving, from the editor.
+  const hosting = path === "/api/live/preview";
+  if (hosting) {
+    if (["repo", "host"].some(key => url.searchParams.getAll(key).length !== 1)) throw new HttpError(400, "Choose a repository.");
+    await owner(url.searchParams.get("repo") ?? "", url.searchParams.get("host") ?? "");
+  }
+  const identity = { room: await livePreviewRoomTag(), access: hosting ? "editor" : "guest", preview: true, ...(rejoin === null ? {} : { rejoin }) };
+  const headers = { [LiveRooms.identityHeader]: JSON.stringify(identity) };
+  if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+    const admits = (await store.fetch(new Request("https://session.internal/live/admits", { headers }))).status;
+    if (admits === 410) throw new HttpError(410, "This preview link is turned off.");
+    if (hosting) throw new HttpError(426, "Use a WebSocket upgrade.");
+    if (admits !== 204) throw new HttpError(409, "This preview is not running: the editor is closed.");
+    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+  }
+  // Fresh headers: no cookie crosses into the room. A visitor is refused there (409) while no editor holds it.
+  return store.fetch(new Request("https://session.internal/live/join", { headers: { Upgrade: "websocket", ...headers } }));
+}
+
+/** Whether an agent in a live room may stay: its connection is still listed for this repository and branch, at the
+ * same generation, within its 8 hours, with agents not paused. One hub read; undefined when the hub cannot be read. */
+export async function liveAgentAllowed(env: Env, agent: LiveAgent): Promise<boolean | undefined> {
+  if (!agentControls(env).relay) return false;
+  let hub: AgentHub | undefined;
+  try { hub = await getHub(env, agent.sessionId); } catch { return undefined; }
+  const listed = hub?.grants.find(grant => grant.id === agent.id);
+  return listed !== undefined && listed.repoId === agent.repoId && listed.branch === agent.branch &&
+    listed.generation === agent.generation && listed.createdAt + AGENT_PERMISSION_LIFETIME > Date.now();
+}
+
+type AgentConnection = Awaited<ReturnType<typeof authenticateAgent>>;
+interface SignedIn {
+  user?: Session;
+  agent?: AgentConnection;
+}
+/**
+ * Who the route's rule (worker/routes.ts) says must be signed in, checked right after the guard and before the
+ * handler: the editor's session, or an agent connection (an editor-or-agent route takes one when the request carries
+ * it). A route whose rule asks for the editor's sign-in always has `user`.
+ */
+async function signIn(request: Request, env: Env, fetcher: typeof fetch, rule: Rule): Promise<SignedIn> {
+  if (rule.signIn === "agent" || (rule.signIn === "editor-or-agent" && request.headers.has("Authorization"))) {
+    if (!agentControls(env).relay) throw new HttpError(403, AGENTS_PAUSED);
+    return { agent: await authenticateAgent(request, env, fetcher) };
+  }
+  if (rule.signIn !== "editor" && rule.signIn !== "editor-or-agent") return {};
+  const user = await session(request, env);
+  if (!user) throw new SignedOutError(401, rule.signedOut ?? "Connect GitHub to continue.");
+  return { user };
+}
 
 async function route(
   request: Request,
@@ -413,19 +566,21 @@ async function route(
   ctx?: { waitUntil(promise: Promise<unknown>): void },
 ): Promise<Response> {
   const path = url.pathname;
-  if (OBSOLETE_AGENT_ROUTES.has(path)) return Response.json({
-    error: "This editor was updated. Reload this tab to keep using agents.", code: "editor-updated",
-  }, { status: 410, headers: { "Cache-Control": "no-store" } });
+  // The door: the route table (worker/routes.ts) lists every route with its methods, where a browser request may
+  // come from and its body limit, and refuses anything else before any work. The editor's static files pass.
+  const admitted = guard(request, url, { editor: () => editorOrigin(env, url.origin), preview: () => previewOrigin(env) });
+  if (!admitted) return env.ASSETS.fetch(request);
   if (!agentControls(env).relay) {
     if (path === "/mcp") {
       const { pausedMcp } = await import("./mcp");
-      const body = request.method === "POST" ? await requestJson(request, 3 * 1024 * 1024) : undefined;
-      return pausedMcp(body);
+      return pausedMcp(await requestJson(request, bodyLimit(request)));
     }
     if (["/api/agent/relay", "/api/agent/connect", "/api/agent/rebind", "/api/agent/connections"].includes(path))
       return agentsPaused();
   }
   if (path === "/__maintenance/cleanup") return cleanupRoute(request, env);
+  // GitHub's own deliveries: no sign-in or origin, only the webhook secret's signature (worker/github-webhook.ts).
+  if (path === GITHUB_WEBHOOK_PATH) return githubWebhook(request, env);
   if (path === "/__maintenance/inventory") return inventoryRoute(request, env);
   if (isOAuthPath(path))
     return handleOAuth(request, env, url, {
@@ -433,11 +588,10 @@ async function route(
       html,
       fetcher,
     });
+  const who = await signIn(request, env, fetcher, admitted.rule);
+  // The signed-in editor, on the routes whose rule asks for one: signIn refused the request without it.
+  const user = who.user as Session;
   if (path === "/auth/logout") {
-    if (request.method !== "POST")
-      throw new HttpError(405, "Use POST to disconnect.");
-    if (request.headers.get("Origin") !== url.origin)
-      throw new HttpError(403, "Invalid request origin.");
     // Signing out of one account moves to the next one still signed in.
     const id = cookie(request, "session");
     if (id) await endSessionGrants(env, id, () => store(env, id, "DELETE"));
@@ -464,11 +618,7 @@ async function route(
       : new Response(null, { status: 204, headers });
   }
   if (path === "/api/accounts/switch") {
-    if (request.method !== "POST")
-      throw new HttpError(405, "Use POST to switch accounts.");
-    if (request.headers.get("Origin") !== url.origin)
-      throw new HttpError(403, "Invalid request origin.");
-    const data = await requestJson(request, 1024);
+    const data = await requestJson(request, bodyLimit(request));
     const login = typeof data?.login === "string" ? data.login.toLowerCase() : "";
     for (const id of accountIds(request)) {
       const user = await loadSession(env, id);
@@ -482,26 +632,7 @@ async function route(
     }
     throw new HttpError(404, "That account's sign-in ended. Add it again.");
   }
-  if (
-    (path.startsWith("/api/") || path.startsWith("/auth/")) &&
-    request.method !== "GET" &&
-    !(
-      (path === "/api/publish" ||
-        path === "/api/blob" ||
-        path === "/api/restore" ||
-        path === "/api/repositories" ||
-        path === "/auth/setup/unlock" ||
-        path === "/api/accounts/switch" ||
-        path.startsWith("/api/publish/") ||
-        path.startsWith("/api/agent/")) &&
-      request.method === "POST"
-    )
-  )
-    throw new HttpError(405, "Method not allowed.");
-
   if (path.startsWith("/auth/setup")) {
-    if (url.origin !== editorOrigin(env, url.origin))
-      throw new HttpError(403, "Owner setup uses the editor's own address (EDITOR_ORIGIN).");
     if (!hasOwnerSetup(env) && path !== "/auth/setup.js")
       throw new HttpError(404, "Owner setup is not enabled.");
     if (path === "/auth/setup.js")
@@ -513,12 +644,10 @@ async function route(
         },
       });
     if (path === "/auth/setup/unlock") {
-      if (request.headers.get("Origin") !== url.origin)
-        throw new HttpError(403, "Invalid request origin.");
       if (await config(env))
         throw new HttpError(409, "This editor already has a GitHub App.");
       const token = await setupPayload(request);
-      if (!validOwnerToken(token) || token !== env.OWNER_SETUP_TOKEN)
+      if (!validOwnerToken(token) || !sameHex(token, env.OWNER_SETUP_TOKEN ?? ""))
         throw new HttpError(403, "Invalid owner setup link.");
       const id = randomId();
       await store(env, id, "PUT", {
@@ -596,20 +725,12 @@ async function route(
       // Straight on to installing the App, which also signs the owner in.
       return redirect(owner ? "/auth/install" : "/auth/setup", [setCookie(url, "setup", "", 0)]);
     }
-    throw new HttpError(404, "Owner setup endpoint not found.");
   }
 
   if (path === "/mcp") {
-    if (
-      request.headers.has("Origin") &&
-      request.headers.get("Origin") !== url.origin
-    )
-      throw new HttpError(403, "Invalid request origin.");
-    const connection = await authenticateAgent(request, env, fetcher);
-    if (request.method !== "POST")
-      return new Response(null, { status: 405, headers: { Allow: "POST" } });
+    const connection = who.agent as AgentConnection;
     // A write carries a whole file (up to AGENT_TEXT_LIMIT), escaped as JSON.
-    const body = await requestJson(request, 3 * 1024 * 1024);
+    const body = await requestJson(request, bodyLimit(request));
     // The first request of a connection marks it used; an MCP client names
     // itself in `initialize`.
     await markGrantUsed(
@@ -628,16 +749,9 @@ async function route(
     return handleMcp(request, connection, env, body, ctx);
   }
   if (path === "/api/agent/relay") {
-    // Cheap refusals happen before even the sign-in DO is read.
-    if (request.method !== "GET" || request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
-      throw new HttpError(400, "Use a WebSocket upgrade.");
-    if (request.headers.get("Origin") !== url.origin)
-      throw new HttpError(403, "Invalid request origin.");
     const branch = url.searchParams.get("branch");
     if (["repo", "branch", "tabId", "generation"].some(key => url.searchParams.getAll(key).length !== 1) || !validAgentBranch(branch))
       throw new HttpError(400, "Choose a repository and branch.");
-    const user = await session(request, env);
-    if (!user) throw new SignedOutError(401, "Connect GitHub to use agent context.");
     const repo = await sessionGitHub(user, env, fetcher).authorizeRepository(user.login, url.searchParams.get("repo") ?? "");
     const scope = AgentRelay.readScope({ workspace: { account: user.login, repoId: repo.id, branch }, tabId: url.searchParams.get("tabId"), generation: Number(url.searchParams.get("generation")) });
     if (!scope) throw new HttpError(400, "Choose an editor tab and owner generation.");
@@ -647,17 +761,68 @@ async function route(
       new Request("https://session.internal/relay/connect", { headers: { Upgrade: "websocket", [AgentRelay.identityHeader]: JSON.stringify(scope) } }),
     );
   }
+  if (path === "/api/live/room") {
+    const branch = url.searchParams.get("branch"), file = url.searchParams.get("file"), rejoin = url.searchParams.get("rejoin");
+    if (["repo", "branch", "file"].some(key => url.searchParams.getAll(key).length !== 1) || url.searchParams.getAll("rejoin").length > 1 ||
+      !validAgentBranch(branch) || !liveRoomFile(file) || (rejoin !== null && !/^[a-f\d]{32}$/.test(rejoin)))
+      throw new HttpError(400, "Choose a repository, branch and file.");
+    const { repoId, access, agent } = await liveRoomAccess(env, fetcher, who, url.searchParams.get("repo") ?? "", branch);
+    // Allowed in: a plain request learns only that (426), apart from the final 400, 401 and 403 above.
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") throw new HttpError(426, "Use a WebSocket upgrade.");
+    // Fresh headers: no cookie or bearer credential crosses into the room.
+    const identity = { room: await liveRoomTag(file), access, ...(rejoin === null ? {} : { rejoin }), ...(agent ? { agent } : {}) };
+    return env.SESSIONS.get(env.SESSIONS.idFromName(await liveRoomObjectName(repoId, branch))).fetch(
+      new Request("https://session.internal/live/join", { headers: { Upgrade: "websocket", [LiveRooms.identityHeader]: JSON.stringify(identity) } }),
+    );
+  }
+  // A synced session (slice 30). The signed-in share call (POST) mints the session: a token whose tag only this Worker
+  // can make, and the sharing tab's own proof, bound to its sign-in and repository and never in the link. The sharing
+  // tab holds the room open with both; a guest joins with the link's token alone. A made-up token is refused here,
+  // before any relay instance wakes. Each session has its own instance and room, named from the token, so a link never
+  // reaches a site's file rooms. The room key stays after `#` in the link: neither route sees it.
+  if (path === "/api/live/preview" || path === "/api/live/preview/off" || path === "/api/live/visit") return previewRoute(request, env, url, fetcher, user);
+  if (path === "/api/live/share" || path === "/api/live/guest") {
+    const sharing = path === "/api/live/share";
+    const keys = await liveSessionKeys(env);
+    if (sharing && request.method === "POST") {
+      const data = await requestJson(request, bodyLimit(request));
+      if (!validAgentBranch(data?.branch)) throw new HttpError(400, "Choose a repository and branch.");
+      const repo = await sessionGitHub(user, env, fetcher).authorizeRepository(user.login, String(data?.repo ?? ""));
+      if (!keys) throw new HttpError(503, "This editor is not set up yet.");
+      const nonce = hexOf(crypto.getRandomValues(new Uint8Array(16)));
+      return json({ session: nonce + await keys.guest(nonce), host: await keys.host(nonce, user.login, repo.id) });
+    }
+    const token = url.searchParams.get("session") ?? "", rejoin = url.searchParams.get("rejoin"), routed = url.searchParams.get("routed");
+    // `routed=1` (TOOLS-385): a guest whose frames each say where they go, so its content reaches the tabs only.
+    if (url.searchParams.getAll("session").length !== 1 || !LIVE_SESSION_TOKEN.test(token) || url.searchParams.getAll("rejoin").length > 1 ||
+      (rejoin !== null && !/^[a-f\d]{32}$/.test(rejoin)) || url.searchParams.getAll("routed").length > 1 ||
+      (routed !== null && (routed !== "1" || sharing)) || !keys || !sameHex(token.slice(32), await keys.guest(token.slice(0, 32))))
+      throw new HttpError(400, "This edit link is not valid.");
+    if (sharing) {
+      const branch = url.searchParams.get("branch"), host = url.searchParams.get("host") ?? "";
+      if (["repo", "branch", "host"].some(key => url.searchParams.getAll(key).length !== 1) || !validAgentBranch(branch) || !LIVE_SESSION_HOST.test(host))
+        throw new HttpError(400, "Choose a repository and branch.");
+      const repo = await sessionGitHub(user, env, fetcher).authorizeRepository(user.login, url.searchParams.get("repo") ?? "");
+      // Only the tab that started the session holds it: another sign-in with the link stays a guest at most.
+      if (!sameHex(host, await keys.host(token.slice(0, 32), user.login, repo.id))) throw new HttpError(403, "This session is someone else's.");
+    }
+    const access: LiveAccess = sharing ? "editor" : "guest";
+    const identity = { room: await liveSessionRoomTag(), access, ...(rejoin === null ? {} : { rejoin }), ...(routed === "1" ? { routed: true } : {}) };
+    const store = env.SESSIONS.get(env.SESSIONS.idFromName(await liveSessionObjectName(token)));
+    const headers = { [LiveRooms.identityHeader]: JSON.stringify(identity) };
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+      // A guest's plain request learns whether the session is still open: its link refuses once it ended.
+      if (!sharing && (await store.fetch(new Request("https://session.internal/live/admits", { headers }))).status !== 204)
+        throw new HttpError(410, "This edit link has ended.");
+      throw new HttpError(426, "Use a WebSocket upgrade.");
+    }
+    // Fresh headers: no cookie crosses into the room. A guest is refused there (409) once no sharing tab holds it.
+    return store.fetch(new Request("https://session.internal/live/join", { headers: { Upgrade: "websocket", ...headers } }));
+  }
   if (path.startsWith("/api/agent/")) {
-    const user = await session(request, env);
-    if (!user) throw new SignedOutError(401, "Connect GitHub to use agent context.");
     const sessionId = cookie(request, "session")!;
-    if (
-      request.method === "POST" &&
-      request.headers.get("Origin") !== url.origin
-    )
-      throw new HttpError(403, "Invalid request origin.");
-    if ((path === "/api/agent/connect" || path === "/api/agent/rebind") && request.method === "POST") {
-      const data = await requestJson(request, 4096);
+    if (path === "/api/agent/connect" || path === "/api/agent/rebind") {
+      const data = await requestJson(request, bodyLimit(request));
       if (!validAgentBranch(data?.branch)) throw new HttpError(400, "Choose a valid branch.");
       const previous = path === "/api/agent/rebind" ? await getGrant(env, String(data?.id ?? "")) : undefined;
       if (previous && (previous.sessionId !== sessionId || previous.login !== user.login))
@@ -689,14 +854,14 @@ async function route(
       });
     }
     // Explicit connection checks only; old bundles' polling uses the obsolete /hub route.
-    if (path === "/api/agent/connections" && request.method === "GET") {
+    if (path === "/api/agent/connections") {
       const hub = await getHub(env, sessionId);
       // A permission past its 8 hours is gone even while the sign-in lasts: the tab forgets its site.
       const grants = (hub?.grants ?? []).filter(grant => grant.createdAt + AGENT_PERMISSION_LIFETIME > Date.now());
       return json({ grants, controls: { watch: agentControls(env).watch } });
     }
-    if (path === "/api/agent/revoke" && request.method === "POST") {
-      const data = await requestJson(request, 4096);
+    if (path === "/api/agent/revoke") {
+      const data = await requestJson(request, bodyLimit(request));
       const ids: string[] = data?.all
         ? ((await getHub(env, sessionId))?.grants ?? [])
             .filter((grant) => (data.repoId === undefined || grant.repoId === data.repoId) && (data.branch === undefined || grant.branch === data.branch))
@@ -707,18 +872,18 @@ async function route(
         if (grant && (grant.sessionId !== sessionId || grant.login !== user.login))
           throw new HttpError(403, "This connection belongs to another editor session.");
         if (grant || /^[a-f0-9]{64}$/.test(id)) await revokeGrant(env, id, sessionId);
+        // Its agents leave their live room now; sign-out, rebinding and the 8 hours are caught by the room's own check.
+        if (grant) await env.SESSIONS.get(env.SESSIONS.idFromName(await liveRoomObjectName(grant.repoId, grant.branch))).fetch(
+          new Request("https://session.internal/live/end-agent", { method: "POST", headers: { [LiveRooms.identityHeader]: JSON.stringify({ agent: { id } }) } }),
+        ).catch(() => undefined);
       }
       return json({ ok: true, revoked: ids.length });
     }
-    throw new HttpError(404, "Agent endpoint not found.");
   }
   if (path === "/auth/login") {
     const app = await config(env);
     if (!app)
-      throw new HttpError(
-        503,
-        "GitHub connection is not configured. Use the owner setup link for this editor.",
-      );
+      throw new HttpError(503, SIGN_IN_ERRORS.setup);
     const id = randomId();
     const returnTo = url.searchParams.get("return") ?? "";
     await store(env, id, "PUT", {
@@ -750,10 +915,7 @@ async function route(
   if (path === "/auth/install") {
     const app = await config(env);
     if (!app)
-      throw new HttpError(
-        503,
-        "GitHub connection is not configured. Use the owner setup link for this editor.",
-      );
+      throw new HttpError(503, SIGN_IN_ERRORS.setup);
     const state = randomId();
     const nonce = randomId();
     await store(env, state, "PUT", { kind: "oauth", expiresAt: Date.now() + 600_000, fromInstall: true });
@@ -788,25 +950,25 @@ async function route(
     if (returnedState !== null && returnedState !== "") {
       if (!oauthCookie || oauthCookie !== returnedState) {
         console.log(`auth callback refused: state does not match the browser (${seen})`);
-        throw new HttpError(400, "GitHub sign-in expired or could not be verified. Connect again.");
+        throw new HttpError(400, SIGN_IN_ERRORS.expired);
       }
       const stateResponse = await store(env, oauthCookie, "POST", undefined, true);
-      if (!stateResponse.ok) throw new HttpError(400, "GitHub sign-in expired. Connect again.");
+      if (!stateResponse.ok) throw new HttpError(400, SIGN_IN_ERRORS.expired);
       state = (await stateResponse.json()) as StoredSession;
       if (state.kind !== "oauth" || state.expiresAt <= Date.now())
-        throw new HttpError(400, "GitHub sign-in expired. Connect again.");
+        throw new HttpError(400, SIGN_IN_ERRORS.expired);
       // An install started this sign-in: its pending cookie is spent too.
       if (installCookie) await store(env, installCookie, "DELETE");
     } else {
       if (!installCookie) {
         console.log(`auth callback refused: no state and no install pending cookie (${seen})`);
-        throw new HttpError(400, "GitHub sign-in expired or could not be verified. Connect again.");
+        throw new HttpError(400, SIGN_IN_ERRORS.expired);
       }
       const pendingResponse = await store(env, installCookie, "POST", undefined, true);
       const pending = pendingResponse.ok ? ((await pendingResponse.json()) as StoredSession) : undefined;
       if (!pending || pending.kind !== "install" || pending.expiresAt <= Date.now()) {
         console.log(`auth callback refused: install pending cookie expired or already used (${seen})`);
-        throw new HttpError(400, "GitHub sign-in expired. Connect again.");
+        throw new HttpError(400, SIGN_IN_ERRORS.expired);
       }
       if (oauthCookie) await store(env, oauthCookie, "DELETE");
       console.log(`auth callback: stateless install return, code discarded, fresh login (${seen})`);
@@ -816,10 +978,7 @@ async function route(
     const code = url.searchParams.get("code");
     const app = await config(env);
     if (!code || code.length > 512 || !app)
-      throw new HttpError(
-        400,
-        "GitHub access was not granted. Connect again when ready.",
-      );
+      throw new HttpError(400, SIGN_IN_ERRORS.denied);
     const exchange = await fetcher(
       "https://github.com/login/oauth/access_token",
       {
@@ -837,13 +996,13 @@ async function route(
       },
     );
     if (!exchange.ok)
-      throw new HttpError(502, "GitHub sign-in failed. Try again.");
+      throw new HttpError(502, SIGN_IN_ERRORS.failed);
     const token = (await exchange.json()) as {
       access_token?: string;
       expires_in?: number;
     };
     if (!token.access_token)
-      throw new HttpError(401, "GitHub sign-in was not completed. Try again.");
+      throw new HttpError(401, SIGN_IN_ERRORS.failed);
     const user = await new GitHub(token.access_token, fetcher).get<{
       login: string;
       avatar_url: string;
@@ -881,7 +1040,8 @@ async function route(
     let next = state.kind === "oauth" ? state.returnTo ?? "/" : "/";
     const fromInstall = Boolean(installCookie) || (state.kind === "oauth" && state.fromInstall === true);
     if (next === "/" && !fromInstall) {
-      const owners = await new GitHub(token.access_token, fetcher).ownerInstallations(user.login).catch(() => undefined);
+      // A collaborator on someone else's site reaches its installation: they go straight in, not to install the App.
+      const owners = await new GitHub(token.access_token, fetcher).reachableInstallations(user.login).catch(() => undefined);
       if (owners && owners.length === 0) next = "/auth/install";
     }
     return redirect(next, [
@@ -910,20 +1070,15 @@ async function route(
       ownerSetupUrl: !app && hasOwnerSetup(env) ? "/auth/setup" : null,
       // Setup without a private link (OWNER_GITHUB): the UI goes straight there.
       ownerSetupOpen: !app && Boolean(ownerLogin(env)),
+      // Share preview shows only when a preview Worker is set up (slice 35).
+      ...(previewOrigin(env) ? { previewLinks: true } : {}),
       ...(user ? { accounts } : {}),
     }, { headers: request.method === "GET" ? await bootSessionHeaders(user) : undefined });
   }
   if (path === "/api/publish") {
-    if (request.method !== "POST")
-      throw new HttpError(405, "Use POST to publish.");
-    if (request.headers.get("Origin") !== url.origin)
-      throw new HttpError(403, "Invalid request origin.");
     if (!request.headers.get("Content-Type")?.startsWith("application/json"))
       throw new HttpError(415, "Send a JSON publish request.");
-    const user = await session(request, env);
-    if (!user)
-      throw new HttpError(401, "Connect GitHub to publish your changes.");
-    const data = await requestJson(request, MAX_PUBLISH_REQUEST_BYTES);
+    const data = await requestJson(request, bodyLimit(request));
     const github = sessionGitHub(user, env, fetcher);
     const repo = await github.authorizeRepository(
       user.login,
@@ -933,41 +1088,26 @@ async function route(
   }
   if (path.startsWith("/api/publish/")) {
     // Publish to a host (worker/hosts.ts): Pages, Cloudflare and Spacefast pipelines.
-    if (request.method === "POST" && request.headers.get("Origin") !== url.origin)
-      throw new HttpError(403, "Invalid request origin.");
-    const user = await session(request, env);
-    if (!user) throw new HttpError(401, "Connect GitHub to publish your site.");
     return json(
       await publishHosts(request, url, sessionGitHub(user, env, fetcher), user.login, fetcher, readAuthorizationMaxAge),
     );
   }
-  if (path === "/api/blob" && request.method !== "GET" && request.method !== "HEAD") {
+  if (path === "/api/blob" && request.method === "POST") {
     // An uploaded file's bytes, made a blob for the publish that follows.
-    if (request.headers.get("Origin") !== url.origin)
-      throw new HttpError(403, "Invalid request origin.");
     if (request.headers.get("Content-Type") !== "application/octet-stream")
       throw new HttpError(415, "Send the file's bytes.");
-    const user = await session(request, env);
-    if (!user)
-      throw new HttpError(401, "Connect GitHub to publish your changes.");
     const github = sessionGitHub(user, env, fetcher);
     const repo = await github.authorizeRepository(
       user.login,
       url.searchParams.get("repo") ?? "",
     );
-    const bytes = await requestBytes(request);
+    const bytes = await requestBytes(request, bodyLimit(request));
     return json(await uploadBlob(github, repo, bytes, url.searchParams.get("sha") ?? undefined));
   }
   if (path === "/api/restore") {
-    if (request.method !== "POST")
-      throw new HttpError(405, "Use POST to restore.");
-    if (request.headers.get("Origin") !== url.origin)
-      throw new HttpError(403, "Invalid request origin.");
     if (!request.headers.get("Content-Type")?.startsWith("application/json"))
       throw new HttpError(415, "Send a JSON restore request.");
-    const user = await session(request, env);
-    if (!user) throw new HttpError(401, "Connect GitHub to restore this file.");
-    const data = await requestJson(request, 4096);
+    const data = await requestJson(request, bodyLimit(request));
     const github = sessionGitHub(user, env, fetcher);
     const repo = await github.authorizeRepository(
       user.login,
@@ -976,15 +1116,10 @@ async function route(
     return json(await restore(github, repo, data));
   }
   if (path.startsWith("/api/")) {
-    const user = await session(request, env);
-    if (!user)
-      throw new HttpError(401, "Connect GitHub to browse your repositories.");
     const github = sessionGitHub(user, env, fetcher);
-    // Get started: a new, empty repository on the signed-in account.
+    // The setup wizard's Create site: a new repository on the signed-in account.
     if (path === "/api/repositories" && request.method === "POST") {
-      if (request.headers.get("Origin") !== url.origin)
-        throw new HttpError(403, "Invalid request origin.");
-      const data = await requestJson(request, 4096);
+      const data = await requestJson(request, bodyLimit(request));
       const point = data?.startingPoint === "starter" || data?.startingPoint === "blank" ? data.startingPoint : undefined;
       if (data?.startingPoint !== undefined && !point) throw new HttpError(400, "Choose the Starter site or a blank page.");
       const repository = await github.createRepository(user.login, {
@@ -1036,22 +1171,6 @@ async function route(
       const name = (url.searchParams.get("name") ?? "").trim().slice(0, 100);
       return json({ files: await starterProvider(env, fetcher)(name || "My site") });
     }
-    if (
-      ![
-        "/api/branches",
-        "/api/snapshot",
-        "/api/head",
-        "/api/tree",
-        "/api/file",
-        "/api/files",
-        "/api/blob",
-        "/api/history",
-        "/api/file-at",
-        "/api/commit",
-        "/api/change-status",
-      ].includes(path)
-    )
-      throw new HttpError(404, "Endpoint not found.");
     const repo = await timed(request, "auth", github.authorizeRepository(
       user.login,
       url.searchParams.get("repo") ?? "",
@@ -1107,11 +1226,10 @@ async function route(
           (url.searchParams.get("shas") ?? "").split(",").filter(Boolean),
         ),
       }, { headers: await bootSessionHeaders(user) });
-    return json({
-      content: await github.file(repo, url.searchParams.get("sha") ?? ""),
-    });
+    if (path === "/api/file")
+      return json({
+        content: await github.file(repo, url.searchParams.get("sha") ?? ""),
+      });
   }
-  if (path.startsWith("/auth/"))
-    throw new HttpError(404, "Unknown sign-in action.");
-  return env.ASSETS.fetch(request);
+  throw new HttpError(501, `${path} is listed in worker/routes.ts without a handler.`);
 }

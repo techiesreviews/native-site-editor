@@ -180,21 +180,10 @@
   gap: 2px;
   flex: none;
 }
+/* The panel's Icon buttons (src/ui/icon-button/icon-button.css), sized for its rows. */
 .component-panel__icon-button {
-  display: inline-grid;
-  place-items: center;
   width: var(--size-compact);
   height: var(--size-compact);
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-.component-panel__icon-button:hover {
-  background: var(--hover);
-  color: var(--text);
 }
 .component-panel__icon-button:focus-visible,
 .component-slot__name:focus-visible,
@@ -236,20 +225,9 @@
 .component-panel__problem[hidden] {
   display: none;
 }
+/* A compact Text button (src/ui/text-button/text-button.css) at the start of its row. */
 .component-panel__text-button {
   align-self: flex-start;
-  min-height: var(--size-icon);
-  padding: 0 6px;
-  border: 0;
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--link);
-  font: inherit;
-  font-size: var(--type-small);
-  cursor: pointer;
-}
-.component-panel__text-button:hover {
-  background: var(--hover);
 }
 
 /* A slot: its name (which selects it in the preview), its state, its fields. */
@@ -396,16 +374,10 @@
   box-sizing: border-box;
   height: var(--size-compact);
   padding: 0 8px;
-  border: 1px solid var(--control-line);
   border-radius: var(--radius);
-  background: var(--surface-input);
   color: var(--text);
   font: inherit;
   font-size: var(--type-base);
-}
-.component-field__input:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: -1px;
 }
 .component-field__upload {
   display: flex;
@@ -519,12 +491,6 @@
 /* ---- Make component and Detach: the files, shown before anything is written. ---- */
 .create-dialog.component-dialog {
   width: min(560px, calc(100vw - 32px));
-}
-.component-dialog__files,
-.component-dialog__notes {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 .component-dialog__file {
   margin: 0;

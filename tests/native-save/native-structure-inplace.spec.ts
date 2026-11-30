@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { editorMounted } from "./drafts";
+import { pauseAhead } from "../support/clock";
 
 // Editing a Structure row's text in place: a first click selects; a second
 // click, a double-click, Enter or F2 turns the row's text into its field
@@ -252,7 +253,7 @@ test("another file's paint keeps the typing field connected, with its text and c
     await expect(field).toBeFocused();
     // Keep the typing pause pending while the other file's paint arrives.
     await page.clock.install();
-    await page.clock.pauseAt(new Date());
+    await pauseAhead(page, 1);
     await field.evaluate((field: HTMLTextAreaElement) => {
       field.value = "Typing stays";
       field.dispatchEvent(new Event("input", { bubbles: true }));
@@ -380,6 +381,9 @@ test("an agent's change to the template typed in ends the edit; the template sta
     const { note, field } = await typeInFooterTemplate(page, agent);
     await agent.edit(FOOTER, '<footer class="site-footer" data-key="site-footer">', '<footer class="site-footer" data-key="site-footer" data-agent="yes">');
     await expect(page.getByRole("status").filter({ hasText: "Editing Paragraph ended: the page changed meanwhile." })).toHaveCount(1);
+    // Shown once, by the row's own note: no second copy as a toast.
+    await expect(page.locator(".refusal-note")).toHaveText("Editing Paragraph ended: the page changed meanwhile.");
+    await expect(page.locator(".editor-toast")).toHaveCount(0);
     await expect(field).toHaveCount(0);
     const written = (await agent.read(FOOTER)).content;
     expect(written).toContain('data-agent="yes"');

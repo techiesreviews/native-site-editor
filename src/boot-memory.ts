@@ -77,6 +77,20 @@ export function writeBootMemory(store: Store, memory: BootMemory) {
   } catch { /* storage full or refused */ }
 }
 
+/**
+ * The remembered name of `repoId` on `branch`, for the page's early snapshot (src/boot-reads.ts). Looser than
+ * readBootMemory on purpose (login, commit and files unchecked, and nothing removed): the name only picks what to ask
+ * for, and the boot takes the answer only when the full name and the session tag match (src/workspace-boot.ts).
+ */
+export function rememberedName(store: Pick<Storage, "getItem">, repoId: number, branch: string): string | undefined {
+  try {
+    const raw = store.getItem(PREFIX + repoId);
+    // An oversized record is not parsed: this runs before the editor's first screen.
+    const value = raw !== null && raw.length <= MAX_BYTES ? JSON.parse(raw) as Partial<BootMemory> : undefined;
+    return value?.repoId === repoId && value.branch === branch && isText(value.fullName, 300) ? value.fullName : undefined;
+  } catch { return undefined; }
+}
+
 export function forgetBootMemory(store: Store, repoId?: number) {
   try {
     for (const key of repoId === undefined ? keys(store) : [PREFIX + repoId]) store.removeItem(key);

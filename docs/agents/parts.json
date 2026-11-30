@@ -1,0 +1,154 @@
+{
+  "about": "The source of docs/agents/parts.md (node scripts/agents/parts-list.mjs write), with each part's own part.json in its folder (src/ui/<part>/part.json: name, for, notFor, use, variants, elsewhere for the part's files outside its folder, copies). parts: the shared pieces (group shared), described by hand; every other UI file is listed from the code. screens: a description for a screen file whose leading comment does not say what it is for. Keys per entry: id, name, group, for, notFor, use, variants, files, copies.",
+  "parts": [
+    {
+      "id": "values",
+      "name": "Shared values",
+      "group": "shared",
+      "for": "The colours (light and dark), spacing, type sizes, corners, shadows and timings every part and screen styles with.",
+      "use": "`var(--token)` in CSS; never a hand-typed px, colour or duration (the one-offs count, `scripts/agents/one-offs.mjs`, and `scripts/check-colours.mjs` hold this).",
+      "files": [
+        "src/theme.css",
+        "src/tokens/framework-editor.css",
+        "src/elements.css"
+      ]
+    },
+    {
+      "id": "field-suggestions",
+      "name": "Field suggestions",
+      "group": "shared",
+      "for": "A suggestion list anchored to a text field (a URL's pages, an image's files), with keyboard choice.",
+      "use": "`attachFieldSuggestions(input, entries, label)` from `src/components/field-suggestions.ts`; rows from `suggestionLines()` in `src/components/suggestion-rows.ts`.",
+      "files": [
+        "src/components/field-suggestions.ts",
+        "src/components/field-suggestions.css",
+        "src/components/suggestion-rows.ts",
+        "src/components/suggestion-rows.css"
+      ]
+    },
+    {
+      "id": "resize-handle",
+      "name": "Resize handle",
+      "group": "shared",
+      "for": "A splitter that resizes a panel by drag and toggles it by click or key.",
+      "use": "`createGrip()` and `trackPress(handle, handlers)` from `src/components/resize-handle.ts`.",
+      "files": [
+        "src/components/resize-handle.ts",
+        "src/components/resize-handle.css"
+      ]
+    },
+    {
+      "id": "refusal-note",
+      "name": "Refusal note",
+      "group": "shared",
+      "for": "Says why an action cannot run, next to the control that was used.",
+      "use": "`refuse(reason, near)` from `src/components/refusal-note.ts`.",
+      "files": [
+        "src/components/refusal-note.ts",
+        "src/components/refusal-note.css"
+      ]
+    },
+    {
+      "id": "done-mark",
+      "name": "Done mark",
+      "group": "shared",
+      "for": "Shows a finished action on the menu button that ran it: its icon turns into a check for a moment.",
+      "use": "`markDone(control, ms)` from `src/ui/done-mark.ts`.",
+      "files": [
+        "src/ui/done-mark.ts"
+      ]
+    },
+    {
+      "id": "person-chip",
+      "name": "Person chip",
+      "group": "shared",
+      "for": "Someone in a synced session by initial, in the top bar and on the guest page.",
+      "use": "class `person-chip` (and `person-chip--more` for the rest count).",
+      "files": [
+        "src/components/person-chip.css"
+      ]
+    },
+    {
+      "id": "say-found",
+      "name": "Found announcer",
+      "group": "shared",
+      "for": "Tells a screen reader what a search found once the typing rests.",
+      "use": "`sayFound(region, text)` and `foundCount(count, noun)` from `src/ui/say-found.ts`.",
+      "files": [
+        "src/ui/say-found.ts"
+      ]
+    },
+    {
+      "id": "media-fields",
+      "name": "Media form fields",
+      "group": "shared",
+      "for": "A labelled text field, select or tick box (with an optional hint line) in the Media screens' sheets.",
+      "use": "`input(label, type)`, `select(label, choices)`, `field(label, control)`, `check(label, control, hint)` from `src/page-builder/media-library-fields.ts`.",
+      "files": [
+        "src/page-builder/media-library-fields.ts"
+      ]
+    },
+    {
+      "id": "editor-scrollbars",
+      "name": "Editor scrollbars",
+      "group": "shared",
+      "for": "The thin scrollbars of the editor's own panels.",
+      "files": [
+        "src/ui/editor-scrollbars.css"
+      ]
+    }
+  ],
+  "screens": {
+    "src/components/sidebar-resize.ts": "The sidebar's width: the handle on its right edge resizes when dragged and hides or shows the sidebar when clicked.",
+    "src/components/site-settings.ts": "The Site settings dialog: the site's name, address, favicon and social image.",
+    "src/native-settings.ts": "Opens the Site settings dialog and writes what it changes into the site's files.",
+    "src/page-builder/media-files-adding.ts": "Files dropped on a Files folder or chosen with Upload files: each row's progress and Cancel.",
+    "src/page-builder/media-library-adding.ts": "Adding files to Media: the Optimise sheet's choices, the save, and the grid read again after.",
+    "src/page-builder/media-library-clean-up.ts": "The Clean up review in Media: groups of older copies and unused files to remove, with Undo.",
+    "src/page-builder/media-library-delete.ts": "Remove file in Media: its own screen with Back, naming the pages that still use the file.",
+    "src/page-builder/media-library-optimise.ts": "The Optimise sheet in Media: size, quality and folder for new files before they are saved.",
+    "src/page-builder/media-library-shell.ts": "The Media library's frame: header, the One bar, grid, selection bar, sheet and footer.",
+    "src/page-builder/media-library-view.ts": "The Media pane, or the Choose image dialog: the library's grid, details and sheets together.",
+    "src/page-builder/media-markup.ts": "The markup a picture or video gets when placed on a page: sizes, sources and the player.",
+    "src/page-builder/media-picker.ts": "The Media picker's data: the library's files, online videos and what each one is used for.",
+    "src/agent-media.ts": "Lists and previews the site's media files for agents (the MCP media tools).",
+    "src/components/block-rail.ts": "The block rail beside the canvas: the blocks to add, and the Add toggle that opens the Add panel.",
+    "src/components/slot-ghosts.ts": "Ghost outlines of a component's slots on the canvas, from the preview's report of where each slot sits.",
+    "src/theme.ts": "Hands the theme's colours to what cannot read CSS variables (Monaco, the preview overlay) and keeps them in step.",
+    "src/page-builder/native-elements.ts": "The markup of the plain elements the rail adds (section, div, heading, paragraph, media, button), with their checks.",
+    "src/page-builder/site-navigation.ts": "Reads and edits the site's navigation links in the page source.",
+    "src/page-builder/pdf-preview.ts": "A PDF download's first page as a preview picture, sized to fit.",
+    "src/page-builder/improve-gifs-players.ts": "Improve images for GIFs: turns them into looping videos with the site's player.",
+    "src/page-builder/looping-video.ts": "The markup of a looping, background or placed video in the page source.",
+    "src/page-builder/media-transparency.ts": "Whether a picture has see-through pixels, so it is never turned into a format that cannot keep them.",
+    "src/page-builder/component-shapes.ts": "A component's shape on the canvas (picture, frame, popup), read from its template.",
+    "src/controllers/files-tree-controller.ts": "The Files tab's tree: folders opened, rows listed and kept in step with the branch.",
+    "src/page-builder/player-markup.ts": "The markup of a video or audio player and its subtitles in the page source.",
+    "src/page-builder/online-video.ts": "YouTube and Vimeo videos: their address checks, records and still pictures.",
+    "src/components/file-row-actions.ts": "The Files tree's row actions: the \u22ef button and right-click menu, rename, delete, and moving or uploading by drag.",
+    "src/components/page-picker.ts": "Picks where a new page goes: under which page in the site's tree.",
+    "src/components/pages-tree.ts": "The explorer's Pages tab: the site's pages as a tree, with new page and rename.",
+    "src/components/card-grid-controls.ts": "Add card and New page + card under a grid of cards on the canvas.",
+    "src/page-builder/media-library-grid.ts": "Draws the Media library's grid of tiles for the current search, kind and collection.",
+    "src/page-builder/component-panel-resize.ts": "The splitter that resizes the component panel.",
+    "src/page-builder/media-library-collections.ts": "The Media library's collection screens: manage, name and delete a collection.",
+    "src/page-builder/media-library-recently-removed.ts": "Recently removed in Media: files removed lately, to bring back.",
+    "src/page-builder/media-library-to-check.ts": "To check in Media: each description an agent wrote, with its picture, to accept (Looks right) or Edit.",
+    "src/page-builder/media-adding-settings.ts": "Adding settings in Media: how new files are prepared when they are added.",
+    "src/page-builder/media-library-improve.ts": "Opens Improve images from the Media library and keeps its Undo list.",
+    "src/components/repository-menu.ts": "The project menu under the project tile: repositories, branches, site settings, sharing, download and sign out.",
+    "src/components/publish-menu.ts": "The Save menu: the changes to save or publish, each with its comparison, and Discard.",
+    "src/page-builder/media-clean-up-review.ts": "The Clean up review's words and sizes: titles, lines and byte counts for each group.",
+    "src/page-builder/media-adding-summary.ts": "The summary while files are added: one row per file with its progress.",
+    "src/page-builder/media-busy-lock.ts": "Media's busy lock: one image change at a time, the screen marked busy meanwhile, and the Cancel or Close button (`cancellation()`) a running change offers.",
+    "src/components/block-icon-kind.ts": "Which icon a block shows in Page structure and while dragged, from its tag and kind (`blockIconKind()`).",
+    "src/components/canvas-path.ts": "The site route or repository path an address on the canvas names, with the site's sub-folder prefix.",
+    "src/components/element-menu.ts": "The menu items for a selected element, gathered from each provider into one Row menu list (`elementMenuItems()`).",
+    "src/components/preview-files.ts": "Whether two sets of preview files are the same, so the preview frame is not redrawn for nothing.",
+    "src/components/agent-pin-geometry.ts": "Where an agent pin and its notes sit over the preview: pure geometry for agent-pins.ts.",
+    "src/components/card-ghost-view.ts": "Whether a card grid's ghost (the place a new card goes) is in view: pure geometry.",
+    "src/components/card-popover-placement.ts": "Where a card's popover goes in the pane, above or below its card: pure geometry.",
+    "src/components/edit-bar-placement.ts": "Where the edit bar sits around the selected element in the preview frame: pure geometry.",
+    "src/components/edit-bar-sources.ts": "The sources whose changes make the edit bar redraw its controls."
+  }
+}

@@ -1,17 +1,21 @@
 import { refuse } from "./refusal-note";
 import { button, node } from "../ui/dom";
+import { iconButton } from "../ui/icon-button/icon-button";
 import { reported } from "../ui/report-failure";
 import { setIcon, type IconName } from "../icons";
 import { nativeSubpageCount, nativeTreePages, type NativePageNode, type NativeSiteTree } from "../native-pages";
 import { toPageAddress } from "../../shared/site-rules";
 import type { Checked } from "../native-create";
-import { parentRoute } from "../native-page-moves";
-import { isFolderRoute, nativePageRoute } from "../../shared/native-routes";
+import { isFolderRoute, nativePageRoute, parentRoute } from "../../shared/native-routes";
 import { createRowMenu, type MenuItem } from "./row-menu";
 import { convertWhileTyping, createUrlChange, type UrlPlan } from "./url-change";
 import "./pages-tree.css";
+import "./pages-edit.css";
+import type { AgentMark } from "../agent-presence";
+import { setAgentDots } from "./agent-dots";
 import { rowActions } from "./row-actions";
 import { sharedTitleEnding, withoutTitleEnding } from "./page-title-ending";
+import { foundCount, sayFound } from "../ui/say-found";
 
 /** A new page, as typed in the tree. */
 export interface NativeNewRequest {
@@ -68,15 +72,15 @@ export function createPagesTree(options: {
   retitle?: (file: string, title: string) => string | undefined | Promise<string | undefined>;
   /** Why titles cannot be edited here now, when they cannot: Rename is then disabled with that hint. */
   retitleBlocked?: () => string | undefined;
-  /** Makes a copy of a page. */
-  duplicate?: (file: string) => void;
-  /** Whether a page's file has unsaved changes, which `discard` drops (the caller confirms). */
-  changed?: (file: string) => boolean;
-  discard?: (file: string) => void;
+  /** Makes a copy of a page; resolves to its URL once made. */
+  duplicate?: (file: string) => Promise<string | undefined>;
+  /** A page's file's unsaved change (`from`: where a rename or move took it from), which `discard` drops (the caller confirms). */
+  changed?: (file: string) => { from?: string } | undefined;
+  discard?: (file: string) => unknown;
   /** Deletes a page (the caller confirms, and asks about its subpages). */
   remove?: (target: NativePagesTarget) => void;
-  /** Gives a URL with no page its own page. */
-  createPage?: (route: string) => void;
+  /** Gives a URL with no page its own page; resolves to that URL once done. */
+  createPage?: (route: string) => Promise<string | undefined>;
   pageSettings?: (file: string) => void;
   /** Opens the navigation used by this page. */
   navigation?: (file: string) => void;
@@ -88,29 +92,35 @@ export function createPagesTree(options: {
   typedUrl?: (target: NativePagesTarget, text: string, typing: boolean) => string;
   /** Changes a page's URL; resolves to an error message, or nothing when done. */
   changeUrl?: (target: NativePagesTarget, value: string, keep: boolean) => Promise<string | undefined>;
-  /** Move to…: the caller asks where. */
-  moveTo?: (target: NativePagesTarget) => void;
+  /** Move to…: the caller asks where; resolves to the page's new URL once moved. */
+  moveTo?: (target: NativePagesTarget) => Promise<string | undefined>;
   /** Why `source` cannot go under the page at `parent` ("/" the top), when it cannot. */
   dropProblem?: (source: NativePagesTarget, parent: string) => string | undefined;
-  /** A row dropped: `source` goes under `parent` (the caller confirms). */
-  drop?: (source: NativePagesTarget, parent: string) => void;
+  /** A row dropped: `source` goes under `parent` (the caller confirms); resolves to its new URL once moved. */
+  drop?: (source: NativePagesTarget, parent: string) => Promise<string | undefined>;
+  /** The search is to start afresh (a page was added): the host empties its field and filters again. */
+  searchCleared?: () => void;
   /** For a new page under `parent`: the label of a checkbox (on by default) that adds its card to the grid listing its siblings, when one does. */
   cardOffer?: (parent: string) => string | undefined;
 }) {
   const root = node("section", "pages");
-  const heading = node("div", "files-heading pages-heading");
+  // Hidden (mock-up 05 v2: the explorer's head row is the visible heading); the tree still takes its name from the
+  // title, as aria-labelledby reads hidden elements.
+  const heading = node("div", "pages-heading");
+  heading.hidden = true;
   const title = node("span", "pages-title", "Pages");
   title.id = "pages-heading";
-  // How many pages the site has, beside the heading (not part of the tree's name).
-  const total = node("span", "pages-total");
   const newButton = button("+ New page", () => startEditing("/", newButton), "pages-new");
   newButton.title = "New page at the top of the site";
   heading.append(node("span", "pages-heading__start"), newButton);
-  heading.firstElementChild!.append(title, total);
+  heading.firstElementChild!.append(title);
   const tree = node("ul", "pages-tree");
   tree.setAttribute("role", "tree");
   tree.setAttribute("aria-labelledby", "pages-heading");
-  root.append(heading, tree);
+  // What the search found, for a screen reader (src/ui/say-found.ts).
+  const said = node("p", "sr-only");
+  said.setAttribute("role", "status");
+  root.append(heading, tree, said);
 
   // Rows' open state by route, kept across renders; unset is the default:
   // collapsed, except the rows leading to the open page.
@@ -121,6 +131,8 @@ export function createPagesTree(options: {
   let ending: string | undefined;
   // The row with the tab stop, by key.
   let active: string | undefined;
+  // The agents at work (src/agent-presence.ts), each on its page.
+  let agents: readonly AgentMark[] = [];
 
   const menu = createRowMenu(root, () => options.onInteractionEnd?.());
 
@@ -249,15 +261,20 @@ export function createPagesTree(options: {
         return;
       }
       pending = true;
+      const typed = query;
       try {
         const error = await options.create(request());
         if (error) {
           message.textContent = error;
           message.classList.add("is-error");
           if (item.isConnected) (slugInput.hidden ? input : slugInput).focus();
-        } else if (editing?.item === item) {
-          editing = undefined;
-          item.remove();
+        } else {
+          if (editing?.item === item) {
+            editing = undefined;
+            item.remove();
+          }
+          // After adding, the new page is in view: a search that could hide it starts afresh (one typed meanwhile stays).
+          if (query && query === typed) options.searchCleared?.();
         }
       } finally {
         pending = false;
@@ -304,10 +321,73 @@ export function createPagesTree(options: {
   const rowByKey = (key: string | undefined) => (key ? rows().find((row) => row.dataset.key === key) : undefined);
   const rowOfRoute = (route: string) => rows().find((row) => row.dataset.route === route);
   // Rows a person can reach: not inside a collapsed row.
-  const visibleRows = () => rows().filter((row) => !row.parentElement?.closest("[role='group'][hidden]"));
+  const visibleRows = () => rows().filter((row) => !row.hidden && !row.parentElement?.closest("[role='group'][hidden], [role='treeitem'][hidden]"));
+  // The explorer's search (mock-up 05 v2): rows whose title or URL has it, with the rows leading to them open.
+  let query = "";
+  // The rows the person's own change made here gave (a rename, URL change, move, copy, page made, Discard changes on a move), or
+  // an Undo or Redo brought back (`revealFiles`): once drawn, now or when the explorer opens again, they are in view. A search
+  // that would hide one starts afresh (ux-rulebook B12) with the row's parents open, the host's filter("") drawing the tree
+  // again; the focus follows when it is in the tree. An agent's change reveals nothing; typing another search forgets what waits.
+  let revealing: (() => HTMLElement | undefined)[] = [];
+  function revealDrawn() {
+    const drawn = revealing.map((find) => find()).filter((row): row is HTMLElement => Boolean(row));
+    if (!drawn.length) return;
+    revealing = [];
+    const hidden = drawn.find((row) => !visibleRows().includes(row));
+    if (!query || !hidden) return;
+    // Its parents open, as they were open for the search.
+    for (let parent = parentRoute(hidden.dataset.route ?? "/"); parent !== "/"; parent = parentRoute(parent)) expanded.set(parent, true);
+    options.searchCleared?.();
+    if (tree.contains(document.activeElement)) focusRow(hidden.dataset.key);
+  }
+  /** `work`'s result, once done, names the row it gave (none: cancelled, refused or failed). A search the person typed
+   * while it was being made stays: nothing is revealed then. */
+  function own<T>(work: T | Promise<T>, gave: (result: T) => (() => HTMLElement | undefined) | undefined) {
+    const typed = query;
+    return Promise.resolve(work).then((result) => {
+      const find = query === typed && gave(result);
+      if (find) { revealing = [find]; revealDrawn(); }
+      return result;
+    });
+  }
+  const atUrl = (route: string | undefined) => (route ? () => rowOfRoute(route) : undefined);
+  function applyFilter() {
+    const words = query.trim().toLowerCase();
+    let matches = 0;
+    const keep = (item: HTMLElement): boolean => {
+      const group = item.querySelector<HTMLElement>(":scope > ul");
+      const children = group ? [...group.children].filter((child): child is HTMLElement => child.getAttribute("role") === "treeitem") : [];
+      const inside = children.map(keep).some(Boolean);
+      const own = !words || `${item.getAttribute("aria-label") ?? ""} ${item.dataset.route ?? ""}`.toLowerCase().includes(words);
+      if (own) matches++;
+      item.hidden = !own && !inside;
+      // Opened for the search only: the next draw puts the row's own state back.
+      if (words && inside && group) {
+        group.hidden = false;
+        item.setAttribute("aria-expanded", "true");
+        const twisty = item.querySelector(":scope > .pages-row > .pages-twisty"), folder = item.querySelector(":scope > .pages-row--empty > .pages-icon");
+        if (twisty) setIcon(twisty, "caret-down", 12);
+        if (folder) setIcon(folder, "folder-open", 14);
+      }
+      return own || inside;
+    };
+    const shown = [...tree.children].filter((child): child is HTMLElement => child.getAttribute("role") === "treeitem").map(keep).some(Boolean);
+    // The tab stop stays on a row that shows.
+    const reachable = visibleRows();
+    if (reachable.length && !reachable.some((row) => row.tabIndex === 0)) setActive(reachable[0]);
+    sayFound(said, !words ? "" : matches ? foundCount(matches, "page") : "No page matches");
+    tree.querySelector(":scope > .pages-found-none")?.remove();
+    if (words && !shown) {
+      const none = node("li", "muted pages-empty pages-found-none", "No page matches");
+      none.setAttribute("role", "none");
+      tree.append(none);
+    }
+  }
 
   function focusRow(key: string | undefined) {
-    const row = rowByKey(key) ?? visibleRows()[0];
+    // A row the search hides gives the focus to the first row that shows.
+    const wanted = rowByKey(key), shown = visibleRows();
+    const row = wanted && shown.includes(wanted) ? wanted : shown[0];
     if (!row) return;
     setActive(row);
     row.focus();
@@ -345,7 +425,7 @@ export function createPagesTree(options: {
     const key = keyOf(page);
     if (!page.file) {
       return [
-        ...(options.createPage ? [{ label: "Create page", run: () => options.createPage!(page.route) }] : []),
+        ...(options.createPage ? [{ label: "Create page", run: () => own(options.createPage!(page.route), atUrl) }] : []),
         { label: "Add subpage", run: () => startEditing(page.route, key) },
       ];
     }
@@ -356,9 +436,13 @@ export function createPagesTree(options: {
       ...(isFolderRoute(page.route) ? [{ label: "Add subpage", run: () => startEditing(home ? "/" : page.route, key) }] : []),
       ...(options.retitle ? [{ label: "Rename", shortcut: "F2", disabled: options.retitleBlocked?.(), run: () => startRename(key) }] : []),
       ...(!home && options.changeUrl ? [{ label: "Change URL…", run: () => startUrl(key) }] : []),
-      ...(!home && options.moveTo ? [{ label: "Move to…", run: () => options.moveTo!(target) }] : []),
-      ...(options.duplicate ? [{ label: "Duplicate", run: () => options.duplicate!(page.file!) }] : []),
-      ...(options.discard && options.changed?.(page.file) ? [{ label: "Discard changes", run: () => options.discard!(page.file!) }] : []),
+      ...(!home && options.moveTo ? [{ label: "Move to…", run: () => own(options.moveTo!(target), atUrl) }] : []),
+      ...(options.duplicate ? [{ label: "Duplicate", run: () => own(options.duplicate!(page.file!), atUrl) }] : []),
+      ...(options.discard && options.changed?.(page.file) ? [{ label: "Discard changes", run: () => {
+        // A move or rename discarded puts the page back at its old file.
+        const file = page.file!, from = options.changed!(file)?.from;
+        return own(options.discard!(file), () => (from && !options.changed!(file) ? () => rowByKey(pageKey(from)) : undefined));
+      } }] : []),
       ...(!home && options.remove ? [{ label: "Delete", shortcut: "Delete", run: () => options.remove!(target) }] : []),
     ];
   }
@@ -394,7 +478,7 @@ export function createPagesTree(options: {
       input.remove();
       label.hidden = false;
       if (commit && value !== before) {
-        void Promise.resolve(options.retitle!(file, value)).then((error) => {
+        void own(options.retitle!(file, value), (error) => (error ? undefined : () => rowByKey(key))).then((error) => {
           if (error) refuse(error);
           else options.announce(value ? `Renamed ${before} to ${value}` : `Removed the title of ${before}`);
           focusRow(key);
@@ -444,7 +528,8 @@ export function createPagesTree(options: {
       plan: (value) => options.planUrl!(target, value),
       ...(options.typedUrl ? { typedUrl: (text: string, typing: boolean) => options.typedUrl!(target, text, typing) } : {}),
       apply: async (value, keep) => {
-        const error = await options.changeUrl!(target, value, keep);
+        const planned = options.planUrl!(target, value);
+        const error = await own(options.changeUrl!(target, value, keep), (error) => (error || !planned.ok ? undefined : atUrl(planned.route)));
         if (!error && !done) { done = true; cancelUrl(false); }
         return error;
       },
@@ -532,32 +617,30 @@ export function createPagesTree(options: {
       mark(undefined);
       const problem = options.dropProblem?.(source, at.parent);
       if (problem) refuse(problem, { pointer: { x: event.clientX, y: event.clientY } });
-      else options.drop?.(source, at.parent);
+      else if (options.drop) void own(options.drop(source, at.parent), atUrl);
     });
     void item;
   }
-  // The heading and the tree's empty space take a drop to the top level.
-  for (const area of [heading, tree] as HTMLElement[]) {
-    const over = (event: DragEvent) => {
-      if (!dragging || (event.target instanceof Element && event.target.closest(".pages-row") && area === tree)) return;
-      if (options.dropProblem?.(dragging, "/")) { mark(undefined); return; }
-      event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-      mark(heading);
-    };
-    area.addEventListener("dragenter", over);
-    area.addEventListener("dragover", over);
-    area.addEventListener("drop", (event) => {
-      if (!dragging) return;
-      event.preventDefault();
-      const source = dragging;
-      dragging = undefined;
-      mark(undefined);
-      const problem = options.dropProblem?.(source, "/");
-      if (problem) refuse(problem, { pointer: { x: event.clientX, y: event.clientY } });
-      else options.drop?.(source, "/");
-    });
-  }
+  // The tree's empty space takes a drop to the top level, and lights up for it.
+  const over = (event: DragEvent) => {
+    if (!dragging || (event.target instanceof Element && event.target.closest(".pages-row"))) return;
+    if (options.dropProblem?.(dragging, "/")) { mark(undefined); return; }
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    mark(tree);
+  };
+  tree.addEventListener("dragenter", over);
+  tree.addEventListener("dragover", over);
+  tree.addEventListener("drop", (event) => {
+    if (!dragging) return;
+    event.preventDefault();
+    const source = dragging;
+    dragging = undefined;
+    mark(undefined);
+    const problem = options.dropProblem?.(source, "/");
+    if (problem) refuse(problem, { pointer: { x: event.clientX, y: event.clientY } });
+    else if (options.drop) void own(options.drop(source, "/"), atUrl);
+  });
 
   function pageRow(page: NativePageNode, level: number) {
     const item = node("li", "pages-item");
@@ -594,8 +677,9 @@ export function createPagesTree(options: {
         setOpen(item, page.route, item.getAttribute("aria-expanded") !== "true");
       });
     const icon = page.special === "home" ? "house" : page.special === "notFound" ? "link-break" : page.file ? "file" : open ? "folder-open" : "folder";
-    row.append(twisty, pageIcon(icon), label(withoutTitleEnding(page.label, ending)));
-    if (!page.file) row.append(node("span", "pages-note", "(no page)"));
+    const name = label(withoutTitleEnding(page.label, ending));
+    row.append(twisty, pageIcon(icon), name);
+    if (page.file) { item.dataset.file = page.file; markAgents(item, name, page.file); }
     if (page.isNew && page.file) row.append(node("span", "file-new", "New"));
     if (page.file && page.special !== "home" && options.changeUrl) {
       const url = node("button", "pages-url pages-url--button", page.route);
@@ -612,12 +696,9 @@ export function createPagesTree(options: {
     } else row.append(node("span", "pages-url", page.route));
     const actions: HTMLElement[] = [];
     if (isFolderRoute(page.route)) {
-      const add = node("button", "pages-add");
+      const add = iconButton(page.special === "home" ? "Add a page at the top level" : `Add subpage to ${page.label}`, null, { title: page.special === "home" ? "Add a page at the top level" : "Add subpage", className: "pages-add" });
       setIcon(add, "plus");
-      add.type = "button";
       add.tabIndex = -1;
-      add.setAttribute("aria-label", page.special === "home" ? "Add a page at the top level" : `Add subpage to ${page.label}`);
-      add.title = page.special === "home" ? "Add a page at the top level" : "Add subpage";
       add.addEventListener("click", (event) => {
         event.stopPropagation();
         setActive(item);
@@ -665,14 +746,11 @@ export function createPagesTree(options: {
     return event.target instanceof Element && !event.target.closest(".pages-editing, .pages-rename, .pages-url-change") && event.target.closest("[role='treeitem']") === item;
   }
   function moreButton(label: string) {
-    const more = node("button", "pages-more");
+    const more = iconButton(label, null, { title: "Add subpage, rename, change URL, move, duplicate or delete", className: "pages-more" });
     setIcon(more, "dots-three", 16);
-    more.type = "button";
     more.tabIndex = -1;
-    more.setAttribute("aria-label", label);
     more.setAttribute("aria-haspopup", "menu");
     more.setAttribute("aria-expanded", "false");
-    more.title = "Add subpage, rename, change URL, move, duplicate or delete";
     return more;
   }
   function pageIcon(name: IconName) {
@@ -683,6 +761,11 @@ export function createPagesTree(options: {
   }
   function label(text: string) {
     return node("span", "pages-label", text);
+  }
+  // Agents at work on a page (ticket am-11): their dots after its name. On the page shown, only those at work on the
+  // page as a whole (its details, a change in no one section): the others show on their sections in the preview and Page Structure.
+  function markAgents(item: HTMLElement, name: HTMLElement, file: string) {
+    setAgentDots(item, name, agents.filter((agent) => agent.path === file && (file !== current || !agent.node)), true);
   }
 
   function setOpen(item: HTMLElement, route: string, open: boolean) {
@@ -786,8 +869,6 @@ export function createPagesTree(options: {
       current = currentFile;
       const pages = nativeTreePages(site).filter((page) => page.file);
       ending = sharedTitleEnding(pages.filter((page) => page.special !== "home").map((page) => page.label));
-      total.textContent = pages.length ? String(pages.length) : "";
-      total.title = `${pages.length} ${pages.length === 1 ? "page" : "pages"}`;
       menu.close(false);
       cancelRename(false);
       cancelUrl(false);
@@ -812,6 +893,8 @@ export function createPagesTree(options: {
       const key = focus?.file ? pageKey(focus.file) : focus?.route ? (rowOfRoute(focus.route)?.dataset.key ?? routeKey(focus.route)) : active;
       const row = rowByKey(key) ?? rowByKey(currentFile && pageKey(currentFile)) ?? visibleRows()[0];
       if (row) setActive(row);
+      if (query) applyFilter();
+      if (revealing.length) revealDrawn();
       if (focus || hadFocus) focusRow(row?.dataset.key);
     },
     /** A menu, in-place edit or drag must finish before deferred titles replace rows. */
@@ -825,9 +908,36 @@ export function createPagesTree(options: {
       cancelUrl(false);
       menu.close(false);
     },
+    /** + New page, which the explorer's head row shows on the Pages tab. */
+    newButton,
+    /** Files an Undo or Redo brought back: their pages' rows, once drawn, are in view (see `revealing`). */
+    revealFiles(files: string[]) {
+      revealing = files.map((file) => () => rowByKey(pageKey(file)));
+      revealDrawn();
+    },
+    /** Shows only the pages whose title or URL has `text` (all pages when empty); `site` draws them again when cleared. */
+    filter(text: string) {
+      const was = query;
+      // A search typed, another tab or another load: what waits to be revealed is forgotten.
+      revealing = [];
+      query = text;
+      if (query) applyFilter();
+      else {
+        sayFound(said, "");
+        if (was && model) this.render(model, current);
+      }
+    },
     /** Starts a new page in place under `parent`, as + New page does at the top. */
     startNew(parent = "/") {
       startEditing(parent, parent === "/" ? newButton : rowOfRoute(parent)?.dataset.key ?? newButton);
+    },
+    /** The agents at work (ticket am-11): a page's row wears each one's dot there (the page shown's, those on no one section). */
+    agents(marks: readonly AgentMark[]) {
+      agents = marks;
+      for (const item of rows()) {
+        const file = item.dataset.file, name = item.querySelector<HTMLElement>(":scope > .pages-row > .pages-label");
+        if (file && name) markAgents(item, name, file);
+      }
     },
     /** Focuses the row of the page at `route`, or the page file `file`. */
     focus(target: { file?: string; route?: string }) {

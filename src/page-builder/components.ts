@@ -1,11 +1,13 @@
 import { componentImageChoices } from "./component-model";
-import type { AnnounceAs } from "../components/toast-rules";
 import type { MediaPathPlacement } from "./media-picker";
 import { componentRenameStep, madeFiles, madeMessage, makeComponentStep, newComponentStep, slotChipPlan, templateRemovalPlan, type LoaderPlanner, type MadePlanned, type NewPlanned, type RenamePlanned, type SlotChipPlanned } from "./component-plans";
 import { STALE_MESSAGE, type GuardedEdits, type Outcome, type RunOptions, type Stamp } from "../guarded-edit";
 import { createComponentMode, EnterTimeout, scopeHolds, type Level } from "./component-mode";
 import type { ElementMenuTarget } from "../components/element-menu";
 import type { MenuItem } from "../components/row-menu";
+import type { LiveTextPorts } from "../live-text";
+import type { GithubReads } from "../live-github";
+import type { AppStore } from "../app-store";
 // Components, first class (docs/page-builder/components.md): what the page
 // builder does around a component instance, alongside the edit bar and the
 // page structure.
@@ -40,6 +42,8 @@ import { mountComponentPanelResize } from "./component-panel-resize";
 import { mountDropdown } from "../components/dropdown";
 import { icon } from "../icons";
 import { button, node } from "../ui/dom";
+import { iconButton as iconButtonPart } from "../ui/icon-button/icon-button";
+import { textButton } from "../ui/text-button/text-button";
 import { NATIVE_CONFIG_PATH, nativeSitePrefix, nativePageBody, type NativeSite } from "../../shared/native-project";
 import { componentSourceProblem } from "../../shared/site-rules";
 import type { NativePreviewSelection } from "../components/native-preview";
@@ -124,10 +128,16 @@ export interface ComponentDeps {
   currentPath: () => string | undefined;
   /** The preview's selection, as the editor last heard it. */
   selection: () => NativePreviewSelection | undefined;
+  /** The open file's shared copy (src/live-text.ts, ADR 0003): started once, with the first tools made. */
+  live?: Pick<LiveTextPorts, "store" | "openFile" | "scope" | "onPushed"> & {
+    /** GitHub's reads, and the workspace's snapshot and GitHub's texts, for GitHub's history of a shared file
+     * (src/live-github.ts, ticket am-59). The port is made here, so the boot chunk carries only these references. */
+    github?: { api: GithubReads["api"]; app: Pick<AppStore, "repository" | "snapshot">; runtime: { base: { sources: ReadonlyMap<string, string> } } };
+  };
   /** Opens a file in the code pane; resolves once it is mounted (true) or not. */
   openFile: (path: string) => Promise<boolean>;
-  /** Said and shown as the toast; mode notes the component bar already shows are "quiet". */
-  announce: (text: string, as?: AnnounceAs) => void;
+  /** Said in the status line only. */
+  announce: (text: string) => void;
   error: (error: unknown) => void;
   /** Images of the repository, as root paths' suggestions. */
   images: () => string[];
@@ -257,8 +267,23 @@ export interface ComponentStructureModel {
 /** The status line when Edit component mode gave up at its deadline (component-mode.ts). */
 const LATE_MODE = `${new EnterTimeout().message} The template's code is open.`;
 
+// Live text loads here, not at boot: these tools come two frames and a beat after the first paint,
+// so the boot chunk carries only its ports. Yjs loads later still, once someone else has the file open.
+let liveText: Promise<unknown> | undefined;
+function startLiveText(live: NonNullable<ComponentDeps["live"]>) {
+  liveText ??= Promise.all([import("../live-text"), import("../live-github")])
+    .then(([module, history]) => {
+      const github = live.github;
+      return module.startLiveText({ ...live, github: github && history.liveGithub({ api: github.api, repo: () => github.app.repository.value?.full_name,
+        snapshot: () => github.app.snapshot.value, base: path => github.runtime.base.sources.get(path) }) });
+    })
+    .catch(() => { liveText = undefined; });
+}
+
 export function createComponentTools(deps: ComponentDeps) {
-  const refuse = (reason: string) => { deps.announce(reason); showRefusal(reason); };
+  if (deps.live) startLiveText(deps.live);
+  // A refusal: said in #status and shown by `anchor` (the menu button it came from), else by the edit bar.
+  const refuse = (reason: string, anchor?: HTMLElement) => { deps.announce(reason); showRefusal(reason, { anchor }); };
   const panel = node("section", "component-panel");
   panel.setAttribute("aria-label", "Component properties");
   panel.hidden = true;
@@ -545,11 +570,11 @@ export function createComponentTools(deps: ComponentDeps) {
   function menuItems(target: ElementMenuTarget): MenuItem[] {
     if (!makeComponentOfferedFor(target)) return [];
     // From Structure the page may not be the open file (a stylesheet is); it opens first, as a selection would.
-    return [{ label: "Make component", run: () => void (async () => {
+    return [{ label: "Make component", run: opener => void (async () => {
       const source = deps.sources()[target.path];
       if (deps.currentPath() !== target.path && !(await deps.openFile(target.path))) return;
       // The node path was read against these bytes.
-      if (deps.sources()[target.path] !== source) { deps.announce("The page changed meanwhile; select the element again."); return; }
+      if (deps.sources()[target.path] !== source) { refuse("The page changed meanwhile; select the element again.", opener); return; }
       await openMakeComponent(target);
     })() }];
   }
@@ -562,10 +587,10 @@ export function createComponentTools(deps: ComponentDeps) {
     // The node path must have been read against the template's current bytes.
     if (!target.node?.length || source === undefined || target.paintedSource !== source) return [];
     const state = templateChip(target.node);
-    return slotMenuItems(state).map(label => ({ label, run: () => {
+    return slotMenuItems(state).map(label => ({ label, run: opener => {
       // The mode's opening, the repository and the page shown are the menu's (the stamp), and so are the template's bytes.
       if (mode.now()?.template !== moded.template || !stamp.holds() || deps.sources()[target.path] !== source) {
-        deps.announce("The template changed meanwhile; select the part again.");
+        refuse("The template changed meanwhile; select the part again.", opener);
         return;
       }
       if (label === "Rename slot") {
@@ -684,7 +709,7 @@ export function createComponentTools(deps: ComponentDeps) {
       deps.editor()?.focusEditor?.(level.template);
       // Back selects the instance we opened from, ready to offer Open again.
       deps.preview()?.selectNode({ path: level.template, node: index === undefined ? [0] : [...(before.chain[index + 1]?.node ?? [0])] });
-      deps.announce(`Editing the ${componentLabel(level.tag)} component: changes apply to ${usageSummary(usage(level.tag))}.`, "quiet");
+      deps.announce(`Editing the ${componentLabel(level.tag)} component: changes apply to ${usageSummary(usage(level.tag))}.`);
     }
     barKey = "";
     renderBar();
@@ -740,7 +765,7 @@ export function createComponentTools(deps: ComponentDeps) {
         deps.editor()?.revealRange(template.path, target.element.start, target.element.tag.end);
         return;
       }
-      deps.announce(`Editing the ${componentLabel(tag)} component: changes apply to ${usageSummary(usage(tag))}.`, "quiet");
+      deps.announce(`Editing the ${componentLabel(tag)} component: changes apply to ${usageSummary(usage(tag))}.`);
       if (!target) return;
       // Once the preview has selected the part (and marked its tag), the slot's own tag is selected.
       reveal = (async () => {
@@ -758,7 +783,7 @@ export function createComponentTools(deps: ComponentDeps) {
     } else if (outcome.status === "failed" && mode.opened() === template.path && deps.sources()[template.path] === template.source
       && (!framed || deps.previewPage() === framed.path && deps.sources()[framed.path] === pageSource)) {
       // Told only while this entry's opening stands over the page and template it read: the template's code is open without the frame.
-      if (outcome.error instanceof EnterTimeout) { deps.announce(LATE_MODE); await reveal; return "late"; }
+      if (outcome.error instanceof EnterTimeout) { refuse(LATE_MODE); await reveal; return "late"; }
       deps.error(outcome.error);
     }
     await reveal;
@@ -1043,7 +1068,7 @@ export function createComponentTools(deps: ComponentDeps) {
     if (!target) return;
     deps.preview()?.selectNode(target.request);
     // Shown through another component: its instance on the page holds this one.
-    if (target.holder !== tag) deps.announce(`${componentLabel(tag)} is inside ${componentLabel(target.holder)} on this page: ${componentLabel(target.holder)} selected.`, "quiet");
+    if (target.holder !== tag) deps.announce(`${componentLabel(tag)} is inside ${componentLabel(target.holder)} on this page: ${componentLabel(target.holder)} selected.`);
   }
 
   /** The tag on a page that shows `tag`: itself, else the first component whose template does (through others too). */
@@ -1150,11 +1175,7 @@ export function createComponentTools(deps: ComponentDeps) {
   }
 
   function iconButton(label: string, name: ComponentMark, action: () => void, className = "") {
-    const item = button("", action, `component-panel__icon-button ${className}`.trim());
-    item.append(mark(name, 14));
-    item.setAttribute("aria-label", label);
-    item.title = label;
-    return item;
+    return iconButtonPart(label, mark(name, 14), { action, className: `component-panel__icon-button ${className}` });
   }
 
   function render(at: Located, values: SlotValue[]) {
@@ -1277,7 +1298,7 @@ export function createComponentTools(deps: ComponentDeps) {
   }
 
   function chooseButton(slot: TemplateSlot) {
-    const pick = button("Choose image…", async () => {
+    const pick = textButton("Choose image…", async () => {
       // The instance the choice is for, not whatever is selected when Use places it.
       const target = shown && { path: shown.path, node: [...shown.node], tag: shown.tag, source: deps.sources()[shown.path] };
       if (!target) return;
@@ -1291,7 +1312,7 @@ export function createComponentTools(deps: ComponentDeps) {
       } };
       const path = await deps.chooseImage(`${componentLabel(target.tag)} · ${slotLabel(slot.name)}`, placement);
       if (path !== undefined && !placement?.placed) setImage(target, slot.name, path);
-    }, "component-panel__text-button");
+    }, { size: "compact", className: "component-panel__text-button" });
     const row = node("div", "component-field__upload");
     row.append(pick);
     return row;
