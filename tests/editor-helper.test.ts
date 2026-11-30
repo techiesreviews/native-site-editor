@@ -571,7 +571,8 @@ test("a message sent while the helper reads a plain yes keeps the yes and reache
       if (answered && !reading && typeof init?.body === "string" && init.body.includes("\"get_selection\"")) { reading = true; await second; }
       return base(input, init);
     };
-    const running = runHelper({ url: `${origin}/mcp`, token, fetch: heldReads, waitSeconds: 0, pollMs: 20, signal: quit.signal,
+    // The approval's time is short: a yes given in time is kept however long its read takes.
+    const running = runHelper({ url: `${origin}/mcp`, token, fetch: heldReads, waitSeconds: 0, pollMs: 20, approvalMs: 2000, signal: quit.signal,
       launch: () => { const fake = fakeAgent(worker, script); fakes.push(fake); return fake.agent; }, log: line => lines.push(line) });
     add("req-more", "Install it");
     await until("the approval question", () => said(pin("req-more")) === "Allow npm install?");
@@ -580,6 +581,8 @@ test("a message sent while the helper reads a plain yes keeps the yes and reache
     await until("the helper reading the yes", () => reading);
     answer("req-more", "and run the tests");
     await until("the second message heard", () => lines.some(line => /^req-more goes back to/.test(line)));
+    // fixed-wait: The read outlasts the approval's time.
+    await new Promise(resolve => setTimeout(resolve, 2500));
     heard();
     await until("the follow-up reply", () => said(pin("req-more")) === "Tests ran." && pin("req-more").state === "done");
     assert.deepEqual(fakes[0].seen.outcomes, [{ outcome: "selected", optionId: "yes" }]);
