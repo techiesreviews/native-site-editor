@@ -189,7 +189,8 @@ test("guests get colours in join order, one nobody has first, and a colour comes
   (await session.started).stop();
 });
 
-test("a session whose room never opens gives up after 10 s, and the menu offers Share to edit again", async () => {
+// A time limit: a 10 s wait set after the clock stopped moving would hold the test open for good (TOOLS-505).
+test("a session whose room never opens gives up after 10 s, and the menu offers Share to edit again", { timeout: 60_000 }, async () => {
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
     let closed = 0;
@@ -203,8 +204,10 @@ test("a session whose room never opens gives up after 10 s, and the menu offers 
     const outcome = starting.then(() => undefined, (error: unknown) => error).finally(() => { settled = true; });
     await settle();
     assert.deepEqual(control.state(), { sharing: false, starting: true });
-    // The key is made off the event loop: its wait may start a little later, so the clock moves on until it gave up.
-    for (let tries = 0; !settled && tries < 500; tries++) { mock.timers.tick(10_000); await new Promise(resolve => setImmediate(resolve)); }
+    // The key is made off the event loop, and on a busy machine that can take seconds: the clock moves on until the
+    // start gave up, however long the key took, rather than a fixed number of turns (TOOLS-505).
+    const deadline = performance.now() + 30_000;
+    while (!settled && performance.now() < deadline) { mock.timers.tick(10_000); await new Promise(resolve => setImmediate(resolve)); }
     assert.match(String(await outcome), /did not open/);
     assert.deepEqual(control.state(), { sharing: false });
     assert.equal(closed, 1, "the room is closed, not left trying");
