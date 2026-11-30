@@ -152,6 +152,8 @@ export function createPreviewControl(ports: PreviewSharePorts) {
 
   return {
     state: () => state,
+    /** The workspace the state is about (sign-in, repository, branch), as of the last sync. */
+    shown: () => shown,
     /** Whether Share preview shows: a preview Worker is set up and a site is shown, or a link is on. */
     available: () => state.on || where() !== undefined,
     /** Hears each change of state; returns the way to stop. */

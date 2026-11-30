@@ -48,7 +48,7 @@ async function inBrowser(run: (page: Page) => Promise<void>, context: BrowserCon
         set(state: PreviewState) { preview.state = state; for (const listener of [...listeners]) listener(state); },
       };
       const control = {
-        state: () => preview.state, available: () => preview.available, start: () => preview.start(), stop: () => preview.stop(),
+        state: () => preview.state, shown: () => "lex/bakery", available: () => preview.available, start: () => preview.start(), stop: () => preview.stop(),
         watch(listener: (state: PreviewState) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
       } satisfies PreviewControlPort;
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: (text: string) => { preview.copies.push(text); return Promise.resolve(); } } });
@@ -375,6 +375,30 @@ test("a link refused for one project after another opened leaves that project's 
   // A's refusal has landed (the page's tasks and promise turns have run): B's row still shows its own state.
   await page.clock.runFor(100);
   await page.evaluate(async () => { for (let turn = 0; turn < 10; turn++) await Promise.resolve(); });
+  assert.deepEqual(await shown(page), { label: "Preview link", dot: "idle", disabled: false, copy: false });
+}));
+
+test("a link that could not be made for one project is not said on the next project, which has no link, over the real control", () => inBrowser(async page => {
+  await page.evaluate(() => {
+    const scope = globalThis as Scope & { showB?: () => void; row?: { refresh(): void } };
+    let shown = { repo: "lex/bakery", branch: "main", site: "bakery", host: "lex" };
+    const port = scope.createPreviewShare({
+      workspace: () => shown, enabled: () => true, files: async () => undefined, start: () => "/",
+      mint: async () => { throw new Error("The preview link could not be made."); },
+      off: async () => undefined,
+      serve: async () => ({ close: () => undefined }),
+    });
+    scope.showB = () => { shown = { repo: "lex/florist", branch: "main", site: "florist", host: "lex" }; port.sync(); };
+    const root = document.createElement("div");
+    document.body.append(root);
+    return port.draw("action", root).then((row) => { scope.row = row; });
+  });
+  await main(page).click();
+  await page.waitForFunction(() => document.querySelector<HTMLElement>(".link-row")?.dataset.dot === "bad");
+  assert.deepEqual(await shown(page), { label: "Couldn't make a link · try again", dot: "bad", disabled: false, copy: false });
+  // Project B opens, then the row is drawn again (the menu opened once more).
+  await page.evaluate(() => (globalThis as Scope & { showB(): void }).showB());
+  await page.evaluate(() => (globalThis as Scope & { row: { refresh(): void } }).row.refresh());
   assert.deepEqual(await shown(page), { label: "Preview link", dot: "idle", disabled: false, copy: false });
 }));
 
