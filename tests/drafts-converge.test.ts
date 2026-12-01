@@ -118,8 +118,9 @@ async function play(seed: number, steps: number) {
   /** Pages reloaded away: their writes already started still answer them and announce. */
   const gone: Page[] = [];
   const startPage = (name: string) => {
-    const page: Page = { name, store: undefined as unknown as DraftStore, answers: [], heard: [], failing: false };
-    page.store = new DraftStore(storage, connection(records, () => page));
+    // The connection asks for its page only once the store uses it, after the page below exists.
+    const store = new DraftStore(storage, connection(records, () => page));
+    const page: Page = { name, store, answers: [], heard: [], failing: false };
     page.store.announce = (keys) => { for (const other of open) if (other !== page) other.heard.push(keys); };
     page.loading = page.store.load(scope.account, loadRecovery).finally(() => { page.loading = undefined; });
     return page;
@@ -176,17 +177,20 @@ async function play(seed: number, steps: number) {
       return true;
     }],
     [1, () => {
-      const page = rng.pick(ready().filter((page) => !page.failing));
+      // A page closed while its storage refuses a write loses that change in a browser too (it showed
+      // the error): only a page with nothing on its way reloads. The writes its reload starts still
+      // answer it after the new page loads.
+      const page = rng.pick(ready().filter((page) => !page.failing && !page.answers.length));
       if (!page) return false;
       void page.store.flush();
-      const index = open.indexOf(page);
-      gone.push({ ...page, name: `${page.name} (before reload)` });
-      const old = gone.at(-1)!;
-      // Its answers still on their way belong to the page that made them.
-      page.answers = [];
-      old.store.announce = (keys) => { for (const other of open) if (other.name !== page.name) other.heard.push(keys); };
-      open[index] = startPage(page.name);
-      log.push(`${page.name} reloads`);
+      const index = open.indexOf(page), name = page.name;
+      // The old page keeps its queue: its answers on their way (and any request it still makes) are its own.
+      // What it announces reaches every open page, the reloaded one too, as a BroadcastChannel would.
+      page.name = `${name} (before reload)`;
+      gone.push(page);
+      page.store.announce = (keys) => { for (const other of open) other.heard.push(keys); };
+      open[index] = startPage(name);
+      log.push(`${name} reloads`);
       return true;
     }],
     [1, () => {
@@ -268,7 +272,8 @@ test("only src/drafts.ts reads and writes draft records (its recovery half throu
   const owners = new Set(["src/drafts.ts", "src/drafts-recovery.ts"]);
   const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
     entry.isDirectory() ? files(join(dir, entry.name)) : /\.(ts|tsx|js|mjs)$/.test(entry.name) && !/\.test\.ts$/.test(entry.name) ? [join(dir, entry.name)] : []);
-  const reach = /\bdraftStores\.drafts\b|objectStore\(\s*["'`]drafts["'`]|\bdiscardChange\b|\bdiscardHides\b|discard:v1:/;
+  // Naming the store in a transaction's scope is fine (src/agent-records.ts joins it); opening it is not.
+  const reach = /objectStore\(\s*(?:draftStores\.drafts|["'`]drafts["'`])|\bdiscardChange\b|\bdiscardHides\b|discard:v1:/;
   const offenders = [...files("src"), ...files("shared")].filter((file) => !owners.has(file) && reach.test(readFileSync(file, "utf8")));
   assert.deepEqual(offenders, [], "these modules reach draft records without src/drafts.ts");
 });

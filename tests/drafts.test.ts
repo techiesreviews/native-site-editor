@@ -13,6 +13,11 @@ function storage() {
 const draft: SavedDraft = { version: 1, account: "lex", repoId: 1, repo: "lex/site", branch: "main", path: "src/index.astro", baseSha: "a".repeat(40), original: "original", content: "draft", updatedAt: 1 };
 /** Where the database keeps the discard record of the draft at `key`. */
 const discardRecordKey = (key: string) => "astro-site-editor:discard:v1:" + key.slice("astro-site-editor:draft:v1:".length);
+/** The draft keys the database holds, without the change records written beside them. */
+const draftKeys = (db: { map: Map<string, unknown> }) => [...db.map.keys()].filter((name) => name.startsWith("astro-site-editor:draft:v1:"));
+/** The keys of the discard records the database holds (a save's change record is a time, not a discard). */
+const discardKeys = (db: { map: Map<string, unknown> }) =>
+  [...db.map].filter(([name, value]) => name.startsWith("astro-site-editor:discard:v1:") && !("savedAt" in (value as object))).map(([name]) => name);
 test("drafts survive a fresh store and are isolated by account, repository ID and branch", () => {
   const disk = storage();
   const first = new DraftStore(disk);
@@ -107,7 +112,7 @@ test("a failed recovery import still lets drafts be removed, renamed and edited 
   assert.deepEqual(store.list(draft).map((value) => value.path), ["to.md"]);
   (await store.fenceAgent(draft, ["to.md"]))();
   assert.equal(store.error, null);
-  assert.deepEqual([...db.map.keys()], [draftKey(draft, "to.md")]);
+  assert.deepEqual(draftKeys(db), [draftKey(draft, "to.md")]);
   assert.equal(disk.getItem("astro-site-editor:draft:v1:damaged"), "{");
   // A discard holds across a reload that does load the recovery code.
   assert.equal(store.remove(draft, "to.md"), true);
@@ -133,7 +138,7 @@ test("a discard made after a failed recovery import survives a reload over the m
   assert.equal(again.get(draft, draft.path), undefined);
   assert.deepEqual(again.list(draft), []);
 });
-test("after a failed recovery import, only a discard a legacy copy could undo leaves a record", async () => {
+test("after a failed recovery import, every discard leaves its record", async () => {
   const disk = storage(), db = memoryDrafts(), key = draftKey(draft, draft.path);
   const other = { ...draft, path: "database-only.txt" };
   await db.write([[key, draft], [draftKey(other, other.path), other]]);
@@ -143,7 +148,7 @@ test("after a failed recovery import, only a discard a legacy copy could undo le
   store.remove(draft, draft.path);
   store.remove(other, other.path);
   await store.flush();
-  assert.deepEqual([...db.map.keys()], ["astro-site-editor:discard:v1:" + key.slice("astro-site-editor:draft:v1:".length)]);
+  assert.deepEqual([...db.map.keys()], [discardRecordKey(key), discardRecordKey(draftKey(other, other.path))]);
 });
 test("a draft saved again after a failed recovery import ends its discard", async () => {
   const disk = storage(), db = memoryDrafts(), key = draftKey(draft, draft.path);
@@ -153,17 +158,18 @@ test("a draft saved again after a failed recovery import ends its discard", asyn
   await store.load("lex", () => Promise.reject(new Error("Failed to fetch dynamically imported module")));
   store.remove(draft, draft.path);
   await store.flush();
-  // Its time is older than the discard: only the record's removal lets it show after a reload.
+  // Its time is older than the discard: only the save's own change record in place of the discard lets it show after a reload.
   store.save({ ...draft, content: "written again", updatedAt: 2 });
   await store.flush();
-  assert.deepEqual([...db.map.keys()], [key]);
+  assert.deepEqual(draftKeys(db), [key]);
+  assert.deepEqual(discardKeys(db), []);
   const again = new DraftStore(disk, db);
   await again.load("lex", loadRecovery);
   assert.equal(again.get(draft, draft.path)?.content, "written again");
 });
 test("a discard and its record commit together or not at all when the database refuses the record", async () => {
   const disk = storage(), db = memoryDrafts(), key = draftKey(draft, draft.path);
-  const discards = () => [...db.map.keys()].filter((name) => name.startsWith("astro-site-editor:discard:v1:")).length;
+  const discards = () => discardKeys(db).length;
   await db.write([[key, draft]]);
   disk.setItem(key, JSON.stringify(draft));
   const getItem = disk.getItem;
@@ -171,8 +177,12 @@ test("a discard and its record commit together or not at all when the database r
   let refuse = true;
   const store = new DraftStore(disk, {
     ...db,
-    write: (changes) => refuse && changes.some(([name, value]) => value && name.startsWith("astro-site-editor:discard:v1:"))
-      ? Promise.reject(new Error("Discard record refused")) : db.write(changes),
+    update: (keys, decide) => db.update(keys, (records) => {
+      const changes = decide(records) ?? [];
+      if (refuse && changes.some(([name, value]) => value && "updatedAt" in value && name.startsWith("astro-site-editor:discard:v1:")))
+        throw new Error("Discard record refused");
+      return changes;
+    }),
   });
   await store.load("lex", loadRecovery);
   // A second change, so the refused batch is tried again one change at a time.
@@ -847,10 +857,11 @@ test("a draft saved again over a discarded copy the database still holds shows a
   const { disk, db, key } = await discardedDuringMove();
   const store = new DraftStore(disk, db);
   await store.load("lex", loadRecovery);
-  // Its time is older than the discard: only the record's removal lets it show after a reload.
+  // Its time is older than the discard: only the save's own change record in place of the discard lets it show after a reload.
   store.save({ ...draft, content: "written again", updatedAt: 2 });
   await store.flush();
-  assert.deepEqual([...db.map.keys()], [key]);
+  assert.deepEqual(draftKeys(db), [key]);
+  assert.deepEqual(discardKeys(db), []);
   const again = new DraftStore(disk, db);
   await again.load("lex", loadRecovery);
   assert.equal(again.get(draft, draft.path)?.content, "written again");
@@ -1106,7 +1117,7 @@ for (const phase of ["migration", "flush"] as const) test(`legacy cleanup preser
       ...db,
       get: phase === "migration" ? race.port("get", name => db.get(name)) : name => db.get(name),
       load: phase === "migration" ? race.port("load", from => db.load(from)) : from => db.load(from),
-      update: phase === "migration" ? race.port("update", (keys, decide) => db.update(keys, decide)) : (keys, decide) => db.update(keys, decide),
+      update: race.port("update", (keys, decide) => db.update(keys, decide)),
       write: race.port("write", changes => db.write(changes)),
     });
     const done = store.load("lex", loadRecovery).then(async () => {
@@ -1118,7 +1129,8 @@ for (const phase of ["migration", "flush"] as const) test(`legacy cleanup preser
     });
     return { done, disk, db, key };
   }, run => {
-    new DraftStore(run.disk).save({ ...draft, content: "newer from another tab", updatedAt: 3 });
+    // Saved now, as a tab saves: after this tab's own change, whose change record holds the time it was made.
+    new DraftStore(run.disk).save({ ...draft, content: "newer from another tab", updatedAt: Date.now() + 1 });
   }, async run => {
     assert.equal(JSON.parse(run.disk.getItem(run.key)!).content, "newer from another tab");
     const again = new DraftStore(run.disk, run.db);
@@ -1167,7 +1179,7 @@ test("another tab cleaning up the same legacy copy is not incomplete recovery", 
 test("once loaded, writes go through to the database shortly after, coalesced, and survive a fresh store", async () => {
   const disk = storage(), db = memoryDrafts();
   let writes = 0;
-  const counted: DraftDatabase = { ...db, write: (changes) => { writes++; return db.write(changes); } };
+  const counted: DraftDatabase = { ...db, update: (keys, decide) => { writes++; return db.update(keys, decide); } };
   const store = new DraftStore(disk, counted);
   await store.load("lex", loadRecovery);
   const big = "x".repeat(900 * 1024);
@@ -1194,8 +1206,11 @@ test("a write the database refuses sets the error, the rest still commit, and th
   let full = true;
   const store = new DraftStore(storage(), {
     ...db,
-    write: (changes) => full && changes.some(([, value]) => value?.content === "huge")
-      ? Promise.reject(new DOMException("full", "QuotaExceededError")) : db.write(changes),
+    update: (keys, decide) => db.update(keys, (records) => {
+      const changes = decide(records) ?? [];
+      if (full && changes.some(([, value]) => value && "content" in value && value.content === "huge")) throw new DOMException("full", "QuotaExceededError");
+      return changes;
+    }),
   });
   const errors: string[] = [];
   store.onError = (message) => errors.push(message);

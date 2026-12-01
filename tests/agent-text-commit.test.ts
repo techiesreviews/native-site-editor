@@ -17,7 +17,7 @@ import { createGuardedEdits, type EditorWorkspace } from "../src/guarded-edit.ts
 import type { AgentTextCommit } from "../src/editor-workspace.ts";
 import { createMemoryWorkspace } from "./fakes/memory-workspace.ts";
 import { forEachAwait, type AwaitRace } from "./support/await-race.ts";
-import { fakeIndexedDB } from "./support/fake-agent-indexeddb.ts";
+import { draftRows, fakeIndexedDB } from "./support/fake-agent-indexeddb.ts";
 
 let sequence = 0;
 const storage = () => {
@@ -157,7 +157,7 @@ for (const failure of ["AbortError", "QuotaExceededError"]) test(`${failure} ref
   f.store.save({ ...f.scope, version: 1, path: "other.css", baseSha: "a".repeat(40), original: "old css", content: "manual css", updatedAt: 1 });
   f.models.reload(f.scope, "other.css");
   await f.store.flush();
-  const before = structuredClone([...f.fake.stores.get("drafts")!]);
+  const before = structuredClone([...draftRows(f.fake)]);
   f.fake.state.failure = failure;
   f.fake.state.failPutAt = 3; // Both draft puts succeeded; receipt failure still rolls everything back.
   await assert.rejects(f.run(f.command, new Map([["index.html", "agent"], ["other.css", "agent css"]])), /Agent edits are paused.*could not save.*aborted/i);
@@ -165,7 +165,7 @@ for (const failure of ["AbortError", "QuotaExceededError"]) test(`${failure} ref
   assert.equal(f.models.text(f.scope, "other.css"), "manual css");
   assert.equal(f.history.length, 0);
   assert.equal(f.published(), 0);
-  assert.deepEqual([...f.fake.stores.get("drafts")!], before);
+  assert.deepEqual([...draftRows(f.fake)], before);
   assert.equal(await f.records.receipt(f.scope, "operation", "grant"), undefined);
 });
 
@@ -210,7 +210,7 @@ test("pending manual typing is durably flushed before the agent's expected recor
   const f = await setup(t);
   const typing = f.models.beginTyping(f.scope, "index.html");
   typing.input("manual");
-  assert.equal(f.fake.stores.get("drafts")!.size, 0);
+  assert.equal(draftRows(f.fake).size, 0);
   await f.run();
   assert.equal(f.store.get(f.scope, "index.html")?.content, "agent");
   assert.equal(f.history[0].undo(), true);
@@ -242,7 +242,7 @@ test("completed revocation before commit refuses without publishing", async t =>
   await assert.rejects(f.run(), /revoked/);
   assert.equal(f.models.text(f.scope, "index.html"), "before");
   assert.equal(f.history.length, 0);
-  assert.equal(f.fake.stores.get("drafts")!.size, 0);
+  assert.equal(draftRows(f.fake).size, 0);
 });
 
 
@@ -331,7 +331,7 @@ for (const abort of [false, true]) test(`text page opening keeps the durable bou
     await assert.rejects(f.run(f.command, new Map([["index.html", "agent"]]), "index.html"), /could not save/);
     assert.equal(f.models.text(f.scope, "index.html"), "before");
     assert.equal(f.history.length, 0);
-    assert.equal(f.fake.stores.get("drafts")!.size, 0);
+    assert.equal(draftRows(f.fake).size, 0);
   } else {
     const outcome = await f.run(f.command, new Map([["index.html", "agent"]]), "index.html");
     assert.equal(f.models.text(f.scope, "index.html"), "agent");
@@ -514,7 +514,7 @@ test("abort at every real text preparation and commit await cancels without draf
     const f = state.fixture!, won = state.won!;
     if (won) applied++; else cancelled++;
     assert.equal((await f.records.status(f.scope, f.command.id, "grant")).status, won ? "applied" : "cancelled");
-    assert.equal(f.fake.stores.get("drafts")!.size, won ? 1 : 0);
+    assert.equal(draftRows(f.fake).size, won ? 1 : 0);
     assert.equal(f.fake.stores.get("receipts")!.size, won ? 1 : 0);
     assert.equal(f.store.list(f.scope).length, won ? 1 : 0);
     assert.equal(f.history.length, won ? 1 : 0);

@@ -14,7 +14,7 @@ import { indexedDbAgentRecords, type AgentCommit, type AgentRecords } from "../s
 import type { AgentReadPorts } from "../src/agent-tools-read";
 import { draftKey } from "../src/drafts";
 import { AgentRelay, type RelayScope, type RelaySocket } from "../worker/agent-relay";
-import { fakeIndexedDB } from "./support/fake-agent-indexeddb";
+import { draftRows, fakeIndexedDB } from "./support/fake-agent-indexeddb";
 import { forEachAwait } from "./support/await-race";
 import { editorTab, origin, payload, repo, signIn, siteContext, startWorker, workerFetch } from "./mcp-harness";
 
@@ -127,7 +127,7 @@ for (const modern of [true, false]) for (const committed of [false, true]) test(
     await until(async () => (await f.status(id, f.grant.id)).status === (committed ? "applied" : "cancelled"));
     f.before.resolve(); f.after.resolve(); await f.finished.promise; await pending;
     assert.deepEqual(f.counts(), { runs: 1, history: committed ? 1 : 0 });
-    assert.equal(f.fake.stores.get("drafts")!.size, committed ? 1 : 0);
+    assert.equal(draftRows(f.fake).size, committed ? 1 : 0);
     assert.equal(f.fake.stores.get("receipts")!.size, committed ? 1 : 0);
     const lookup = await f.call("lookup", false, undefined, "get_command_status", { requestId: id });
     assert.equal(payload((await rpc(lookup)).result).state, committed ? "applied" : "cancelled");
@@ -224,7 +224,7 @@ test("command delayed beyond relay deadline is followed by ordered cancel: tombs
     for (const text of queued) receive(text);
     await until(async () => (await tab.status("late", "grant")).status === "cancelled");
     assert.deepEqual(tab.counts(), { runs: 0, history: 0 });
-    assert.equal(tab.fake.stores.get("drafts")!.size, 0); assert.equal(tab.fake.stores.get("receipts")!.size, 0);
+    assert.equal(draftRows(tab.fake).size, 0); assert.equal(tab.fake.stores.get("receipts")!.size, 0);
   } finally { tab.close(); }
 });
 
@@ -250,7 +250,7 @@ test("every preparation and commit await serializes cancellation: cancelled mean
   }, async f => { f.stop.abort(); await f.records.cancel(workspace, "race", "grant", { live: true }); }, async f => {
     const outcome = await f.records.status(workspace, "race", "grant");
     assert.ok(outcome.status === "applied" || outcome.status === "cancelled");
-    assert.equal(f.fake.stores.get("drafts")!.size, outcome.status === "applied" ? 1 : 0);
+    assert.equal(draftRows(f.fake).size, outcome.status === "applied" ? 1 : 0);
     assert.equal(f.fake.stores.get("receipts")!.size, outcome.status === "applied" ? 1 : 0);
     const before = f.runs(); await f.duplicate(); assert.equal(f.runs(), before, "cancel + duplicate never replays");
   });
@@ -289,7 +289,7 @@ test("socket loss cancels a pending tab edit locally; wrong-scope cancel cannot"
     tab.socket.close(); await pending; f.idle();
     await until(async () => (await tab.status("lost", "grant")).status === "cancelled");
     tab.before.resolve(); tab.after.resolve(); await tab.finished.promise;
-    assert.equal(tab.fake.stores.get("drafts")!.size, 0); assert.equal(tab.fake.stores.get("receipts")!.size, 0);
+    assert.equal(draftRows(tab.fake).size, 0); assert.equal(tab.fake.stores.get("receipts")!.size, 0);
   } finally { tab.close(); }
 });
 
@@ -325,7 +325,7 @@ test("the tab's own remaining-budget timer cancels and fences an executor before
     await until(async () => (await tab.status("local-deadline", "grant")).status === "cancelled");
     tab.before.resolve(); tab.after.resolve(); await tab.finished.promise;
     assert.deepEqual(tab.counts(), { runs: 1, history: 0 });
-    assert.equal(tab.fake.stores.get("drafts")!.size, 0); assert.equal(tab.fake.stores.get("receipts")!.size, 0);
+    assert.equal(draftRows(tab.fake).size, 0); assert.equal(tab.fake.stores.get("receipts")!.size, 0);
     f.expire(); await pending; f.idle();
   } finally { tab.close(); }
 });
@@ -446,7 +446,7 @@ test("SessionStore legacy cancel during body intake or before dispatch sends not
       assert.equal(instance.relayCore.pendingCount, 0); assert.equal(instance.relayCore.reservedCount, 0);
       assert.equal(instance.relayCore.reservedBytes, 0); assert.equal(instance.relayCore.bufferedBytes, 0);
       assert.deepEqual(tab.counts(), { runs: 0, history: 0 });
-      assert.equal(tab.fake.stores.get("drafts")!.size, 0); assert.equal(tab.fake.stores.get("receipts")!.size, 0);
+      assert.equal(draftRows(tab.fake).size, 0); assert.equal(tab.fake.stores.get("receipts")!.size, 0);
     }
     assert.equal(counters.log.length, 0, "intake and cancellation schedule no alarms");
     assert.equal(counters.byCategory.data.keysWritten, 0, "intake and cancellation written key count");

@@ -4,6 +4,9 @@ import { draftKey, type SavedDraft } from "../../src/drafts.ts";
 // Deliberately partial DOM implementation of the IDB surface used by draft storage.
 const partial = <T>(value: Partial<T>): T => value as T;
 type Rows = Map<string, unknown>;
+/** The drafts a fake database holds, without the change records stored beside them in the same store. */
+export const draftRows = (fake: { stores: Map<string, Rows> }): Rows =>
+  new Map([...fake.stores.get("drafts") ?? []].filter(([key]) => key.startsWith("astro-site-editor:draft:v1:")));
 export function fakeIndexedDB(legacy?: SavedDraft, beforeOpen?: () => Promise<void>) {
   const stores = new Map<string, Rows>(legacy ? [["drafts", new Map([[draftKey(legacy, legacy.path), structuredClone(legacy)]])]] : []);
   const state = { version: legacy ? 1 : 0, openError: false, blocked: false, failPutAt: 0, failure: "AbortError", closed: 0,

@@ -1,4 +1,4 @@
-import { draftKey, type DraftDatabase, type DraftStore, type SavedDraft } from "./drafts";
+import { changedAt, draftKey, writeNewest, type DraftChange, type DraftDatabase, type DraftStore, type SavedDraft } from "./drafts";
 import { gitBlobSha } from "./uploads";
 
 /**
@@ -8,7 +8,7 @@ import { gitBlobSha } from "./uploads";
  * when localStorage holds a draft or cannot be listed, so a normal start
  * pays nothing for it.
  */
-export interface DraftRecovery extends Omit<DraftDatabase, "pair" | "update"> {
+export interface DraftRecovery extends Omit<DraftDatabase, "pair" | "update" | "write"> {
   /**
    * The localStorage draft keys a listing must still read: every key it can
    * list (one it cannot list shows the notice), and none once the database
@@ -36,16 +36,16 @@ export interface DraftRecovery extends Omit<DraftDatabase, "pair" | "update"> {
    */
   get(key: string): Promise<unknown>;
   /**
-   * The database's `write`, with each draft's discard record in the same
-   * transaction: a removal that must survive retained legacy bytes puts the
-   * record, and a save deletes it. The store writes through here (also when
-   * it tries a failed batch again one change at a time), so a removal never
-   * commits without its record. Once the transaction has committed, the
-   * legacy bytes of its drafts are removed; a removal that fails is the
-   * store's notice (never its error: the change itself was saved) until a
-   * later write removes every copy it tries to.
+   * Writes the newest changes (`writeNewest`: each draft with its change
+   * record, in one transaction; a removal's record is its discard record)
+   * and resolves to the keys another tab changed later. The store writes
+   * through here (also when it tries a failed batch again one change at a
+   * time). Once the transaction has committed, the legacy bytes of the
+   * drafts it wrote are removed; a removal that fails is the store's notice
+   * (never its error: the change itself was saved) until a later write
+   * removes every copy it tries to.
    */
-  write(changes: [string, SavedDraft | null][]): Promise<void>;
+  write(changes: DraftChange[]): Promise<string[]>;
   /**
    * The draft at `key`, which this tab has not changed. `kept` is the
    * store's own copy: it is the answer once the database holds every legacy
@@ -55,10 +55,11 @@ export interface DraftRecovery extends Omit<DraftDatabase, "pair" | "update"> {
   /**
    * A change was queued. A removal that must survive retained legacy bytes
    * (localStorage copies are still read, or holds one at this key right
-   * now) takes its discard time now, not when it is written: a copy another
-   * tab saves in between is newer and stays. A save ends its draft's discard.
+   * now) takes its discard time `at` (when it was queued), so a copy
+   * another tab saves in between is newer and stays. A save ends its draft's
+   * discard.
    */
-  save(key: string, value: SavedDraft | null): void;
+  save(key: string, value: SavedDraft | null, at: number): void;
   /** The store signed out: a write still running no longer changes its notice, which is the next session's. */
   release(): void;
 }
@@ -227,7 +228,8 @@ export function recoverDrafts(
         const moved: [string, SavedDraft][] = [];
         unmoved.forEach(([key, value, raw], i) => {
           learn(key, records[2 * i + 1]);
-          if (discarded(key, value)) return;
+          // A discard or save committed after this copy was written is the newer change.
+          if (discarded(key, value) || changedAt(key, records[2 * i + 1]) > value.updatedAt) return;
           // A copy written while the database was unavailable may be the newer one.
           const kept = validDraft(key, records[2 * i]);
           if (kept && kept.updatedAt > value.updatedAt) return;
@@ -285,36 +287,34 @@ export function recoverDrafts(
       return draft && discard && draft.updatedAt <= discard.updatedAt ? undefined : record;
     },
     async write(changes) {
-      const all = [...changes];
       /** Legacy bytes no newer than their change: removed once it has committed. */
       const before = new Map<string, string>();
-      for (const [key, value] of changes) {
-        const discardedAt = discards.get(key);
-        if (value || discardedAt !== undefined) all.push(discardChange(key, value ? undefined : discardedAt));
+      for (const [key, value, at] of changes) {
         if (active) try {
           const raw = storage.getItem(key);
           const stored = validDraft(key, JSON.parse(raw ?? "null"));
-          const updatedAt = value?.updatedAt ?? discardedAt;
-          if (raw !== null && stored && updatedAt !== undefined && stored.updatedAt <= updatedAt) before.set(key, raw);
+          if (raw !== null && stored && stored.updatedAt <= (value?.updatedAt ?? at)) before.set(key, raw);
         } catch {}
       }
-      // The transaction starts before the first await, so it is queued when this returns.
-      await database?.write(all);
+      // The transaction is queued when this returns (the database is open once the store has loaded).
+      const stale = database ? await writeNewest(database, changes) : [];
+      for (const key of stale) before.delete(key);
       let failed = false;
       for (const [key, raw] of before) try {
         if (storage.getItem(key) === raw) storage.removeItem(key);
       } catch { failed = true; }
-      if (released) return;
+      if (released) return stale;
       // A notice already shown (incomplete recovery) stays; the next clean write clears only this one.
       const shown = store.notice;
       if (!failed) {
         if (shown === CLEANUP_FAILED) store.notice = null;
       } else store.notice ??= CLEANUP_FAILED;
       if (store.notice !== shown) store.onNotice?.();
+      return stale;
     },
-    save(key, value) {
+    save(key, value, at) {
       if (value) discards.delete(key);
-      else if (active || retained(key)) discards.set(key, Date.now());
+      else if (active || retained(key)) discards.set(key, at);
     },
     release() { released = true; },
   };

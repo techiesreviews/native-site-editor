@@ -67,14 +67,19 @@ const valid = (key: string, value: unknown): SavedDraft | undefined => {
 };
 const discardPrefix = "astro-site-editor:discard:v1:";
 /**
+ * A draft's change record, stored beside it under the discard prefix: when the draft last changed, in any
+ * tab. A save writes `{ savedAt }`; a removal writes the discard record (`discardChange`), a draft-shaped
+ * record whose `updatedAt` is the discard time. Every write of a draft writes its change record in the same
+ * transaction, and a change older than the stored one is not written (`writeNewest`): the newest change wins.
+ */
+export interface SaveStamp { savedAt: number }
+/** A queued change of one draft: its key, the record (null removes it) and when this tab made it. */
+export type DraftChange = [key: string, value: SavedDraft | null, at: number];
+const changeKey = (key: string) => discardPrefix + key.slice(prefix.length);
+/**
  * A draft's discard record, as a database change: kept beside the drafts,
  * with the discard time as its `updatedAt`, so a localStorage copy no newer
  * than it never brings the draft back. Without a time, the record's removal.
- *
- * A draft and its discard record change together: every writer of a draft
- * (this store, the recovery code, an agent's commit in src/agent-records.ts)
- * deletes the record with a save and puts it with a removal that must hold,
- * in the draft's own transaction. Nothing writes a discard record alone.
  */
 export const discardChange = (key: string, discardedAt?: number): [string, SavedDraft | null] => {
   const id = key.slice(prefix.length);
@@ -85,48 +90,93 @@ export const discardChange = (key: string, discardedAt?: number): [string, Saved
 /**
  * Whether the draft record at `key` is hidden by its discard record: no
  * newer than the discard (a copy another tab was moving when the draft was
- * discarded). Every reader that decides on a stored draft asks this.
+ * discarded). Every reader that decides on a stored draft asks this. A save's
+ * change record is no discard and hides nothing.
  */
 export const discardHides = (key: string, record: unknown, discard: unknown) =>
   (valid(key, record)?.updatedAt ?? Infinity) <= (valid(key, discard)?.updatedAt ?? -Infinity);
+/** When the draft at `key` last changed, by its change record `record`; -Infinity without one (or one that cannot be read). */
+export const changedAt = (key: string, record: unknown) => {
+  const time = (record as Partial<SaveStamp> | null | undefined)?.savedAt ?? valid(key, record)?.updatedAt;
+  return typeof time === "number" && Number.isFinite(time) ? time : -Infinity;
+};
+/** The change record of a change made at `at`. */
+const changeRecord = (key: string, value: SavedDraft | null, at: number): [string, SavedDraft | SaveStamp] =>
+  value ? [changeKey(key), { savedAt: at }] : discardChange(key, at) as [string, SavedDraft];
+/**
+ * Writes `changes`, each with its change record, in one transaction that first reads every draft's stored
+ * change record: a change older than the stored one (another tab changed the draft after this one did) is
+ * left out. Resolves, once committed, to the keys left out. Queued before it returns when the database is open.
+ */
+export const writeNewest = (database: Pick<DraftDatabase, "update">, changes: DraftChange[]): Promise<string[]> => {
+  const stale: string[] = [];
+  return database.update(changes.flatMap(([key]) => [key, changeKey(key)]), (records) => {
+    stale.length = 0;
+    return changes.flatMap(([key, value, at], index): [string, SavedDraft | SaveStamp | null][] => {
+      if (changedAt(key, records[2 * index + 1]) > at) { stale.push(key); return []; }
+      return [[key, value], changeRecord(key, value, at)];
+    });
+  }).then(() => stale);
+};
+/** Reads one request's answer inside a transaction another module runs, as src/agent-records.ts does. */
+export type DraftRead = <T>(request: IDBRequest<T>, use: (value: T) => void) => void;
+/**
+ * The drafts store inside a transaction src/agent-records.ts runs over its own records too (an agent's
+ * commit, fence and snapshot): the one way into draft records outside this module, with this module's
+ * rules. A draft is written only after it was read in the same transaction, with its change record.
+ */
+export function draftRecordsIn(tx: IDBTransaction, read: DraftRead) {
+  const store = tx.objectStore(draftStores.drafts);
+  /** The change time read for each draft key, so a write never moves it back (another tab's clock may run ahead). */
+  const times = new Map<string, number>();
+  return {
+    /** The drafts `belongs` takes, as the editor shows them, out of one whole read: a copy its discard record hides is left out. */
+    all(belongs: (key: string) => boolean, use: (drafts: [string, SavedDraft][]) => void) {
+      read(store.getAllKeys(), (keys) => read(store.getAll(), (values: unknown[]) => {
+        const rows = new Map(keys.map((key, index) => [String(key), values[index]]));
+        use([...rows].filter(([key, value]) => key.startsWith(prefix) && belongs(key) &&
+          !discardHides(key, value, rows.get(changeKey(key)))) as [string, SavedDraft][]);
+      }));
+    },
+    /** The draft at `key` as the editor shows it (undefined when none, or its discard record hides it). */
+    shown(key: string, use: (draft: SavedDraft | undefined) => void) {
+      read(store.get(key), (saved: SavedDraft | undefined) => read(store.get(changeKey(key)), (record: unknown) => {
+        times.set(key, changedAt(key, record));
+        use(discardHides(key, saved, record) ? undefined : saved);
+      }));
+    },
+    /** Puts the draft (null removes it) with its change record, as changed at `at` or the time read, whichever is later. */
+    write(key: string, value: SavedDraft | null, at: number) {
+      const read = times.get(key);
+      if (read === undefined) throw new Error("A draft is written only after it was read in the same transaction.");
+      for (const [name, record] of [[key, value], changeRecord(key, value, Math.max(at, read))] as const)
+        if (record) store.put(record, name); else store.delete(name);
+    },
+  };
+}
 /**
  * The database for a store without the recovery code (a normal start, or
  * one that could not fetch it), with the recovery's promises about discards
- * (src/drafts-recovery.ts): a removal that a localStorage copy could undo
- * commits with its discard record, a save deletes the record, and a record
- * its discard record hides is not read. The localStorage copy stays stored
- * for the next load.
+ * (src/drafts-recovery.ts): every change commits with its change record, an
+ * older change than the stored one is not written, and a record its discard
+ * record hides is not read. The localStorage copy stays stored for the next load.
  */
-const guardDiscards = (database: DraftDatabase, storage: Pick<Storage, "getItem">): Omit<DraftDatabase, "pair" | "update"> & Pick<DraftRecovery, "save"> => {
-  /** Discards queued here, by draft key: each is written with its record. */
-  const discards = new Map<string, number>();
+const guardDiscards = (database: DraftDatabase): StoreDatabase => {
   /** The record, unless its draft's discard record hides it. */
   const kept = (key: string, record: unknown, discard: unknown) => discardHides(key, record, discard) ? undefined : record;
   return {
     async load(from) {
       const recorded = async () => new Map((await database.load(discardPrefix + from.slice(prefix.length)))
         .map(([name, discard]) => [prefix + name.slice(discardPrefix.length), discard]));
-      // Read before the drafts and again after them: the store takes no other tab's announcement
-      // while it loads, so a discard committed meanwhile is known when the load ends. When the second
-      // read fails, the first still holds and the drafts show.
+      // Read before the drafts and again after them: a discard committed meanwhile is known when the load
+      // ends (the store also reads again every key announced while it loads). When the second read fails,
+      // the first still holds and the drafts show.
       const before = await recorded(), records = await database.load(from), after = await recorded().catch(() => before);
       return records.filter(([key, record]) => kept(key, kept(key, record, before.get(key)), after.get(key)));
     },
     // The draft with its discard record, as one transaction left them: no save or discard falls between the two.
-    get: async (key) => kept(key, ...await database.pair(key, discardChange(key)[0])),
-    write: (changes) => database.write(changes.flatMap(([key, value]) => {
-      const discardedAt = discards.get(key);
-      return value || discardedAt !== undefined ? [[key, value], discardChange(key, value ? undefined : discardedAt)] : [[key, value]];
-    })),
-    save(key, value) {
-      discards.delete(key);
-      if (value) return;
-      try {
-        if (storage.getItem(key) === null) return;
-      } catch {}
-      // The time it was queued, not written: a copy another tab saves in between is newer and stays.
-      discards.set(key, Date.now());
-    },
+    get: async (key) => kept(key, ...await database.pair(key, changeKey(key))),
+    write: (changes) => writeNewest(database, changes),
   };
 };
 const SAVE_FAILED = "Draft could not be saved in this browser. Download it before leaving.";
@@ -146,13 +196,22 @@ export interface DraftDatabase {
   /** The records at `key` and `other`, read in one transaction: a draft with its discard record. */
   pair(key: string, other: string): Promise<[unknown, unknown]>;
   /** Puts (a record) and deletes (null) in one transaction; resolves once it commits. */
-  write(changes: [string, SavedDraft | null][]): Promise<void>;
+  write(changes: [string, SavedDraft | SaveStamp | null][]): Promise<void>;
   /**
    * Reads the records at `keys` and writes the changes `decide` returns for them in one transaction,
    * so nothing another tab commits falls between the reading and the writing. `decide` runs while
    * the transaction holds them; it returns nothing to write nothing. Resolves once it commits.
    */
-  update(keys: string[], decide: (records: unknown[]) => [string, SavedDraft | null][] | void): Promise<void>;
+  update(keys: string[], decide: (records: unknown[]) => [string, SavedDraft | SaveStamp | null][] | void): Promise<void>;
+}
+/**
+ * What a store writes through once loaded: the recovery, or its stand-in. `write` writes the newest
+ * changes (`writeNewest`) and resolves to the keys another tab changed later; `save` is told each change
+ * as it is queued.
+ */
+interface StoreDatabase extends Pick<DraftDatabase, "load" | "get"> {
+  write(changes: DraftChange[]): Promise<string[]>;
+  save?(key: string, value: SavedDraft | null, at: number): void;
 }
 
 /**
@@ -169,16 +228,22 @@ export class DraftStore {
   /** Legacy localStorage drafts and damaged records: loaded only when `load` finds one (src/drafts-recovery.ts). */
   private recovery?: DraftRecovery;
   private deleted = new Set<string>();
-  /** The database in use: the recovery, or its stand-in, when a discard must leave a record (`save` is told each queued change). */
-  private db?: Omit<DraftDatabase, "pair" | "update"> & Partial<Pick<DraftRecovery, "save">>;
+  /** The database in use: the recovery, or its stand-in. */
+  private db?: StoreDatabase;
   /** Key prefix of the loaded account's drafts. */
   private from = "";
-  private pending = new Map<string, SavedDraft | null>();
+  private pending = new Map<string, DraftChange>();
   private timer?: ReturnType<typeof setTimeout>;
   private writing: Promise<void> = Promise.resolve();
   private failed = false;
   private agentKeys = new Set<string>();
   private publishing?: Map<string, SavedDraft | null>;
+  /** While `load` runs: keys other tabs announced meanwhile, read again once it ends. */
+  private announced?: Set<string>;
+  /** Keys a write of this tab holds now, with how many writes hold each. */
+  private inFlight = new Map<string, number>();
+  /** Keys to read again once no write of this tab holds them: the write decides first what is newest. */
+  private deferred = new Set<string>();
   private writes = new Set<Promise<void>>();
   /** Per key, how often this tab changed it: an agent's read-back loses to any change made during its read. */
   private changes = new Map<string, number>();
@@ -231,6 +296,7 @@ export class DraftStore {
    */
   async load(account: string, loadRecovery: () => Promise<typeof import("./drafts-recovery")>) {
     const database = this.database;
+    const announced = this.announced = new Set<string>();
     try {
       // A normal start has no draft in localStorage, so it never fetches the recovery code.
       if (this.legacyKeys().length || this.notice) {
@@ -243,7 +309,7 @@ export class DraftStore {
       // The recovery reads and writes the database for the store: a discard commits with its record, a
       // save with the record's removal, and a copy its discard record hides is never read. A start
       // without the recovery code keeps the same promises through its stand-in.
-      const db = this.recovery ?? guardDiscards(database, this.storage);
+      const db = this.recovery ?? guardDiscards(database);
       for (const [key, value] of await db.load(from)) {
         const draft = valid(key, value);
         if (draft && !this.memory.has(key) && !this.deleted.has(key)) this.memory.set(key, draft);
@@ -253,6 +319,11 @@ export class DraftStore {
       for (const key of this.deleted) this.queue(key, null);
       this.deleted.clear();
     } catch {}
+    finally {
+      if (this.announced === announced) this.announced = undefined;
+    }
+    // What another tab committed after the load read it.
+    if (announced.size) await this.refresh([...announced]);
   }
   private read(key: string): SavedDraft | undefined {
     const kept = this.memory.get(key);
@@ -338,8 +409,10 @@ export class DraftStore {
     }
   }
   private queue(key: string, value: SavedDraft | null) {
-    this.db?.save?.(key, value);
-    this.pending.set(key, value);
+    // When the change was made: an older change than the stored one is not written.
+    const at = Date.now();
+    this.db?.save?.(key, value, at);
+    this.pending.set(key, [key, value, at]);
     if (this.agentKeys.has(key)) { void this.flush(); return; }
     this.timer ??= setTimeout(() => void this.flush(), FLUSH_DELAY);
   }
@@ -349,8 +422,9 @@ export class DraftStore {
     this.timer = undefined;
     const db = this.db;
     if (!db || !this.pending.size) return this.writing;
-    const batch = [...this.pending];
+    const batch = [...this.pending.values()];
     this.pending.clear();
+    for (const [key] of batch) this.inFlight.set(key, (this.inFlight.get(key) ?? 0) + 1);
     // The transaction starts now, so a later read (another tab, a reload) sees it.
     const written = db.write(batch);
     const settled = this.settle(db, batch, written);
@@ -358,24 +432,37 @@ export class DraftStore {
     void settled.finally(() => this.writes.delete(settled));
     return (this.writing = settled);
   }
-  private async settle(db: Pick<DraftDatabase, "write">, batch: [string, SavedDraft | null][], written: Promise<void>) {
-    const failed: [string, SavedDraft | null][] = [];
+  private async settle(db: StoreDatabase, batch: DraftChange[], written: Promise<string[]>) {
+    const failed: DraftChange[] = [], stale: string[] = [];
     try {
-      await written;
+      stale.push(...await written);
     } catch {
       // A transaction is all or nothing: one at a time, the rest may still fit.
       if (batch.length === 1) failed.push(batch[0]);
-      else for (const change of batch) await db.write([change]).catch(() => failed.push(change));
+      else for (const change of batch) await db.write([change]).then((keys) => stale.push(...keys), () => failed.push(change));
     }
-    const done = batch.filter((change) => !failed.includes(change)).map(([key]) => key);
+    const done = batch.filter((change) => !failed.includes(change) && !stale.includes(change[0])).map(([key]) => key);
     if (done.length) this.announce?.(done);
+    const again = new Set(stale);
+    for (const [key] of batch) {
+      const holding = (this.inFlight.get(key) ?? 1) - 1;
+      if (holding) { this.inFlight.set(key, holding); continue; }
+      this.inFlight.delete(key);
+      if (this.deferred.delete(key)) again.add(key);
+    }
+    // Another tab changed these after this tab did (stale: its change is the newest), or announced them
+    // while this write held them: this tab shows what the database holds now.
+    if (again.size) void this.reread([...again]);
     if (!failed.length) {
       if (this.failed) this.error = null;
       this.failed = false;
       return;
     }
-    // Kept for the next write to try again, unless something newer is pending.
-    for (const [key, value] of failed) if (!this.pending.has(key)) this.pending.set(key, value);
+    // Kept for the next write to try again, unless a newer change is pending (failed writes settle in any order).
+    for (const change of failed) {
+      const newer = this.pending.get(change[0]);
+      if (!newer || newer[2] < change[2]) this.pending.set(change[0], change);
+    }
     this.failed = true;
     this.error = failed.some(([, value]) => value) ? SAVE_FAILED : REMOVE_FAILED;
     this.onError?.(this.error);
@@ -417,31 +504,33 @@ export class DraftStore {
    * An agent commit the editor did not publish: reads its keys back from the database. A write made
    * here during a read (even one already flushed under the agent fence) wins over that read.
    */
-  async settleAgent(keys: string[]) {
-    const db = this.db;
-    if (!db || !this.from) return;
-    for (const key of keys) {
-      if (!key.startsWith(this.from) || this.pending.has(key)) continue;
-      const seen = this.changes.get(key) ?? 0;
-      const value = valid(key, await db.get(key).catch(() => undefined));
-      if (this.pending.has(key) || (this.changes.get(key) ?? 0) !== seen || !key.startsWith(this.from || "\0")) continue;
-      if (value) this.memory.set(key, value);
-      else this.memory.delete(key);
-    }
-  }
+  settleAgent(keys: string[]) { return this.reread(keys); }
   /** Announce only after the committed records have reached the model. */
   announceAgent(scope: DraftScope, paths: string[]) {
     this.announce?.(paths.map(path => draftKey(scope, path)));
   }
-  /** Another tab committed `keys`: reads them again from the database. */
+  /** Another tab committed `keys`: reads them again from the database (once loaded, when it is loading). */
   async refresh(keys: string[]) {
+    if (this.announced) for (const key of keys) this.announced.add(key);
+    else await this.reread(keys);
+  }
+  /**
+   * Reads `keys` again from the database into memory. A key this tab changed during the read (pending,
+   * or already written: the newest change wins there) keeps this tab's own state, as does a read that
+   * fails or a store that signed out meanwhile.
+   */
+  private async reread(keys: string[]) {
     const db = this.db;
     if (!db || !this.from) return;
     for (const key of keys) {
       if (!key.startsWith(this.from) || this.pending.has(key)) continue;
-      const value = valid(key, await db.get(key).catch(() => undefined));
-      // Changed here meanwhile, or signed out: this tab's own state wins.
-      if (this.pending.has(key) || !key.startsWith(this.from || "\0")) continue;
+      // A write of this tab holds it: read once that write has settled (a failed one keeps this tab's change).
+      if (this.inFlight.has(key)) { this.deferred.add(key); continue; }
+      const seen = this.changes.get(key) ?? 0;
+      let value: SavedDraft | undefined;
+      try { value = valid(key, await db.get(key)); } catch { continue; }
+      if (this.inFlight.has(key)) this.deferred.add(key);
+      if (this.pending.has(key) || this.inFlight.has(key) || (this.changes.get(key) ?? 0) !== seen || !key.startsWith(this.from || "\0")) continue;
       if (value) this.memory.set(key, value);
       else this.memory.delete(key);
     }
@@ -454,6 +543,7 @@ export class DraftStore {
     this.recovery = undefined;
     this.deleted.clear();
     this.changes.clear();
+    this.deferred.clear();
     this.from = "";
     this.error = null;
     this.notice = null;
@@ -499,14 +589,14 @@ export function indexedDbDrafts(name = draftDatabaseName, factory: IDBFactory | 
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error("Browser draft storage failed."));
   });
-  const put = (store: IDBObjectStore, changes: [string, SavedDraft | null][]) => {
+  const put = (store: IDBObjectStore, changes: [string, SavedDraft | SaveStamp | null][]) => {
     for (const [key, value] of changes) value ? store.put(value, key) : store.delete(key);
   };
   const committed = (tx: IDBTransaction) => new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error ?? new Error("Browser draft storage failed."));
   });
-  const write = (into: IDBDatabase, changes: [string, SavedDraft | null][]) => {
+  const write = (into: IDBDatabase, changes: [string, SavedDraft | SaveStamp | null][]) => {
     const tx = into.transaction("drafts", "readwrite");
     put(tx.objectStore("drafts"), changes);
     const done = committed(tx);
@@ -533,22 +623,27 @@ export function indexedDbDrafts(name = draftDatabaseName, factory: IDBFactory | 
         try { return write(connection.current, changes); } catch (error) { return Promise.reject(error); }
       return connection.open().then((into) => write(into, changes));
     },
-    async update(keys, decide) {
-      const tx = (await connection.open()).transaction("drafts", "readwrite");
-      const store = tx.objectStore("drafts"), done = committed(tx);
-      // Still active when the reads resolve: the decision and its writes join the same transaction.
-      try { put(store, decide(await Promise.all(keys.map((key) => request(store.get(key))))) ?? []); }
-      catch (error) { tx.abort(); throw error; }
-      await done;
+    // Synchronous when open, as `write`: the transaction is queued before this returns.
+    update(keys, decide) {
+      const run = async (into: IDBDatabase) => {
+        const tx = into.transaction("drafts", "readwrite");
+        const store = tx.objectStore("drafts"), done = committed(tx);
+        // Still active when the reads resolve: the decision and its writes join the same transaction.
+        try { put(store, decide(await Promise.all(keys.map((key) => request(store.get(key))))) ?? []); }
+        catch (error) { tx.abort(); throw error; }
+        await done;
+      };
+      return connection.current ? run(connection.current) : connection.open().then(run);
     },
   };
 }
 
 /** A DraftDatabase in memory, for tests. */
 export function memoryDrafts(): DraftDatabase & { map: Map<string, SavedDraft> } {
+  /** Drafts and their change records (a save's is a SaveStamp, typed as a draft here for the tests' reads). */
   const map = new Map<string, SavedDraft>();
-  const apply = (changes: [string, SavedDraft | null][]) => {
-    for (const [key, value] of changes) value ? map.set(key, structuredClone(value)) : map.delete(key);
+  const apply = (changes: [string, SavedDraft | SaveStamp | null][]) => {
+    for (const [key, value] of changes) value ? map.set(key, structuredClone(value) as SavedDraft) : map.delete(key);
   };
   return {
     map,
