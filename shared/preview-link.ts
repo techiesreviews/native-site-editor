@@ -7,7 +7,7 @@
 // refused before any relay instance wakes. The room key travels after `#`, so no
 // server sees it. The preview Worker (worker/preview-host.ts) serves the page that
 // opens the room; Lex's tab (src/preview-serve.ts) answers each file the site asks
-// for from the editor's copy, unsaved changes included, and says when one changed.
+// for from the site as last saved, and says when it saved again.
 
 /** The token: nonce (32 hex), end in seconds (8 hex), tag (32 hex). */
 export const PREVIEW_TOKEN = /^[a-f\d]{72}$/;
@@ -74,10 +74,13 @@ const notFound = (has: (file: string) => boolean): PreviewAnswer => has("404.htm
 export type VisitorMessage = { t: "hi" } | { t: "get"; path: string; host: string; me: string };
 /**
  * Lex's tab to visitors. `hello`: this serving tab's id, the page to start on and the site's version, for a visitor that
- * said `hi`. `file`: the answer for `path` at `version`, its bytes in base64, for the visitors who asked (`to`); others
- * drop it. `changed`: some file answered before changed (a new version): visitors forget what they hold and draw again.
+ * said `hi` (or unasked, when the tab comes into a room with visitors in). `file`: the answer for `path` at `version`,
+ * its bytes in base64, for the visitors who asked (`to`); others drop it. `changed`: some file answered before changed,
+ * or the tab took up another save (a new version): visitors forget what they hold and draw again. `hello` and `changed`
+ * name the save the tab serves (`commit`) and when the tab took it up (`saved`, ms since 1970), so every visitor follows
+ * the same tab, the one with the newest save (src/preview-visitor.ts).
  */
 export type HostMessage =
-  | { t: "hello"; host: string; version: string; start: string }
+  | { t: "hello"; host: string; version: string; start: string; saved: number; commit: string }
   | { t: "file"; version: string; path: string; to: string[]; status: number; type?: string; body?: string; location?: string }
-  | { t: "changed"; version: string };
+  | { t: "changed"; version: string; saved: number; commit: string };

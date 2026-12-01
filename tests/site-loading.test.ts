@@ -370,3 +370,31 @@ test("Download site takes a deleted file as gone, a moved or uploaded one by its
   assert.equal(await files?.blob("logo.svg"), moved);
   assert.equal(await files?.blob("style.css"), shaOf("style.css"));
 });
+
+test("a preview link's files are the last saved version: drafts, deletions and uploads not saved yet are left out", async (t: TestContext) => {
+  const draft = (path: string, fields: Partial<SavedDraft>): SavedDraft => ({ ...SCOPE, version: 1, path, baseSha: shaOf(path), original: "", content: "", updatedAt: 0, ...fields });
+  draftStore().save(draft("index.html", { content: "<h1>Not saved yet</h1>" }));
+  draftStore().save(draft("about.html", { deleted: true }));
+  draftStore().save(draft("logo.svg", { baseSha: null, opaque: true, sourceSha: "c".repeat(40) }));
+  t.after(() => { for (const path of ["index.html", "about.html", "logo.svg"]) draftStore().remove(SCOPE, path); });
+  const { loading, runtime, appStore, workspaceSession, snapshot, setScope } = setup();
+  assert.equal(await loading.nativeSavedFiles(), undefined, "nothing without an open site");
+  await loading.activateNativeSite(REPO, snapshot, workspaceSession.begin());
+  setScope(SCOPE);
+  const files = await loading.nativeSavedFiles();
+  assert.deepEqual(files?.paths, runtime.base.files);
+  assert.equal(files?.paths.includes("logo.svg"), false, "an upload not saved is not there");
+  assert.equal(files?.held("index.html"), TEXTS["index.html"], "the branch's text, not the draft");
+  assert.equal(await files?.blob("about.html"), shaOf("about.html"), "a deletion not saved still serves the file");
+  assert.equal(await files?.blob("logo.svg"), undefined);
+  // When this tab took up the version it serves: kept while the commit stays, new once another commit is shown.
+  const first = loading.savedHead();
+  assert.equal(first?.commit, SHA);
+  appStore.snapshot.value = { ...snapshot };
+  assert.equal(loading.savedHead(), first, "the same commit again keeps its time");
+  await new Promise(resolve => setTimeout(resolve, 2));
+  appStore.snapshot.value = { ...snapshot, commit: "e".repeat(40) };
+  const next = loading.savedHead();
+  assert.equal(next?.commit, "e".repeat(40));
+  assert.ok(next!.at > first!.at, "a new commit is taken up later");
+});

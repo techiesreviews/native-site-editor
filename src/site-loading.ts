@@ -23,6 +23,7 @@ import type { createNativeSiteRuntime } from "./native-site-runtime";
 import { readStyleFiles } from "./native-style-files";
 import { fetchWithReadRetry } from "./read-retry";
 import { readFileText, readFileTexts, type RepositoryApi, type RepositoryIndex } from "./repository-loading";
+import type { SavedHead } from "./preview-serve";
 import type { SiteFiles } from "./site-download";
 import { sweepUploads, uploadBytes, uploadDataUrl } from "./uploads";
 import type { SessionStamp, WorkspaceSession } from "./workspace-session";
@@ -379,6 +380,31 @@ export function createSiteLoading(ports: SiteLoadingPorts) {
     };
   }
 
+  // The site as last saved, for a preview link (src/preview-serve.ts): the
+  // files of the commit this tab holds, without any draft, so every visitor
+  // sees the same page whatever Lex is typing. Undefined when no native site is open.
+  async function nativeSavedFiles(): Promise<SiteFiles | undefined> {
+    const repo = ports.appStore.repository.value;
+    if (!repo || !ports.draftScope() || !ports.nativeModeActive()) return undefined;
+    return {
+      repository: repo.full_name,
+      paths: ports.runtime.base.files,
+      held: (path) => ports.runtime.base.sources.get(path),
+      blob: async (path) => (await ports.findEntry(path))?.sha,
+      readTexts: (shas) => readFiles(repo.full_name, shas),
+      readBytes: async (sha) => new Uint8Array(await (await readBlob(repo.full_name, sha)).arrayBuffer()),
+    };
+  }
+
+  // When this tab took up the commit it holds, stamped as the commit changes
+  // (not when first asked: two tabs asked later would tie), so visitors of a
+  // preview link served from several tabs follow the one with the newest save.
+  let head: SavedHead | undefined;
+  ports.appStore.snapshot.subscribe((snapshot) => {
+    if (snapshot?.commit !== head?.commit) head = snapshot ? { commit: snapshot.commit, at: Date.now() } : undefined;
+  });
+  const savedHead = (): SavedHead | undefined => (ports.nativeModeActive() ? head : undefined);
+
   // A repository with `index.html` at its root is a native site: its files
   // are listed, what the page on show (`openPath`, else the home page) needs
   // is read from the current snapshot, and the native preview activates; the
@@ -571,6 +597,6 @@ export function createSiteLoading(ports: SiteLoadingPorts) {
   return {
     readFile, readFiles, readBlob, readNativeTexts, noteNativeUnreadable, nativePreviewUnreadable, showNativeWarnings, updateCurrentPageLabel,
     loadNativeShownFiles, loadNativeStyleFiles, nativeRouteShownSources, loadNativeAssets, forgetDraftedAssets, loadNativeComponentStyles,
-    listRepositoryFiles, nativeSiteFiles, activateNativeSite,
+    listRepositoryFiles, nativeSiteFiles, nativeSavedFiles, savedHead, activateNativeSite,
   };
 }
