@@ -468,7 +468,7 @@ export class DraftStore {
   }
   /**
    * Writes pending changes now (the page is hidden or leaving); resolves once the last write it started
-   * committed or failed.
+   * committed or failed (or the one already running, when it starts none).
    * `leaving`: the page is going and gets no answers, so a checked write (`writeNewest`) would never commit.
    * This tab's changes go without the check then, even over another tab's newer change, with those of a
    * checked write still waiting for its answer (written twice if that write commits too). A change a failed

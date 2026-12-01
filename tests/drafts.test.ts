@@ -1420,6 +1420,7 @@ test("a leaving page's last change is stored even over another tab's newer one (
   store.save({ ...draft, content: "this tab" });
   await leave();
   assert.equal((draftRows(fake).get(key) as SavedDraft | undefined)?.content, "this tab");
+  assert.ok((fake.stores.get("drafts")!.get(discardRecordKey(key)) as { savedAt: number }).savedAt < later);
 });
 test("a failed older write of a file does not hold back the newer one still waiting when the page leaves", async (t) => {
   const { fake, store, settle } = await leavingStore(t);
@@ -1435,21 +1436,29 @@ test("a failed older write of a file does not hold back the newer one still wait
   assert.equal((draftRows(fake).get(draftKey(draft, draft.path)) as SavedDraft | undefined)?.content, "newer");
 });
 test("leaving the page flushes without the newest check; hiding it flushes with it", (t) => {
-  const listeners = new Map<string, () => void>();
-  const target = { addEventListener: (name: string, listener: () => void) => { listeners.set(name, listener); } };
-  const page = { ...target, visibilityState: "visible" };
+  const listeners = new Map<string, EventListenerOrEventListenerObject>();
+  const listen = (name: string, listener: EventListenerOrEventListenerObject | null) => { if (listener) listeners.set(name, listener); };
+  const fire = (name: string) => {
+    const listener = listeners.get(name)!, event = new Event(name);
+    if (typeof listener === "function") listener(event); else listener.handleEvent(event);
+  };
+  // Only the parts of the page that draftStore() uses: no IndexedDB or BroadcastChannel, so it keeps drafts in memory.
+  const target = { addEventListener: listen } satisfies Pick<Window, "addEventListener">;
+  let visibility: DocumentVisibilityState = "visible";
+  const page = { addEventListener: listen, get visibilityState() { return visibility; } } satisfies Pick<Document, "addEventListener" | "visibilityState">;
   for (const [name, value] of Object.entries({ window: target, document: page, indexedDB: undefined, BroadcastChannel: undefined })) {
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
     Object.defineProperty(globalThis, name, { configurable: true, value });
     t.after(() => { if (descriptor) Object.defineProperty(globalThis, name, descriptor); else Reflect.deleteProperty(globalThis, name); });
   }
+  // draftStore() keeps this instance, with the recording flush, for the rest of the file: no other test here calls it.
   const store = draftStore(), calls: (boolean | undefined)[][] = [];
   store.flush = (...args: [boolean?]) => { calls.push(args); return Promise.resolve(); };
-  listeners.get("pagehide")!();
-  listeners.get("beforeunload")!();
-  listeners.get("visibilitychange")!();
-  page.visibilityState = "hidden";
-  listeners.get("visibilitychange")!();
+  fire("pagehide");
+  fire("beforeunload");
+  fire("visibilitychange");
+  visibility = "hidden";
+  fire("visibilitychange");
   assert.deepEqual(calls, [[true], [true], []]);
 });
 test("when a leaving page's write fails, each change is tried again without waiting for answers", async (t) => {
