@@ -89,11 +89,33 @@ test("Replace's site picture names the render it was chosen on, and is not sent 
 
 test("a crop names the newest render it proved the picture unchanged on, taken before that check, and is not sent once the session ended", async () => {
   // The popup opened on render 4; renders 5 and 6 came while it was open. The crop is kept when the guest selects
-  // something else (closing the popup is how it is kept), so only the session's end lets it go.
+  // something else, or Lex moves to another page and so clears the selection (closing the popup is how it is kept),
+  // so only the session's end lets it go.
   const lets: Record<Disturbance, boolean> = { render: false, cancel: false, close: true, page: false, selection: false };
   for (const [disturbance, letsGo] of Object.entries(lets) as [Disturbance, boolean][]) {
     assert.equal(await raceEach(disturbance, letsGo, f => f.pictures.crop(target, { seen: 4, tag }, square, true), 6), 2, disturbance);
   }
+});
+
+test("the image popup opens on the render noted before Lex's page was read, and not at all once the picture is let go meanwhile", async () => {
+  for (const disturbance of Object.keys(disturbances) as Disturbance[]) {
+    const letsGo = ["close", "page", "selection"].includes(disturbance);
+    const points = await forEachAwait(race => {
+      const f = fixture(race);
+      const files = { "index.html": `<main>${tag}</main>` };
+      const read = race.port("read", async () => files);
+      const tagIn = race.port("tag", async (from: typeof files) => from["index.html"].includes(tag) ? tag : undefined);
+      return { f, done: f.pictures.opening(target, read, tagIn) };
+    }, run => { disturbances[disturbance](run.f); }, async run => {
+      const opened = await run.done;
+      if (letsGo) assert.equal(opened, undefined, `${disturbance}: the popup does not open`);
+      else assert.deepEqual(opened && [opened.seen, opened.tag], [4, tag], `${disturbance}: it opens on the render noted first`);
+    });
+    assert.equal(points, 2, disturbance);
+  }
+  const bare = fixture();
+  assert.equal(await bare.pictures.opening(target, async () => ({ "index.html": "<main></main>" }), async () => undefined), undefined, "no picture there");
+  assert.equal(await bare.pictures.opening(target, async () => undefined, async () => tag), undefined, "no page read");
 });
 
 test("a crop on the render its popup opened on is sent at once; one whose picture changed since names that render, for Lex's tab to refuse", async () => {

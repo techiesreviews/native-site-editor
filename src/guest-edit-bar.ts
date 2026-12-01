@@ -13,7 +13,7 @@ import type { ImagePopupHost } from "./page-builder/image-popup";
 import type { MediaPickerHost } from "./page-builder/media-picker";
 import { createGuestAsks } from "./guest-asks";
 import { GUEST_NOT_KEPT, GUEST_OTHER_PAGE, type GuestChange } from "./guest-changes";
-import { createGuestPictureChanges } from "./guest-picture-changes";
+import { createGuestPictureChanges, type GuestTarget as Target } from "./guest-picture-changes";
 import { blobOfDataUrl } from "./data-url-blob";
 import { nativeKindLabel } from "./native-structure";
 import { TEXT_LINE_TAGS } from "./page-builder/rules/text-level";
@@ -21,7 +21,6 @@ import { createGuestTextEdits } from "./guest-text-edits";
 import { GUEST_PICTURES_MAX, type GuestMessage, type HostMessage } from "./live-session";
 
 type FrameLink = ReturnType<typeof createPreviewLink>;
-type Target = { path: string; node: number[] };
 interface Selected extends Target { tag: string; link: string | undefined; rect: SelectionRect }
 
 /** The picker lists the site's pictures as Lex's Replace does; a guest may add photos only, as a drawing (SVG) can
@@ -253,11 +252,9 @@ export function createGuestEditBar(options: GuestEditBarOptions) {
     refused = undefined;
     render();
     try {
-      // The render is noted before the sources are asked for, so they are never older than the render the crop names.
-      const opened = selectedSeen;
-      const [{ openImagePopup }, files] = await Promise.all([import("./page-builder/image-popup"), sources()]);
-      const openedTag = await pictureTagAt(files, target);
-      if (!files || !openedTag || !still(target)) return;
+      const [{ openImagePopup }, opened] = await Promise.all([import("./page-builder/image-popup"), pictures.opening(target, sources, pictureTagAt)]);
+      if (!opened || !still(target)) return;
+      const { files } = opened;
       // The crop is made on the picture as the popup opened on it, and names the render it may (pictures.crop).
       const live = () => still(target);
       // Only what the popup reads and calls on a guest's page (no files, no history, no saving).
@@ -275,7 +272,7 @@ export function createGuestEditBar(options: GuestEditBarOptions) {
         },
         guest: {
           write: (edit, recrop) => {
-            void pictures.crop(target, { seen: opened, tag: openedTag }, edit, recrop).then((reason) => answered(target, reason));
+            void pictures.crop(target, opened, edit, recrop).then((reason) => answered(target, reason));
           },
           replace: (place) => { void replace(target, place); },
         },
