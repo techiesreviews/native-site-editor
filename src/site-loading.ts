@@ -390,7 +390,8 @@ export function createSiteLoading(ports: SiteLoadingPorts) {
       repository: repo.full_name,
       paths: ports.runtime.base.files,
       held: (path) => ports.runtime.base.sources.get(path),
-      blob: async (path) => (await ports.findEntry(path))?.sha,
+      // A file saved here whose snapshot has not come yet: the blob the save wrote, as its texts are held already.
+      blob: async (path) => ports.runtime.base.savedBlob(path) ?? (await ports.findEntry(path))?.sha,
       readTexts: (shas) => readFiles(repo.full_name, shas),
       readBytes: async (sha) => new Uint8Array(await (await readBlob(repo.full_name, sha)).arrayBuffer()),
     };
@@ -405,6 +406,7 @@ export function createSiteLoading(ports: SiteLoadingPorts) {
   let head: SavedHead | undefined;
   ports.appStore.snapshot.subscribe((snapshot) => {
     if (snapshot?.commit === head?.commit) return;
+    if (snapshot) ports.runtime.base.caughtUp(snapshot.commit);
     const adopted = ports.runtime.base.saved;
     head = !snapshot ? undefined : adopted?.commit === snapshot.commit ? adopted : { commit: snapshot.commit, at: Date.now() };
   });

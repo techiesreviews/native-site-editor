@@ -142,6 +142,8 @@ export function createPreviewVisitor(ports: PreviewVisitorPorts) {
         serving = undefined;
         if (hosts.size) choose(); else lost = true;
       } else if (!serving && hosts.size) choose();
+      // Every tab heard from left while the first page waited: nothing to draw from, so the wait ends until a hello.
+      if (!hosts.size) stopWaiting();
       if (lost && [...members.values()].includes("editor")) { lost = false; ports.send({ t: "hi" }); }
     },
     /** In the room, or back after a dropped socket: every tab is asked again, and each answers with where it stands. */

@@ -425,3 +425,22 @@ test("a save is the preview link's version as soon as its texts are taken up, be
   appStore.snapshot.value = { ...snapshot, commit: "a".repeat(40) };
   assert.equal(loading.savedHead()?.commit, "a".repeat(40));
 });
+
+test("an image saved is served as the save wrote it before the snapshot after it comes, then as the snapshot lists it", async () => {
+  const { loading, runtime, appStore, workspaceSession, snapshot, setScope } = setup(Object.keys(TEXTS));
+  await loading.activateNativeSite(REPO, snapshot, workspaceSession.begin());
+  setScope(SCOPE);
+  const image = (path: string): SavedDraft => ({ ...SCOPE, version: 1, path, baseSha: shaOf(path), original: "", content: "", opaque: true, updatedAt: 0 });
+  // Two saves before any snapshot: a new image, then a replaced one; each blob is the one its save wrote.
+  const first = "f".repeat(40), second = "e".repeat(40);
+  runtime.adoptSaved(SCOPE, { commit: first, branch: "main", url: "", files: [{ path: "img/new.png", sha: "b".repeat(40) }], unchanged: false }, [image("img/new.png")]);
+  runtime.adoptSaved(SCOPE, { commit: second, branch: "main", url: "", files: [{ path: "font.woff2", sha: "d".repeat(40) }], unchanged: false }, [image("font.woff2")]);
+  const files = await loading.nativeSavedFiles();
+  assert.deepEqual([await files?.blob("img/new.png"), await files?.blob("font.woff2")], ["b".repeat(40), "d".repeat(40)]);
+  // The first save's snapshot comes: the second's file is still the save's own.
+  appStore.snapshot.value = { ...snapshot, commit: first };
+  assert.equal(await files?.blob("font.woff2"), "d".repeat(40));
+  // A commit from outside: the snapshot lists every file again.
+  appStore.snapshot.value = { ...snapshot, commit: "a".repeat(40) };
+  assert.equal(await files?.blob("font.woff2"), shaOf("font.woff2"));
+});
