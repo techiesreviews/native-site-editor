@@ -7,7 +7,8 @@
 // its tab later, in the order that tab made them. When the run ends, storage works again and every write and
 // announcement is delivered: then every open tab, and the database itself, must show for each file the newest
 // change made in any tab (Lex's pick: the newest change wins and the other tab updates). A newer draft lost, or a
-// discarded draft back, fails the run.
+// discarded draft back, fails the run. This checks the saved drafts each tab holds; an open editor follows other
+// tabs through its live room (src/live-text.ts), which tests/live-text-converge.test.ts covers.
 //
 // `DRAFT_SEED=<seed> npx tsx --test tests/drafts-converge.test.ts` plays only that one, its steps in the message;
 // `DRAFT_SEEDS` and `DRAFT_STEPS` play more or longer runs.

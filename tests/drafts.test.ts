@@ -1261,6 +1261,16 @@ test("a normal start deletes discard records over 30 days old with no draft besi
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(discardKeys(kept).length, 1);
   assert.equal(recovering.get(draft, "old.md"), undefined);
+  // Nor when the recovery code could not be fetched: the copy is still in localStorage.
+  const failed = memoryDrafts(), left = storage();
+  await failed.write(discarded("old.md", now - 31 * day));
+  left.setItem(draftKey(draft, "old.md"), JSON.stringify({ ...draft, path: "old.md", updatedAt: now - 32 * day }));
+  await new DraftStore(left, failed).load("lex", () => Promise.reject(new Error("offline")));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(discardKeys(failed).length, 1);
+  const later = new DraftStore(left, failed);
+  await later.load("lex", loadRecovery);
+  assert.equal(later.get(draft, "old.md"), undefined);
 });
 test("a write the database refuses sets the error, the rest still commit, and the next write retries it", async () => {
   const db = memoryDrafts();
