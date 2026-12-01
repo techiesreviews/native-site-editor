@@ -43,11 +43,13 @@ test("socket edits apply once; duplicate requestId and status return the receipt
       opened.onsuccess = () => resolve(opened.result); opened.onerror = () => reject(opened.error);
     });
     try {
-      const read = (name: string) => new Promise<unknown[]>((resolve, reject) => {
-        const request = db.transaction(name).objectStore(name).getAll();
+      const read = (name: string, range?: IDBKeyRange) => new Promise<unknown[]>((resolve, reject) => {
+        const request = db.transaction(name).objectStore(name).getAll(range);
         request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
       });
-      return { drafts: await read("drafts"), receipts: await read("receipts") };
+      // Only the drafts: each one's change record is stored beside it under the discard prefix.
+      const drafts = IDBKeyRange.bound("astro-site-editor:draft:v1:", "astro-site-editor:draft:v1:\uffff");
+      return { drafts: await read("drafts", drafts), receipts: await read("receipts") };
     } finally { db.close(); }
   });
   try {
