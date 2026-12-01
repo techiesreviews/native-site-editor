@@ -5,6 +5,7 @@ import { createGuestEdits, guestBoldPlan, guestHeadingPlan, guestLinkPlan, guest
 import { GUEST_NOT_KEPT } from "../src/guest-changes";
 import type { Outcome, PlanResult, Reads, Stamp } from "../src/guarded-edit";
 import { startTags } from "../shared/html-source";
+import { forEachAwait } from "./support/await-race";
 
 const page = `<!doctype html><html><body><main><a class="btn" href="/menu.html">Menu</a><img src="images/bread.jpg" alt=""></main></body></html>`;
 const reads = (files: Record<string, string>): Reads => ({ source: path => files[path], exists: path => path in files } as Reads);
@@ -161,6 +162,41 @@ test("a guest's picture change is refused, writing nothing, when the picture the
   const kept = fake({}, elsewhere);
   assert.equal(await kept.edits.change({ kind: "picture", ...at, file: "images/cake.png" }, page), true, "a change elsewhere on the page keeps it");
   assert.deepEqual(kept.proofs, [{ stamp, source: elsewhere }]);
+});
+
+test("a guest's picture, crop or upload is written only on the load and page it was checked on, though Lex edits while it waits", async () => {
+  const at = { path: "index.html", node: [0, 1, 0, 1] };
+  const changes = [
+    { kind: "picture" as const, ...at, file: "images/cake.png" },
+    { kind: "crop" as const, ...at, edit: square, recrop: false },
+    { kind: "upload" as const, ...at, file: new File(["x"], "a.png", { type: "image/png" }) },
+  ];
+  for (const change of changes) {
+    const points = await forEachAwait(race => {
+      // Lex's load: each edit of his makes a new one, and a stamp taken before it no longer holds.
+      const lex = { load: 0, page, placed: [] as unknown[] };
+      const taken = (): Stamp => { const load = lex.load; return { holds: () => lex.load === load, changed: () => undefined }; };
+      const { edits } = fake({
+        edits: { run: async () => ({ ok: true, status: "applied" }), stamp: taken },
+        source: path => path === "index.html" ? lex.page : undefined,
+        // The image popup's write (src/page-builder/image-popups.ts) loads, then writes only while the proof holds.
+        image: race.port("image", async (_target, apply, proof) => {
+          await null;
+          if (!proof.stamp.holds() || proof.source !== lex.page) return false;
+          lex.placed.push(apply);
+          return true;
+        }),
+      });
+      return { lex, done: edits.change(change, page) };
+    }, run => {
+      run.lex.load++;
+      run.lex.page = page.replace("<main>", "<main><p>Lex's new line</p>");
+    }, async run => {
+      assert.equal(await run.done, GUEST_NOT_KEPT, `${change.kind}: the guest is told to try again`);
+      assert.deepEqual(run.lex.placed, [], `${change.kind}: nothing is written on Lex's newer page`);
+    });
+    assert.equal(points, 1, change.kind);
+  }
 });
 
 test("why Lex's tab could not place a guest's picture is the guest's answer, a plain refusal the usual one", async () => {
