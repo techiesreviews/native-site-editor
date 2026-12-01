@@ -3,7 +3,8 @@
 // for, his tab answers), so each takes its proof first: the render it was made on, taken before the first wait,
 // and, after every wait, whether it may still be sent (the session open, the same picture selected on the page Lex
 // shows). A change never names a render newer than the one it was made on, so Lex's tab can refuse it when the
-// picture has moved since (src/guest-edits.ts). The bar reads Lex's page; nothing here reads a page's source.
+// picture has moved since (src/guest-edits.ts). The bar reads Lex's page (`opening` calls the reads the bar passes it); nothing here reads a page's
+// source.
 import { GUEST_OTHER_PAGE, GUEST_UPLOAD_BYTES, guestPhoto, type GuestChange } from "./guest-changes";
 import type { GuestMessage } from "./live-session";
 

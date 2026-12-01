@@ -19,7 +19,8 @@ const root = new URL("../", import.meta.url);
  * or letting one go, a fix's write, Page settings, Edit component mode, a selection, and a row's state. In a synced
  * session guest's modules (sweep 2026-12-01 item 2), also a change sent to Lex's tab (the bar's `write` helper, its
  * port, the asks' `change`) and Lex's tab's picture write (`ports.image`). src/guest-edits.ts waits only inside that
- * picture write today, so the check asks it for nothing; its race test is in tests/guest-edits.test.ts. */
+ * picture write today, so the check asks it for nothing; tests/guest-edits.test.ts race-tests the proof it
+ * passes. */
 const writes: readonly { files: RegExp; call: RegExp; text: RegExp }[] = [
   { files: /^src\//, call: /(?:^|\.)edits\.(?:run|now)$/, text: /\bedits\b/ },
   { files: /^src\//, call: /(?:^|\.)(?:draftStore|drafts|store)\.(?:save|remove)$/, text: /\b(?:store|draftStore|drafts)\b/ },
