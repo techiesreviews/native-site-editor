@@ -298,8 +298,9 @@ export function createNativeSiteRuntime(ports: NativeSiteRuntimePorts) {
         }
         return undefined;
       },
-      /** A snapshot at `commit` came: the saves up to it are in it now; a commit not saved here (from outside) holds
-       * them all or replaces them, so none is kept. */
+      /** A snapshot at `commit` came: the saves up to it are in it now. A commit not saved here (from outside) is taken
+       * as newer than them all, so none is kept; a slow snapshot of an older outside commit that lands after a save
+       * leaves that save's files to the next snapshot, one redraw later. */
       caughtUp(commit: string) {
         const index = nativeBaseBlobs.findIndex((save) => save.commit === commit);
         nativeBaseBlobs = index < 0 ? [] : nativeBaseBlobs.slice(index + 1);

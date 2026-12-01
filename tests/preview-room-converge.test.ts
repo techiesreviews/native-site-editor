@@ -382,6 +382,26 @@ test("a visitor opening the link while a tab of Lex's never says hello draws fro
   assert.deepEqual(left, [], "the wait was let go");
 });
 
+test("a visitor whose only answering tab leaves while it waits stops waiting, and still waits for every tab once another answers (TOOLS-510)", async () => {
+  let waits: (() => void)[] = [];
+  const draws: string[] = [];
+  const logic = createPreviewVisitor({ me: "e".repeat(16), send: () => undefined, shown: () => draws.length > 0, draw: (start) => { draws.push(start); },
+    later: (run) => { waits.push(run); return () => { waits = waits.filter((item) => item !== run); }; } });
+  const hello = (peer: string) => logic.heard({ t: "hello", host: peer, version: `${peer}:1`, start: "/", saved: 1, commit: "c1" }, { peer, access: "editor" });
+  logic.members(new Map([["tab-a", "editor"], ["tab-b", "editor"], ["tab-c", "editor"]]));
+  logic.joined();
+  hello("tab-a");
+  assert.equal(waits.length, 1);
+  // Tab a, the only one heard, leaves: nothing to draw from, so the wait goes.
+  logic.members(new Map([["tab-b", "editor"], ["tab-c", "editor"]]));
+  assert.deepEqual([waits.length, draws], [0, []]);
+  // Tab b answers while tab c is still unheard: a fresh wait, not a page drawn at once.
+  hello("tab-b");
+  assert.deepEqual([waits.length, draws], [1, []]);
+  hello("tab-c");
+  assert.deepEqual([waits.length, draws], [0, ["/"]]);
+});
+
 test("a visitor in before a second tab of Lex's opens hears of that tab, and follows it once it holds a newer save (TOOLS-510)", async () => {
   const old: Save = { commit: "c1", files: { "index.html": "<h1>Old</h1>" } };
   const fresh: Save = { commit: "c2", files: { "index.html": "<h1>Fresh</h1>" } };
