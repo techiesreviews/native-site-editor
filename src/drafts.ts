@@ -110,8 +110,13 @@ const changeRecord = (key: string, value: SavedDraft | null, at: number): [strin
  * change record: a change older than the stored one (another tab changed the draft after this one did) is
  * left out. Resolves, once committed, to the keys left out. Queued before it returns when the database is open.
  * `see` is told each stored change time it reads.
+ *
+ * `leaving`: the page is going (pagehide, beforeunload), and a transaction that still waits for a read's
+ * answer then never commits (the browser drops it with the page). The changes are written in one transaction
+ * committed at once instead, without the check: this tab's last changes are stored, even over a newer one.
  */
-export const writeNewest = (database: Pick<DraftDatabase, "update">, changes: DraftChange[], see?: (time: number) => void): Promise<string[]> => {
+export const writeNewest = (database: Pick<DraftDatabase, "update" | "write">, changes: DraftChange[], see?: (time: number) => void, leaving = false): Promise<string[]> => {
+  if (leaving) return database.write(changes.flatMap(([key, value, at]) => [[key, value], changeRecord(key, value, at)])).then(() => []);
   const stale: string[] = [];
   return database.update(changes.flatMap(([key]) => [key, changeKey(key)]), (records) => {
     stale.length = 0;
@@ -190,7 +195,7 @@ const guardDiscards = (database: DraftDatabase, prune: boolean): StoreDatabase =
     },
     // The draft with its discard record, as one transaction left them: no save or discard falls between the two.
     get: async (key) => kept(key, ...await database.pair(key, changeKey(key))),
-    write: (changes) => writeNewest(database, changes, see),
+    write: (changes, leaving) => writeNewest(database, changes, see, leaving),
     latest: () => latest,
   };
 };
@@ -239,11 +244,11 @@ export interface DraftDatabase {
 }
 /**
  * What a store writes through once loaded: the recovery, or its stand-in. `write` writes the newest
- * changes (`writeNewest`) and resolves to the keys another tab changed later; `save` is told each change
- * as it is queued.
+ * changes (`writeNewest`, `leaving` as there) and resolves to the keys another tab changed later; `save`
+ * is told each change as it is queued.
  */
 interface StoreDatabase extends Pick<DraftDatabase, "load" | "get"> {
-  write(changes: DraftChange[]): Promise<string[]>;
+  write(changes: DraftChange[], leaving?: boolean): Promise<string[]>;
   save?(key: string, value: SavedDraft | null, at: number): void;
   /** The latest change time read from the database (any draft, any tab): this tab's next change is no older. */
   latest(): number;
@@ -457,8 +462,11 @@ export class DraftStore {
     if (this.agentKeys.has(key)) { void this.flush(); return; }
     this.timer ??= setTimeout(() => void this.flush(), FLUSH_DELAY);
   }
-  /** Writes pending changes now (the page is hidden or leaving); resolves once they committed or failed. */
-  flush(): Promise<void> {
+  /**
+   * Writes pending changes now (the page is hidden or leaving); resolves once they committed or failed.
+   * `leaving`: the page is going, so they are written without the newest check (`writeNewest`).
+   */
+  flush(leaving = false): Promise<void> {
     clearTimeout(this.timer);
     this.timer = undefined;
     const db = this.db;
@@ -467,7 +475,7 @@ export class DraftStore {
     this.pending.clear();
     for (const [key] of batch) this.inFlight.set(key, (this.inFlight.get(key) ?? 0) + 1);
     // The transaction starts now, so a later read (another tab, a reload) sees it.
-    const written = db.write(batch);
+    const written = db.write(batch, leaving);
     const settled = this.settle(db, batch, written);
     this.writes.add(settled);
     void settled.finally(() => this.writes.delete(settled));
@@ -721,12 +729,12 @@ export function draftStore() {
       if (typeof indexedDB !== "undefined") database = indexedDbDrafts();
     } catch {}
     const store = (instance = new DraftStore(storage, database));
-    // Pending writes go before the page may be gone.
-    const flush = () => void store.flush();
-    window.addEventListener("pagehide", flush);
-    window.addEventListener("beforeunload", flush);
+    // Pending writes go before the page may be gone; a hidden page still gets answers, a leaving one does not.
+    const leave = () => void store.flush(true);
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("beforeunload", leave);
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") flush();
+      if (document.visibilityState === "hidden") void store.flush();
     });
     // Another tab's committed drafts are read again here.
     if (typeof BroadcastChannel !== "undefined") {

@@ -1,10 +1,11 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { DraftStore, discardChange, draftKey, indexedDbDrafts, memoryDrafts, type DraftDatabase, type SavedDraft } from "../src/drafts.ts";
 import { moveFile } from "../src/file-changes.ts";
 import { githubScope, holdsDraftScope } from "../src/workspace-session.ts";
 import { forEachAwait } from "./support/await-race.ts";
+import { draftRows, fakeIndexedDB } from "./support/fake-agent-indexeddb.ts";
 const loadRecovery = () => import("../src/drafts-recovery.ts");
 function storage() {
   const data = new Map<string, string>();
@@ -1354,4 +1355,31 @@ test("indexedDbDrafts upgrades v1 without recreating drafts or losing the manual
   await store.load("lex", loadRecovery);
   assert.deepEqual(store.get(draft, draft.path), draft);
   assert.deepEqual([...stores.keys()], ["drafts", "receipts", "workspaces", "conversations"]);
+});
+/** A draft store on a fake IndexedDB whose page can leave (`fake.state.pageGone`) before the database answers. */
+async function leavingStore(t: TestContext) {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "IDBKeyRange");
+  Object.defineProperty(globalThis, "IDBKeyRange", { configurable: true, value: { bound: (lower: string, upper: string) => ({ lower, upper }) } });
+  t.after(() => { if (descriptor) Object.defineProperty(globalThis, "IDBKeyRange", descriptor); else Reflect.deleteProperty(globalThis, "IDBKeyRange"); });
+  const fake = fakeIndexedDB(), store = new DraftStore(storage(), indexedDbDrafts("leaving-drafts", fake.factory));
+  await store.load("lex", loadRecovery);
+  /** The page leaves: the store flushes as on pagehide, and no answer from the database reaches it again. */
+  const leave = async () => { void store.flush(true); fake.state.pageGone = true; await new Promise((done) => setTimeout(done, 20)); };
+  return { fake, store, leave };
+}
+test("the last typing is stored when the page leaves before the database answers", async (t) => {
+  const { fake, store, leave } = await leavingStore(t);
+  store.save({ ...draft, content: "typed just before leaving" });
+  await leave();
+  assert.equal((draftRows(fake).get(draftKey(draft, draft.path)) as SavedDraft | undefined)?.content, "typed just before leaving");
+});
+test("a draft removed as the page leaves (a reload right after Publish) is gone when the page comes back", async (t) => {
+  const { fake, store, leave } = await leavingStore(t);
+  store.save(draft);
+  await store.flush();
+  assert.ok(draftRows(fake).has(draftKey(draft, draft.path)));
+  store.remove(draft, draft.path);
+  await leave();
+  assert.equal(draftRows(fake).has(draftKey(draft, draft.path)), false);
+  assert.ok(fake.stores.get("drafts")!.has(discardRecordKey(draftKey(draft, draft.path))));
 });
