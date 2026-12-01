@@ -1,4 +1,4 @@
-import { changedAt, draftKey, writeNewest, type DraftChange, type DraftDatabase, type DraftStore, type SavedDraft } from "./drafts";
+import { changedAt, draftKey, isSaveStamp, writeNewest, type DraftChange, type DraftDatabase, type DraftStore, type SavedDraft } from "./drafts";
 import { gitBlobSha } from "./uploads";
 
 /**
@@ -46,6 +46,8 @@ export interface DraftRecovery extends Omit<DraftDatabase, "pair" | "update" | "
    * removes every copy it tries to.
    */
   write(changes: DraftChange[]): Promise<string[]>;
+  /** The latest change time read from any change record (any draft, any tab): the store's next change is no older. */
+  latest(): number;
   /**
    * The draft at `key`, which this tab has not changed. `kept` is the
    * store's own copy: it is the answer once the database holds every legacy
@@ -67,8 +69,9 @@ export interface DraftRecovery extends Omit<DraftDatabase, "pair" | "update" | "
 const RECOVERY_INCOMPLETE = "Some drafts could not be recovered.";
 /**
  * Only the removal of the legacy bytes failed. The change itself committed (a removal puts its discard
- * record, a save puts its own change record in its place), and the copy left behind is no newer than that change, so it never comes
- * back as the draft. Nothing failed to save: this is the store's notice, never its error.
+ * record, a save puts its own change record in its place), and the copy left behind is no newer than
+ * that change, so it never comes back as the draft. Nothing failed to save: this is the store's notice,
+ * never its error.
  */
 const CLEANUP_FAILED = "Browser storage could not be updated. An old copy of a draft is still stored in this browser.";
 /** The fields of a plain text edit: a copy with any other (a deletion, a move, an upload, bytes) holds more than its text. */
@@ -97,8 +100,12 @@ export function recoverDrafts(
   const discardPrefix = discardKey(draftPrefix);
   /** Durable discard times keep retained legacy bytes from reviving a discarded draft. */
   const discards = new Map<string, number>();
+  /** The latest change time read from any change record. */
+  let latest = -Infinity;
+  const see = (time: number) => { if (time > latest) latest = time; };
   /** A discard record read from the database: the latest discard time known for its draft stays. */
   const learn = (key: string, record: unknown) => {
+    see(changedAt(key, record));
     const discard = validDraft(key, record);
     if (discard && discard.updatedAt > (discards.get(key) ?? -Infinity)) discards.set(key, discard.updatedAt);
     return discard;
@@ -174,7 +181,7 @@ export function recoverDrafts(
     let resolved = false as boolean | "repaired";
     await from.update([file, discardKey(file)], ([record, discard]) => {
       // A save's change record is no discard. A discard record it cannot read has no time, and nothing counts as made after it.
-      const saved = typeof discard === "object" && discard !== null && "savedAt" in discard;
+      const saved = isSaveStamp(discard);
       const discardedAt = discard === undefined || saved ? -Infinity : validDraft(file, discard)?.updatedAt;
       const after = (time: unknown) => typeof time === "number" && Number.isFinite(time) && typeof discardedAt === "number" && time > discardedAt;
       const current = validDraft(file, record);
@@ -283,6 +290,7 @@ export function recoverDrafts(
       if (!database) return;
       // Both as one transaction left them: no save or discard in another tab falls between the two reads.
       const [record, stored] = await database.pair(key, discardKey(key));
+      see(changedAt(key, stored));
       const discard = (active ? learn : validDraft)(key, stored);
       const draft = validDraft(key, record);
       return draft && discard && draft.updatedAt <= discard.updatedAt ? undefined : record;
@@ -298,7 +306,7 @@ export function recoverDrafts(
         } catch {}
       }
       // The transaction is queued when this returns (the database is open once the store has loaded).
-      const stale = database ? await writeNewest(database, changes) : [];
+      const stale = database ? await writeNewest(database, changes, see) : [];
       for (const key of stale) before.delete(key);
       let failed = false;
       for (const [key, raw] of before) try {
@@ -317,6 +325,7 @@ export function recoverDrafts(
       if (value) discards.delete(key);
       else if (active || retained(key)) discards.set(key, at);
     },
+    latest: () => latest,
     release() { released = true; },
   };
 }
