@@ -35,14 +35,14 @@ function siteFiles(held: Record<string, string>, blobs: Record<string, { sha: st
 /** A visitor's id in its asks. */
 const ME = "d".repeat(16);
 /** Serving over a fake room: what the host sent, decoded, and a way to send as a visitor or another member. */
-async function serving(site: () => SiteFiles | undefined | Promise<SiteFiles | undefined>, start = "/") {
+async function serving(site: () => SiteFiles | undefined | Promise<SiteFiles | undefined>, start = "/", saved?: ServePorts["saved"]) {
   let options!: LiveRoomOptions;
   let looking!: () => void;
   const sent: HostMessage[] = [];
   const reader = sessionWire<HostMessage>(() => undefined, (message) => sent.push(message), () => undefined);
   let closed = false;
   const ports: ServePorts = {
-    address: "/api/live/preview?token=x", key: {} as CryptoKey, files: async () => site(), start: () => start, closed: () => undefined,
+    address: "/api/live/preview?token=x", key: {} as CryptoKey, files: async () => site(), start: () => start, closed: () => undefined, saved,
     open: (given: LiveRoomOptions) => {
       options = given;
       return {
@@ -305,6 +305,43 @@ test("with two of Lex's tabs serving one link, a visitor's ask is answered once,
   assert.equal((answers[0].message as Extract<HostMessage, { t: "file" }>).version, chosen.message.version);
   first.close();
   second.close();
+});
+
+test("serving says which saved version it holds and when it took it up, and a newer one is told even when no file sent changed (TOOLS-510)", async () => {
+  let head = { commit: "1".repeat(40), at: 100 };
+  const room = await serving(() => siteFiles({ "index.html": "<h1>Fresh bread</h1>", "about.html": "<h1>About</h1>" }), "/", () => head);
+  room.options.onMembers?.(new Map([["c".repeat(32), "guest"]]));
+  await room.say({ t: "hi" });
+  const hello = room.sent.findLast((message): message is Extract<HostMessage, { t: "hello" }> => message.t === "hello")!;
+  assert.deepEqual([hello.commit, hello.saved], [head.commit, 100]);
+  // A save in another tab, folded in here, touched a page nobody asked for yet: visitors still hear of it, so each can
+  // follow the tab holding the newest save.
+  await room.get("/");
+  room.sent.length = 0;
+  head = { commit: "2".repeat(40), at: 200 };
+  await room.look();
+  const changed = room.sent.find((message): message is Extract<HostMessage, { t: "changed" }> => message.t === "changed");
+  assert.deepEqual([changed?.commit, changed?.saved], [head.commit, 200]);
+  assert.notEqual(changed?.version, hello.version);
+  // Nothing new: nothing told.
+  room.sent.length = 0;
+  await room.look();
+  assert.equal(room.sent.length, 0);
+  room.served.close();
+});
+
+test("a serving tab whose room key comes while visitors are in says hello unasked, so they know it is there (TOOLS-510)", async () => {
+  const room = await serving(() => siteFiles({ "index.html": "<h1>Fresh bread</h1>" }), "/", () => ({ commit: "1".repeat(40), at: 1 }));
+  room.options.onMembers?.(new Map([["c".repeat(32), "guest"]]));
+  room.options.onKey?.();
+  await until(() => room.sent.some((message) => message.t === "hello"), "the hello");
+  // Alone, nobody is told.
+  room.sent.length = 0;
+  room.options.onMembers?.(new Map());
+  room.options.onKey?.();
+  await settle();
+  assert.equal(room.sent.some((message) => message.t === "hello"), false);
+  room.served.close();
 });
 
 /** localStorage for the control's kept links. */

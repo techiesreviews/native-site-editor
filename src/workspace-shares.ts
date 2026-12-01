@@ -3,6 +3,7 @@
 // editor's boot; their control and menu items load on the menu's first open (src/shares-later.ts).
 import type { NativePreview } from "./components/native-preview";
 import type { SharesMenuPort } from "./components/repository-menu";
+import type { SavedHead } from "./preview-serve";
 import { createPreviewShare } from "./preview-share";
 import type { SiteFiles } from "./site-download";
 import type { SessionStamp, WorkspaceScope } from "./workspace-session";
@@ -27,8 +28,10 @@ export function createWorkspaceShares(editor: Parameters<typeof shareWorkspace>[
   preview: () => NativePreview | undefined;
   /** Whether this editor has a preview Worker (the session's `previewLinks`). */
   previewLinks: () => boolean;
-  /** The site as edited (src/site-loading.ts `nativeSiteFiles`). */
+  /** The site as last saved (src/site-loading.ts `nativeSavedFiles`), for preview link visitors. */
   files: () => Promise<SiteFiles | undefined>;
+  /** The save this tab holds and when it took it up (src/site-loading.ts `savedHead`). */
+  saved: () => SavedHead | undefined;
 }) {
   const shown = shareWorkspace(editor);
   let control: ReturnType<typeof import("./shares-later").createShareControl> | undefined;
@@ -46,6 +49,6 @@ export function createWorkspaceShares(editor: Parameters<typeof shareWorkspace>[
   };
   return {
     share,
-    preview: createPreviewShare({ workspace: () => shown.workspace(), enabled: editor.previewLinks, files: editor.files, start: () => editor.preview()?.shownRoute() ?? "/" }),
+    preview: createPreviewShare({ workspace: () => shown.workspace(), enabled: editor.previewLinks, files: editor.files, saved: editor.saved, start: () => editor.preview()?.shownRoute() ?? "/" }),
   };
 }

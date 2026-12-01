@@ -434,7 +434,7 @@ and styles, and the tests that import or name them. A screen is built from the p
 | Welcome | The editor's welcome screen layout and overrides, above the component layers. | `src/screens/welcome.css` | none yet |
 | Workspace | The editor's workspace screen layout and overrides, above the component layers. | `src/screens/workspace.css` | none yet |
 | Setup host | Login and setup: the welcome page (signed out it is the login page), Start your site, setup in the Inbox, the Setup wizard and a starting point that stopped part way. | `src/setup-host.ts` | `tests/setup-host.test.ts`, `tests/workspace-session-guard.test.ts` |
-| Site download | Download site: the repository's files as the editor has them, unsaved drafts included, zipped as they are. | `src/site-download.ts` | `tests/preview-share.test.ts`, `tests/site-download.test.ts` |
+| Site download | Download site: the repository's files as the editor has them, unsaved drafts included, zipped as they are. | `src/site-download.ts` | `tests/preview-room-converge.test.ts`, `tests/preview-share.test.ts`, `tests/site-download.test.ts` |
 | Site loading | Site loading: reading a native site's pages, templates, stylesheets, component styles and assets for the preview, its files for Download site, opening it (activateNativeSite), the top bar's page label, the file… | `src/site-loading.ts` | `tests/site-loading.test.ts` |
 | Style | The editor layers, then unlayered screen layout. | `src/style.css` | `tests/editor-css-layers.test.ts`, `tests/preview-menu.test.ts` |
 | Theme | Hands the theme's colours to what cannot read CSS variables (Monaco, the preview overlay) and keeps them in step. | `src/theme.ts` | none yet |

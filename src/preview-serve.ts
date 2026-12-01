@@ -1,10 +1,13 @@
 // Lex's tab serving a preview link (slice 35; CONTEXT.md "Preview link"): it holds
 // the link's live room open while the editor shows the site, and answers each file
 // a visitor's page asks for (src/preview-visit.ts) as a static host would, from the
-// editor's copy: unsaved changes included, nothing stored on the way. It looks at
-// the files it answered every moment a visitor is in; when one changed, visitors
-// are told and draw the page again. Loaded with the first preview hosted, never at
-// boot (src/preview-share.ts keeps the menu's state).
+// site as last saved (TOOLS-510: unsaved changes never show), nothing stored on the
+// way. It looks at the files it answered every moment a visitor is in; when one
+// changed, or the tab took up another save, visitors are told and draw the page
+// again. Several of Lex's tabs may serve one link: each names the save it holds and
+// when it took it up, and every visitor follows the newest (src/preview-visitor.ts).
+// Loaded with the first preview hosted, never at boot (src/preview-share.ts keeps
+// the menu's state).
 
 import type { LiveRoom, openLiveRoom } from "./live-room";
 import { randomId, sessionWire } from "./live-wire";
@@ -30,6 +33,9 @@ export function previewContentType(path: string) {
   return Object.hasOwn(TEXT_TYPES, extension) ? TEXT_TYPES[extension] : mimeType(name) ?? "application/octet-stream";
 }
 
+/** A save a tab serves: its commit, and when the tab took it up (ms since 1970). */
+export type SavedHead = { commit: string; at: number };
+
 /** How often the files visitors were sent are looked at again while someone is in. */
 const LOOK_MS = 600;
 /** How long a first visitor in waits for that look before its hello comes anyway, at a new version. */
@@ -39,8 +45,10 @@ export interface ServePorts {
   /** The room's address: `/api/live/preview?token&repo&host`. */
   address: string;
   key: CryptoKey;
-  /** The site as edited now (src/site-loading.ts `nativeSiteFiles`), or none while no site is open. */
+  /** The site as last saved (src/site-loading.ts `nativeSavedFiles`), or none while no site is open. */
   files(): Promise<SiteFiles | undefined>;
+  /** The save `files` holds and when this tab took it up (src/site-loading.ts `savedHead`), or none while no site is open. */
+  saved?(): SavedHead | undefined;
   /** The page on show in the editor: where a new visitor starts. */
   start(): string;
   /** The room ended by itself: refused (its HTTP status: 410 turned off or ended, 403 someone else's), or closed. */
@@ -137,11 +145,16 @@ export async function servePreview(ports: ServePorts) {
   // The look at the files under way (`looks` counts them, so one given up on cannot clear a later one), and the wait a
   // first visitor in has before being said hello to.
   let looking: Promise<void> | undefined, entering: Promise<void> | undefined, looks = 0;
-  const hello = () => { if (!closed) wire.send({ t: "hello", host: me, version, start: ports.start() } satisfies HostMessage); };
+  // The save visitors were told this tab serves: another one taken up makes a new version.
+  let told = ports.saved?.();
+  const head = () => ({ saved: told?.at ?? 0, commit: told?.commit ?? "" });
+  const hello = () => { if (!closed) wire.send({ t: "hello", host: me, version, start: ports.start(), ...head() } satisfies HostMessage); };
+  /** Hello to visitors in, once the look a first visitor in waits for is done. */
+  const greet = () => { if (entering) void entering.then(hello); else hello(); };
 
   const wire = sessionWire<VisitorMessage>(() => room, (message, from) => {
     if (from.access !== "guest" || closed) return;
-    if (message.t === "hi") { if (entering) void entering.then(hello); else hello(); }
+    if (message.t === "hi") greet();
     // Only asks for this tab (another tab of Lex's may serve the same link), from a visitor that names itself.
     else if (message.t === "get" && message.host === me && typeof message.me === "string" && /^[a-f\d]{8,32}$/.test(message.me) &&
       typeof message.path === "string" && message.path.length <= 2048) answer(message.path, message.me);
@@ -164,15 +177,21 @@ export async function servePreview(ports: ServePorts) {
       wire.send({ t: "file", version: at, path, to: [...askers], ...found?.answer ?? { status: 502 } } satisfies HostMessage);
     })();
   }
-  /** A new version: what was answered is forgotten, and visitors are told to draw again. */
+  /** A new version: what was answered is forgotten, and visitors are told to draw again, and which save it is. */
   function renew() {
     version = `${me}:${++count}`;
     answered.clear();
-    wire.send({ t: "changed", version } satisfies HostMessage);
+    told = ports.saved?.();
+    wire.send({ t: "changed", version, ...head() } satisfies HostMessage);
   }
-  /** Any file answered changed: a new version, and visitors draw again. One look at a time; a second ask shares it. */
+  /** Another save taken up, or any file answered changed: a new version, and visitors draw again. One look at a time; a
+   * second ask shares it. */
   function lookAgain(): Promise<void> {
-    if (closed || !visitors || !answered.size) return Promise.resolve();
+    if (closed || !visitors) return Promise.resolve();
+    // Every visitor hears of another save, even one that changed no file it was sent, so all follow the tab whose
+    // save is newest (src/preview-visitor.ts).
+    if ((ports.saved?.()?.commit ?? "") !== (told?.commit ?? "")) { renew(); return Promise.resolve(); }
+    if (!answered.size) return Promise.resolve();
     if (looking) return looking;
     const at = version, mine = ++looks;
     looking = (async () => {
@@ -224,7 +243,9 @@ export async function servePreview(ports: ServePorts) {
       if (!closed) ports.visitors?.(visitors);
     },
     onDropped: () => ports.dropped?.(true),
-    onKey: () => { keyed = true; if (!closed) ports.dropped?.(false); },
+    // In, or back after a dropped socket, with visitors in: they are told this tab is here (they may follow another
+    // tab of Lex's, and must hear of each to follow the same one).
+    onKey: () => { keyed = true; if (!closed) { ports.dropped?.(false); if (visitors) greet(); } },
     onClosed: (why) => { end(); ports.closed(why); },
   });
   // Back once this tab is in the room, so a link handed out now is running when it is opened; or after 10 s, `late`:
