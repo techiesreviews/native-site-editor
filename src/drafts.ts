@@ -85,10 +85,9 @@ const changeKey = (key: string) => discardPrefix + key.slice(prefix.length);
  * than it never brings the draft back. Without a time, the record's removal.
  */
 export const discardChange = (key: string, discardedAt?: number): [string, SavedDraft | null] => {
-  const id = key.slice(prefix.length);
-  if (discardedAt === undefined) return [discardPrefix + id, null];
-  const [account, repoId, branch, path] = JSON.parse(id) as [string, number, string, string];
-  return [discardPrefix + id, { version: 1, account, repoId, repo: "", branch, path, baseSha: null, original: "", content: "", updatedAt: discardedAt }];
+  if (discardedAt === undefined) return [changeKey(key), null];
+  const [account, repoId, branch, path] = JSON.parse(key.slice(prefix.length)) as [string, number, string, string];
+  return [changeKey(key), { version: 1, account, repoId, repo: "", branch, path, baseSha: null, original: "", content: "", updatedAt: discardedAt }];
 };
 /**
  * Whether the draft record at `key` is hidden by its discard record: no
@@ -165,9 +164,10 @@ export function draftRecordsIn(tx: IDBTransaction, read: DraftRead) {
  * one that could not fetch it), with the recovery's promises about discards
  * (src/drafts-recovery.ts): every change commits with its change record, an
  * older change than the stored one is not written, and a record its discard
- * record hides is not read. The localStorage copy stays stored for the next load.
+ * record hides is not read. The localStorage copy stays stored for the next load. `prune` is set only on a
+ * normal start, with no localStorage copy an old discard record could still have to hide.
  */
-const guardDiscards = (database: DraftDatabase): StoreDatabase => {
+const guardDiscards = (database: DraftDatabase, prune: boolean): StoreDatabase => {
   /** The latest change time read from any change record. */
   let latest = -Infinity;
   const see = (time: number) => { if (time > latest) latest = time; };
@@ -185,7 +185,7 @@ const guardDiscards = (database: DraftDatabase): StoreDatabase => {
       // the first still holds and the drafts show.
       const before = await recorded(), records = await database.load(from), after = await recorded().catch(() => before);
       for (const [key, record] of after) see(changedAt(key, record));
-      void pruneDiscards(database, after, new Set(records.map(([key]) => key)));
+      if (prune) void pruneDiscards(database, after, new Set(records.map(([key]) => key)));
       return records.filter(([key, record]) => kept(key, kept(key, record, before.get(key)), after.get(key)));
     },
     // The draft with its discard record, as one transaction left them: no save or discard falls between the two.
@@ -199,7 +199,7 @@ const DISCARD_KEPT_FOR = 30 * 24 * 60 * 60 * 1000;
 /**
  * Deletes the discard records in `records` (by draft key) older than `DISCARD_KEPT_FOR` whose draft the
  * database does not hold, so the records do not grow with every file ever removed. Only on a start with no
- * localStorage copy a record could still have to hide (no recovery code loaded). Each record is read again,
+ * localStorage copy a record could still have to hide (`guardDiscards`'s `prune`). Each record is read again,
  * with its draft, in the deleting transaction: one another tab rewrote meanwhile stays. A failure leaves
  * them for the next start. It assumes no tab still holds an unwritten change older than 30 days.
  */
@@ -336,7 +336,8 @@ export class DraftStore {
     const announced = this.announced = new Set<string>();
     try {
       // A normal start has no draft in localStorage, so it never fetches the recovery code.
-      if (this.legacyKeys().length || this.notice) {
+      const normal = !this.legacyKeys().length && !this.notice;
+      if (!normal) {
         try {
           this.recovery ??= (await loadRecovery()).recoverDrafts(this, this.storage, database, valid, prefix, discardChange);
         } catch { this.notice = RECOVERY_INCOMPLETE; }
@@ -346,7 +347,7 @@ export class DraftStore {
       // The recovery reads and writes the database for the store: every change commits with its change
       // record, and a copy its discard record hides is never read. A start
       // without the recovery code keeps the same promises through its stand-in.
-      const db = this.recovery ?? guardDiscards(database);
+      const db = this.recovery ?? guardDiscards(database, normal);
       for (const [key, value] of await db.load(from)) {
         const draft = valid(key, value);
         if (draft && !this.memory.has(key) && !this.deleted.has(key)) this.memory.set(key, draft);
@@ -549,7 +550,13 @@ export class DraftStore {
   announceAgent(scope: DraftScope, paths: string[]) {
     this.announce?.(paths.map(path => draftKey(scope, path)));
   }
-  /** Another tab committed `keys`: reads them again from the database (once loaded, when it is loading). */
+  /**
+   * Another tab committed `keys`: reads them again from the database (once loaded, when it is loading).
+   * This updates the saved drafts only. An open editor is not told: a file open in two tabs already shares
+   * one text through its live room (`src/live-text.ts`, ADR 0003), and a file opened later reads the
+   * refreshed draft. A change another tab makes outside the live room to a file open here (while the relay
+   * is unreachable, or a host operation) is not shown in this tab's editor until it reopens the file.
+   */
   async refresh(keys: string[]) {
     if (this.announced) for (const key of keys) this.announced.add(key);
     else await this.reread(keys);
