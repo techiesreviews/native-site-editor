@@ -399,11 +399,20 @@ export function createSiteLoading(ports: SiteLoadingPorts) {
   // When this tab took up the commit it holds, stamped as the commit changes
   // (not when first asked: two tabs asked later would tie), so visitors of a
   // preview link served from several tabs follow the one with the newest save.
+  // A save of this tab is its base before the snapshot after it comes
+  // (`runtime.adoptSaved`): its stamp counts from then, so the saved texts and
+  // their commit change together, and the snapshot keeps it.
   let head: SavedHead | undefined;
   ports.appStore.snapshot.subscribe((snapshot) => {
-    if (snapshot?.commit !== head?.commit) head = snapshot ? { commit: snapshot.commit, at: Date.now() } : undefined;
+    if (snapshot?.commit === head?.commit) return;
+    const adopted = ports.runtime.base.saved;
+    head = !snapshot ? undefined : adopted?.commit === snapshot.commit ? adopted : { commit: snapshot.commit, at: Date.now() };
   });
-  const savedHead = (): SavedHead | undefined => (ports.nativeModeActive() ? head : undefined);
+  const savedHead = (): SavedHead | undefined => {
+    if (!ports.nativeModeActive()) return undefined;
+    const adopted = ports.runtime.base.saved;
+    return adopted && adopted.commit !== head?.commit && adopted.at >= (head?.at ?? 0) ? adopted : head;
+  };
 
   // A repository with `index.html` at its root is a native site: its files
   // are listed, what the page on show (`openPath`, else the home page) needs
