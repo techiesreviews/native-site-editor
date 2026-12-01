@@ -282,6 +282,10 @@ export class DraftStore {
   private announced?: Set<string>;
   /** Keys a write of this tab holds now, with how many writes hold each. */
   private inFlight = new Map<string, number>();
+  /** Per key, the change a checked write (`writeNewest`) holds until it settles: a leaving page writes it again. */
+  private checking = new Map<string, DraftChange>();
+  /** Changes a failed write gave back: they may be older than another tab's, so never written unchecked. */
+  private returned = new WeakSet<DraftChange>();
   /** Keys to read again once no write of this tab holds them: the write decides first what is newest. */
   private deferred = new Set<string>();
   private writes = new Set<Promise<void>>();
@@ -464,32 +468,49 @@ export class DraftStore {
   }
   /**
    * Writes pending changes now (the page is hidden or leaving); resolves once they committed or failed.
-   * `leaving`: the page is going, so they are written without the newest check (`writeNewest`).
+   * `leaving`: the page is going and gets no answers, so a checked write (`writeNewest`) would never commit.
+   * This tab's changes go without the check then, with those of a checked write still waiting for its
+   * answer (the same values: no harm if that write commits too). A change a failed write gave back stays
+   * checked: it may be older than another tab's. A page that stays after all (a cancelled beforeunload,
+   * the back/forward cache) keeps what it wrote unchecked.
    */
   flush(leaving = false): Promise<void> {
     clearTimeout(this.timer);
     this.timer = undefined;
     const db = this.db;
-    if (!db || !this.pending.size) return this.writing;
+    if (!db) return this.writing;
     const batch = [...this.pending.values()];
     this.pending.clear();
-    for (const [key] of batch) this.inFlight.set(key, (this.inFlight.get(key) ?? 0) + 1);
+    const keys = new Set(batch.map(([key]) => key));
+    const waiting = leaving ? [...this.checking.values()].filter(([key]) => !keys.has(key)) : [];
+    const sure = (change: DraftChange) => leaving && !this.returned.has(change);
+    const checked = batch.filter((change) => !sure(change)), unchecked = [...batch, ...waiting].filter(sure);
+    if (checked.length) this.start(db, checked, false);
+    if (unchecked.length) this.start(db, unchecked, true);
+    return this.writing;
+  }
+  private start(db: StoreDatabase, batch: DraftChange[], leaving: boolean) {
+    for (const change of batch) {
+      this.inFlight.set(change[0], (this.inFlight.get(change[0]) ?? 0) + 1);
+      if (!leaving) this.checking.set(change[0], change);
+    }
     // The transaction starts now, so a later read (another tab, a reload) sees it.
     const written = db.write(batch, leaving);
-    const settled = this.settle(db, batch, written);
+    const settled = this.settle(db, batch, written, leaving);
     this.writes.add(settled);
     void settled.finally(() => this.writes.delete(settled));
-    return (this.writing = settled);
+    this.writing = settled;
   }
-  private async settle(db: StoreDatabase, batch: DraftChange[], written: Promise<string[]>) {
+  private async settle(db: StoreDatabase, batch: DraftChange[], written: Promise<string[]>, leaving: boolean) {
     const failed: DraftChange[] = [], stale: string[] = [];
     try {
       stale.push(...await written);
     } catch {
       // A transaction is all or nothing: one at a time, the rest may still fit.
       if (batch.length === 1) failed.push(batch[0]);
-      else for (const change of batch) await db.write([change]).then((keys) => stale.push(...keys), () => failed.push(change));
+      else for (const change of batch) await db.write([change], leaving).then((keys) => stale.push(...keys), () => failed.push(change));
     }
+    for (const change of batch) if (this.checking.get(change[0]) === change) this.checking.delete(change[0]);
     const done = batch.filter((change) => !failed.includes(change) && !stale.includes(change[0])).map(([key]) => key);
     if (done.length) this.announce?.(done);
     const again = new Set(stale);
@@ -509,6 +530,7 @@ export class DraftStore {
     }
     // Kept for the next write to try again, unless a newer change is pending (failed writes settle in any order).
     for (const change of failed) {
+      this.returned.add(change);
       const newer = this.pending.get(change[0]);
       if (!newer || newer[2] < change[2]) this.pending.set(change[0], change);
     }

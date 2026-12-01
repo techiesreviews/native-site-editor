@@ -1361,12 +1361,18 @@ async function leavingStore(t: TestContext) {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "IDBKeyRange");
   Object.defineProperty(globalThis, "IDBKeyRange", { configurable: true, value: { bound: (lower: string, upper: string) => ({ lower, upper }) } });
   t.after(() => { if (descriptor) Object.defineProperty(globalThis, "IDBKeyRange", descriptor); else Reflect.deleteProperty(globalThis, "IDBKeyRange"); });
-  const fake = fakeIndexedDB(), store = new DraftStore(storage(), indexedDbDrafts("leaving-drafts", fake.factory));
+  const fake = fakeIndexedDB(), db = indexedDbDrafts("leaving-drafts", fake.factory);
+  /** Checked writes (`update`) the store started. */
+  const checked = { count: 0 };
+  const store = new DraftStore(storage(), { ...db, update: (keys, decide) => { checked.count++; return db.update(keys, decide); } });
   await store.load("lex", loadRecovery);
+  // The fake runs each request on its own setImmediate turn: 20 ms is many times what a few transactions take.
+  const settle = () => new Promise((done) => setTimeout(done, 20));
   /** The page leaves: the store flushes as on pagehide, and no answer from the database reaches it again. */
-  const leave = async () => { void store.flush(true); fake.state.pageGone = true; await new Promise((done) => setTimeout(done, 20)); };
-  return { fake, store, leave };
+  const leave = async () => { void store.flush(true); fake.state.pageGone = true; await settle(); };
+  return { fake, store, leave, settle, checked };
 }
+const aboutDraft: SavedDraft = { ...draft, path: "src/about.astro", content: "about draft" };
 test("the last typing is stored when the page leaves before the database answers", async (t) => {
   const { fake, store, leave } = await leavingStore(t);
   store.save({ ...draft, content: "typed just before leaving" });
@@ -1382,4 +1388,38 @@ test("a draft removed as the page leaves (a reload right after Publish) is gone 
   await leave();
   assert.equal(draftRows(fake).has(draftKey(draft, draft.path)), false);
   assert.ok(fake.stores.get("drafts")!.has(discardRecordKey(draftKey(draft, draft.path))));
+});
+test("a change whose checked write still waits for its answer is stored when the page leaves", async (t) => {
+  const { fake, store, leave } = await leavingStore(t);
+  store.save(draft);
+  void store.flush();
+  store.save(aboutDraft);
+  await leave();
+  assert.equal((draftRows(fake).get(draftKey(draft, draft.path)) as SavedDraft | undefined)?.content, "draft");
+  assert.equal((draftRows(fake).get(draftKey(aboutDraft, aboutDraft.path)) as SavedDraft | undefined)?.content, "about draft");
+});
+test("a change a failed write gave back is not written over another tab's newer one as the page leaves", async (t) => {
+  const { fake, store, leave } = await leavingStore(t);
+  const key = draftKey(draft, draft.path);
+  fake.state.failPutAt = 1;
+  store.save({ ...draft, content: "failed to save" });
+  await store.flush();
+  assert.equal(draftRows(fake).has(key), false);
+  // Another tab saves the same file later.
+  const later = Date.now() + 60_000;
+  fake.stores.get("drafts")!.set(key, { ...draft, content: "another tab's save", updatedAt: later });
+  fake.stores.get("drafts")!.set(discardRecordKey(key), { savedAt: later });
+  await leave();
+  assert.equal((draftRows(fake).get(key) as SavedDraft | undefined)?.content, "another tab's save");
+});
+test("when a leaving page's write fails, each change is tried again without waiting for answers", async (t) => {
+  const { fake, store, settle, checked } = await leavingStore(t);
+  store.save(draft);
+  store.save(aboutDraft);
+  fake.state.failPutAt = 1;
+  void store.flush(true);
+  await settle();
+  assert.equal(checked.count, 0);
+  assert.equal((draftRows(fake).get(draftKey(draft, draft.path)) as SavedDraft | undefined)?.content, "draft");
+  assert.equal((draftRows(fake).get(draftKey(aboutDraft, aboutDraft.path)) as SavedDraft | undefined)?.content, "about draft");
 });

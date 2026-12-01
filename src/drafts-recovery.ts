@@ -43,7 +43,7 @@ export interface DraftRecovery extends Omit<DraftDatabase, "pair" | "update" | "
    * time). Once the transaction has committed, the legacy bytes of the
    * drafts it wrote are removed; a removal that fails is the store's notice
    * (never its error: the change itself was saved) until a later write
-   * removes every copy it tries to. `leaving`: the page is going (`writeNewest`).
+   * removes every copy it tries to. `leaving`: as `writeNewest`'s `leaving`.
    */
   write(changes: DraftChange[], leaving?: boolean): Promise<string[]>;
   /** The latest change time read from any change record (any draft, any tab): the store's next change is no older. */
