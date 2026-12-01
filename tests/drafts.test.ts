@@ -1435,7 +1435,7 @@ test("a failed older write of a file does not hold back the newer one still wait
   assert.equal(fake.state.pageGone, true);
   assert.equal((draftRows(fake).get(draftKey(draft, draft.path)) as SavedDraft | undefined)?.content, "newer");
 });
-test("leaving the page flushes without the newest check; hiding it flushes with it", (t) => {
+test("leaving the page flushes without the newest check; hiding it flushes with it; asking to leave flushes nothing", (t) => {
   const listeners = new Map<string, EventListenerOrEventListenerObject>();
   const listen = (name: string, listener: EventListenerOrEventListenerObject | null) => { if (listener) listeners.set(name, listener); };
   const fire = (name: string) => {
@@ -1455,11 +1455,12 @@ test("leaving the page flushes without the newest check; hiding it flushes with 
   const store = draftStore(), calls: (boolean | undefined)[][] = [];
   store.flush = (...args: [boolean?]) => { calls.push(args); return Promise.resolve(); };
   fire("pagehide");
-  fire("beforeunload");
   fire("visibilitychange");
   visibility = "hidden";
   fire("visibilitychange");
-  assert.deepEqual(calls, [[true], [true], []]);
+  assert.deepEqual(calls, [[true], []]);
+  // A checked write started on beforeunload would hold the store, and pagehide's write behind it would be lost.
+  assert.equal(listeners.has("beforeunload"), false);
 });
 test("when a leaving page's write fails, each change is tried again without waiting for answers", async (t) => {
   const { fake, store, settle, checked } = await leavingStore(t);

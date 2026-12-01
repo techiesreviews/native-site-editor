@@ -111,7 +111,7 @@ const changeRecord = (key: string, value: SavedDraft | null, at: number): [strin
  * left out. Resolves, once committed, to the keys left out. Queued before it returns when the database is open.
  * `see` is told each stored change time it reads.
  *
- * `leaving`: the page is going (pagehide, beforeunload), and a transaction that still waits for a read's
+ * `leaving`: the page is going (pagehide), and a transaction that still waits for a read's
  * answer then never commits (the browser drops it with the page). The changes are written in one transaction
  * committed at once instead, without the check: this tab's last changes are stored, even over a newer one.
  */
@@ -472,8 +472,8 @@ export class DraftStore {
    * `leaving`: the page is going and gets no answers, so a checked write (`writeNewest`) would never commit.
    * This tab's changes go without the check then, even over another tab's newer change, with those of a
    * checked write still waiting for its answer (written twice if that write commits too). A change a failed
-   * write gave back stays checked: it may be older than another tab's. A page that stays after all (a
-   * cancelled beforeunload, the back/forward cache) keeps what it wrote unchecked.
+   * write gave back stays checked: it may be older than another tab's. A page that stays after all (the
+   * back/forward cache) keeps what it wrote unchecked.
    */
   flush(leaving = false): Promise<void> {
     clearTimeout(this.timer);
@@ -753,10 +753,11 @@ export function draftStore() {
       if (typeof indexedDB !== "undefined") database = indexedDbDrafts();
     } catch {}
     const store = (instance = new DraftStore(storage, database));
-    // Pending writes go before the page may be gone; a hidden page still gets answers, a leaving one does not.
-    const leave = () => void store.flush(true);
-    window.addEventListener("pagehide", leave);
-    window.addEventListener("beforeunload", leave);
+    // Pending writes go before the page may be gone. Only pagehide surely leaves, and that page gets no
+    // answers, so it writes unchecked; a hidden page still gets them. beforeunload writes nothing: the editor
+    // often cancels it (unsaved edits), and a checked write started there would hold the store until the
+    // page is gone, so pagehide's write behind it would be dropped too.
+    window.addEventListener("pagehide", () => void store.flush(true));
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") void store.flush();
     });
