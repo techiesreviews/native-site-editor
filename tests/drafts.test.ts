@@ -1215,16 +1215,18 @@ test("a change made after the system clock stepped back still wins over this tab
   assert.equal(store.get(draft, draft.path)?.content, "two");
   assert.equal(db.map.get(draftKey(draft, draft.path))?.content, "two");
 });
-for (const how of ["a reload", "another tab"] as const) test(`after the system clock stepped back, a change made in ${how} still wins over the newer-stamped one it read`, async (t) => {
+for (const how of ["a reload", "a recovering reload", "another tab"] as const) test(`after the system clock stepped back, a change made in ${how} still wins over the newer-stamped one it read`, async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
-  const db = memoryDrafts(), one = new DraftStore(storage(), db), two = new DraftStore(storage(), db);
+  const db = memoryDrafts(), disk = storage(), one = new DraftStore(storage(), db), two = new DraftStore(disk, db);
   await one.load("lex", loadRecovery);
+  // A localStorage copy of another draft makes the reload start with the recovery code.
+  if (how === "a recovering reload") disk.setItem(draftKey(draft, "other.md"), JSON.stringify({ ...draft, path: "other.md", updatedAt: 1 }));
   if (how === "another tab") await two.load("lex", loadRecovery);
   one.save({ ...draft, content: "one" });
   await one.flush();
   t.mock.timers.setTime(995_000);
   // The other store reads the change: at its load, or when the first tab announces it.
-  if (how === "a reload") await two.load("lex", loadRecovery);
+  if (how !== "another tab") await two.load("lex", loadRecovery);
   else await two.refresh([draftKey(draft, draft.path)]);
   assert.equal(two.get(draft, draft.path)?.content, "one");
   two.save({ ...draft, content: "two" });

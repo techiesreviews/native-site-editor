@@ -201,7 +201,7 @@ const DISCARD_KEPT_FOR = 30 * 24 * 60 * 60 * 1000;
  * database does not hold, so the records do not grow with every file ever removed. Only on a start with no
  * localStorage copy a record could still have to hide (no recovery code loaded). Each record is read again,
  * with its draft, in the deleting transaction: one another tab rewrote meanwhile stays. A failure leaves
- * them for the next start.
+ * them for the next start. It assumes no tab still holds an unwritten change older than 30 days.
  */
 const pruneDiscards = (database: DraftDatabase, records: Map<string, unknown>, drafts: Set<string>) => {
   const cutoff = Date.now() - DISCARD_KEPT_FOR;
@@ -448,7 +448,8 @@ export class DraftStore {
   private queue(key: string, value: SavedDraft | null) {
     // When the change was made: an older change than the stored one is not written. The system clock may step
     // back (a time sync, a resumed machine); this tab's next change still counts as no older than its last,
-    // or than any change it has read, in this tab or another, before or after a reload.
+    // or than any change it has read, in this tab or another, before or after a reload. The floor never
+    // resets: after a clock that ran ahead, changes keep that stamp until real time passes it.
     const at = this.clock = Math.max(Date.now(), this.clock, this.db?.latest() ?? -Infinity);
     this.db?.save?.(key, value, at);
     this.pending.set(key, [key, value, at]);
