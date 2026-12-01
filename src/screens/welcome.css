@@ -4,14 +4,6 @@
   margin: 0 auto;
   padding: 80px 65px 45px;
 }
-.intro-label {
-  font-size: var(--type-small);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--muted);
-  margin-bottom: 22px;
-}
 .intro {
   font-size: 15px;
   color: var(--muted);
