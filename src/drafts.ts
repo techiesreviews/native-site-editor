@@ -467,12 +467,13 @@ export class DraftStore {
     this.timer ??= setTimeout(() => void this.flush(), FLUSH_DELAY);
   }
   /**
-   * Writes pending changes now (the page is hidden or leaving); resolves once they committed or failed.
+   * Writes pending changes now (the page is hidden or leaving); resolves once the last write it started
+   * committed or failed.
    * `leaving`: the page is going and gets no answers, so a checked write (`writeNewest`) would never commit.
-   * This tab's changes go without the check then, with those of a checked write still waiting for its
-   * answer (the same values: no harm if that write commits too). A change a failed write gave back stays
-   * checked: it may be older than another tab's. A page that stays after all (a cancelled beforeunload,
-   * the back/forward cache) keeps what it wrote unchecked.
+   * This tab's changes go without the check then, even over another tab's newer change, with those of a
+   * checked write still waiting for its answer (written twice if that write commits too). A change a failed
+   * write gave back stays checked: it may be older than another tab's. A page that stays after all (a
+   * cancelled beforeunload, the back/forward cache) keeps what it wrote unchecked.
    */
   flush(leaving = false): Promise<void> {
     clearTimeout(this.timer);
@@ -528,11 +529,12 @@ export class DraftStore {
       this.failed = false;
       return;
     }
-    // Kept for the next write to try again, unless a newer change is pending (failed writes settle in any order).
+    // Kept for the next write to try again, unless a newer change is pending or in a checked write still
+    // waiting (failed writes settle in any order; that write tries the newer one, or gives it back).
     for (const change of failed) {
       this.returned.add(change);
-      const newer = this.pending.get(change[0]);
-      if (!newer || newer[2] < change[2]) this.pending.set(change[0], change);
+      const newer = Math.max(this.pending.get(change[0])?.[2] ?? -Infinity, this.checking.get(change[0])?.[2] ?? -Infinity);
+      if (newer < change[2]) this.pending.set(change[0], change);
     }
     this.failed = true;
     this.error = failed.some(([, value]) => value) ? SAVE_FAILED : REMOVE_FAILED;

@@ -1,7 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { DraftStore, discardChange, draftKey, indexedDbDrafts, memoryDrafts, type DraftDatabase, type SavedDraft } from "../src/drafts.ts";
+import { DraftStore, discardChange, draftKey, draftStore, indexedDbDrafts, memoryDrafts, type DraftDatabase, type SavedDraft } from "../src/drafts.ts";
 import { moveFile } from "../src/file-changes.ts";
 import { githubScope, holdsDraftScope } from "../src/workspace-session.ts";
 import { forEachAwait } from "./support/await-race.ts";
@@ -1411,6 +1411,46 @@ test("a change a failed write gave back is not written over another tab's newer 
   fake.stores.get("drafts")!.set(discardRecordKey(key), { savedAt: later });
   await leave();
   assert.equal((draftRows(fake).get(key) as SavedDraft | undefined)?.content, "another tab's save");
+});
+test("a leaving page's last change is stored even over another tab's newer one (it cannot wait to check)", async (t) => {
+  const { fake, store, leave } = await leavingStore(t);
+  const key = draftKey(draft, draft.path), later = Date.now() + 60_000;
+  fake.stores.get("drafts")!.set(key, { ...draft, content: "another tab's save", updatedAt: later });
+  fake.stores.get("drafts")!.set(discardRecordKey(key), { savedAt: later });
+  store.save({ ...draft, content: "this tab" });
+  await leave();
+  assert.equal((draftRows(fake).get(key) as SavedDraft | undefined)?.content, "this tab");
+});
+test("a failed older write of a file does not hold back the newer one still waiting when the page leaves", async (t) => {
+  const { fake, store, settle } = await leavingStore(t);
+  store.save({ ...draft, content: "older" });
+  void store.flush();
+  store.save({ ...draft, content: "newer" });
+  void store.flush();
+  fake.state.failPutAt = 1;
+  // The older write fails while the newer one waits for its answer: the page leaves right then.
+  store.onError = () => { void store.flush(true); fake.state.pageGone = true; };
+  await settle();
+  assert.equal(fake.state.pageGone, true);
+  assert.equal((draftRows(fake).get(draftKey(draft, draft.path)) as SavedDraft | undefined)?.content, "newer");
+});
+test("leaving the page flushes without the newest check; hiding it flushes with it", (t) => {
+  const listeners = new Map<string, () => void>();
+  const target = { addEventListener: (name: string, listener: () => void) => { listeners.set(name, listener); } };
+  const page = { ...target, visibilityState: "visible" };
+  for (const [name, value] of Object.entries({ window: target, document: page, indexedDB: undefined, BroadcastChannel: undefined })) {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => { if (descriptor) Object.defineProperty(globalThis, name, descriptor); else Reflect.deleteProperty(globalThis, name); });
+  }
+  const store = draftStore(), calls: (boolean | undefined)[][] = [];
+  store.flush = (...args: [boolean?]) => { calls.push(args); return Promise.resolve(); };
+  listeners.get("pagehide")!();
+  listeners.get("beforeunload")!();
+  listeners.get("visibilitychange")!();
+  page.visibilityState = "hidden";
+  listeners.get("visibilitychange")!();
+  assert.deepEqual(calls, [[true], [true], []]);
 });
 test("when a leaving page's write fails, each change is tried again without waiting for answers", async (t) => {
   const { fake, store, settle, checked } = await leavingStore(t);
