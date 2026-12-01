@@ -24,7 +24,7 @@ export interface DraftRecovery extends Omit<DraftDatabase, "pair" | "update" | "
    * other one stays stored and sets the notice. A
    * discarded draft is left out of the result. Discard records are only
    * read here: one with no copy left to hide stays stored until its draft
-   * is saved again.
+   * is saved again, or until a later normal start prunes it (`pruneDiscards`).
    */
   load(from: string): Promise<[string, unknown][]>;
   /**
