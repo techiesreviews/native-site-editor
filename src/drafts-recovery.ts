@@ -43,9 +43,9 @@ export interface DraftRecovery extends Omit<DraftDatabase, "pair" | "update" | "
    * time). Once the transaction has committed, the legacy bytes of the
    * drafts it wrote are removed; a removal that fails is the store's notice
    * (never its error: the change itself was saved) until a later write
-   * removes every copy it tries to.
+   * removes every copy it tries to. `leaving`: the page is going (`writeNewest`).
    */
-  write(changes: DraftChange[]): Promise<string[]>;
+  write(changes: DraftChange[], leaving?: boolean): Promise<string[]>;
   /** The latest change time read from any change record (any draft, any tab): the store's next change is no older. */
   latest(): number;
   /**
@@ -295,7 +295,7 @@ export function recoverDrafts(
       const draft = validDraft(key, record);
       return draft && discard && draft.updatedAt <= discard.updatedAt ? undefined : record;
     },
-    async write(changes) {
+    async write(changes, leaving) {
       /** Legacy bytes no newer than their change: removed once it has committed. */
       const before = new Map<string, string>();
       for (const [key, value, at] of changes) {
@@ -306,7 +306,7 @@ export function recoverDrafts(
         } catch {}
       }
       // The transaction is queued when this returns (the database is open once the store has loaded).
-      const stale = database ? await writeNewest(database, changes, see) : [];
+      const stale = database ? await writeNewest(database, changes, see, leaving) : [];
       for (const key of stale) before.delete(key);
       let failed = false;
       for (const [key, raw] of before) try {
