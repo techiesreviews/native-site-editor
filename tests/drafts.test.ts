@@ -366,8 +366,8 @@ test("a damaged copy under the wrong key, or with a fixable shape, becomes a nor
 });
 test("a damaged copy whose text is already safe elsewhere is dropped, and the notice goes", async () => {
   const disk = storage(), db = memoryDrafts();
-  // The file's newer healthy draft holds the same text.
-  await db.write([[draftKey(draft, draft.path), { ...draft, updatedAt: 5 }]]);
+  // The file's newer healthy draft holds the same text, with the change record a save leaves (its time, no discard).
+  await db.write([[draftKey(draft, draft.path), { ...draft, updatedAt: 5 }], [discardRecordKey(draftKey(draft, draft.path)), { savedAt: 5 }]]);
   disk.setItem(draftKey(draft, draft.path), JSON.stringify(noRepo));
   // Only GitHub's own text: the blob the copy began from.
   const onGitHub = { ...noRepo, path: "about.md", original: "on GitHub", content: "on GitHub", baseSha: blobSha("on GitHub") };
@@ -378,7 +378,7 @@ test("a damaged copy whose text is already safe elsewhere is dropped, and the no
   assert.equal(disk.length, 0);
   assert.deepEqual(store.get(draft, draft.path), { ...draft, updatedAt: 5 });
   assert.equal(store.get(draft, "about.md"), undefined);
-  assert.deepEqual([...db.map.keys()], [draftKey(draft, draft.path)]);
+  assert.deepEqual(draftKeys(db), [draftKey(draft, draft.path)]);
 });
 test("a damaged copy that may still hold work stays stored, with the notice", async () => {
   const disk = storage(), db = memoryDrafts();
@@ -1200,6 +1200,20 @@ test("once loaded, writes go through to the database shortly after, coalesced, a
   assert.equal(again.list(draft).length, 8);
   assert.equal(again.get(draft, draft.path)?.content, "draft 2");
   assert.equal(again.get(draft, "big-0.txt"), undefined);
+});
+test("a change made after the system clock stepped back still wins over this tab's earlier one", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const db = memoryDrafts(), store = new DraftStore(storage(), db);
+  await store.load("lex", loadRecovery);
+  store.save({ ...draft, content: "one" });
+  await store.flush();
+  // A time sync moves the clock back five seconds.
+  t.mock.timers.setTime(995_000);
+  store.save({ ...draft, content: "two" });
+  await store.flush();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(store.get(draft, draft.path)?.content, "two");
+  assert.equal(db.map.get(draftKey(draft, draft.path))?.content, "two");
 });
 test("a write the database refuses sets the error, the rest still commit, and the next write retries it", async () => {
   const db = memoryDrafts();

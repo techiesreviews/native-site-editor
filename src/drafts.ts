@@ -247,6 +247,8 @@ export class DraftStore {
   private writes = new Set<Promise<void>>();
   /** Per key, how often this tab changed it: an agent's read-back loses to any change made during its read. */
   private changes = new Map<string, number>();
+  /** The time of this tab's latest change: a clock that never runs back, so a change never counts as older than this tab's last one. */
+  private clock = -Infinity;
   error: string | null = null;
   /** Not every stored draft could be read, or an old copy could not be removed (src/drafts-recovery.ts); nothing failed to save. */
   notice: string | null = null;
@@ -306,8 +308,8 @@ export class DraftStore {
       }
       if (!database) return;
       const from = prefix + JSON.stringify([account.toLowerCase()]).slice(0, -1) + ",";
-      // The recovery reads and writes the database for the store: a discard commits with its record, a
-      // save with the record's removal, and a copy its discard record hides is never read. A start
+      // The recovery reads and writes the database for the store: every change commits with its change
+      // record, and a copy its discard record hides is never read. A start
       // without the recovery code keeps the same promises through its stand-in.
       const db = this.recovery ?? guardDiscards(database);
       for (const [key, value] of await db.load(from)) {
@@ -409,8 +411,9 @@ export class DraftStore {
     }
   }
   private queue(key: string, value: SavedDraft | null) {
-    // When the change was made: an older change than the stored one is not written.
-    const at = Date.now();
+    // When the change was made: an older change than the stored one is not written. The system clock may step
+    // back (a time sync, a resumed machine); this tab's next change still counts as no older than its last.
+    const at = this.clock = Math.max(Date.now(), this.clock);
     this.db?.save?.(key, value, at);
     this.pending.set(key, [key, value, at]);
     if (this.agentKeys.has(key)) { void this.flush(); return; }
