@@ -73,6 +73,9 @@ const discardPrefix = "astro-site-editor:discard:v1:";
  * transaction, and a change older than the stored one is not written (`writeNewest`): the newest change wins.
  */
 export interface SaveStamp { savedAt: number }
+/** Whether a change record is a save's (`{ savedAt }`), which hides nothing, rather than a discard record. */
+export const isSaveStamp = (record: unknown): record is SaveStamp =>
+  typeof record === "object" && record !== null && "savedAt" in record;
 /** A queued change of one draft: its key, the record (null removes it) and when this tab made it. */
 export type DraftChange = [key: string, value: SavedDraft | null, at: number];
 const changeKey = (key: string) => discardPrefix + key.slice(prefix.length);
@@ -107,13 +110,16 @@ const changeRecord = (key: string, value: SavedDraft | null, at: number): [strin
  * Writes `changes`, each with its change record, in one transaction that first reads every draft's stored
  * change record: a change older than the stored one (another tab changed the draft after this one did) is
  * left out. Resolves, once committed, to the keys left out. Queued before it returns when the database is open.
+ * `see` is told each stored change time it reads.
  */
-export const writeNewest = (database: Pick<DraftDatabase, "update">, changes: DraftChange[]): Promise<string[]> => {
+export const writeNewest = (database: Pick<DraftDatabase, "update">, changes: DraftChange[], see?: (time: number) => void): Promise<string[]> => {
   const stale: string[] = [];
   return database.update(changes.flatMap(([key]) => [key, changeKey(key)]), (records) => {
     stale.length = 0;
     return changes.flatMap(([key, value, at], index): [string, SavedDraft | SaveStamp | null][] => {
-      if (changedAt(key, records[2 * index + 1]) > at) { stale.push(key); return []; }
+      const stored = changedAt(key, records[2 * index + 1]);
+      see?.(stored);
+      if (stored > at) { stale.push(key); return []; }
       return [[key, value], changeRecord(key, value, at)];
     });
   }).then(() => stale);
@@ -162,8 +168,14 @@ export function draftRecordsIn(tx: IDBTransaction, read: DraftRead) {
  * record hides is not read. The localStorage copy stays stored for the next load.
  */
 const guardDiscards = (database: DraftDatabase): StoreDatabase => {
+  /** The latest change time read from any change record. */
+  let latest = -Infinity;
+  const see = (time: number) => { if (time > latest) latest = time; };
   /** The record, unless its draft's discard record hides it. */
-  const kept = (key: string, record: unknown, discard: unknown) => discardHides(key, record, discard) ? undefined : record;
+  const kept = (key: string, record: unknown, discard: unknown) => {
+    see(changedAt(key, discard));
+    return discardHides(key, record, discard) ? undefined : record;
+  };
   return {
     async load(from) {
       const recorded = async () => new Map((await database.load(discardPrefix + from.slice(prefix.length)))
@@ -172,12 +184,33 @@ const guardDiscards = (database: DraftDatabase): StoreDatabase => {
       // ends (the store also reads again every key announced while it loads). When the second read fails,
       // the first still holds and the drafts show.
       const before = await recorded(), records = await database.load(from), after = await recorded().catch(() => before);
+      for (const [key, record] of after) see(changedAt(key, record));
+      void pruneDiscards(database, after, new Set(records.map(([key]) => key)));
       return records.filter(([key, record]) => kept(key, kept(key, record, before.get(key)), after.get(key)));
     },
     // The draft with its discard record, as one transaction left them: no save or discard falls between the two.
     get: async (key) => kept(key, ...await database.pair(key, changeKey(key))),
-    write: (changes) => writeNewest(database, changes),
+    write: (changes) => writeNewest(database, changes, see),
+    latest: () => latest,
   };
+};
+/** A discard record older than this, with no draft beside it, is deleted on a normal start (`pruneDiscards`). */
+const DISCARD_KEPT_FOR = 30 * 24 * 60 * 60 * 1000;
+/**
+ * Deletes the discard records in `records` (by draft key) older than `DISCARD_KEPT_FOR` whose draft the
+ * database does not hold, so the records do not grow with every file ever removed. Only on a start with no
+ * localStorage copy a record could still have to hide (no recovery code loaded). Each record is read again,
+ * with its draft, in the deleting transaction: one another tab rewrote meanwhile stays. A failure leaves
+ * them for the next start.
+ */
+const pruneDiscards = (database: DraftDatabase, records: Map<string, unknown>, drafts: Set<string>) => {
+  const cutoff = Date.now() - DISCARD_KEPT_FOR;
+  const old = (key: string, record: unknown) => valid(key, record) !== undefined && changedAt(key, record) < cutoff;
+  const keys = [...records].filter(([key, record]) => !drafts.has(key) && old(key, record)).map(([key]) => key);
+  if (!keys.length) return Promise.resolve();
+  return database.update(keys.flatMap((key) => [key, changeKey(key)]), (read) =>
+    keys.flatMap((key, index): [string, null][] => read[2 * index] === undefined && old(key, read[2 * index + 1]) ? [[changeKey(key), null]] : []),
+  ).catch(() => {});
 };
 const SAVE_FAILED = "Draft could not be saved in this browser. Download it before leaving.";
 const REMOVE_FAILED = "Browser storage could not be updated. An older draft may reappear after reload.";
@@ -212,6 +245,8 @@ export interface DraftDatabase {
 interface StoreDatabase extends Pick<DraftDatabase, "load" | "get"> {
   write(changes: DraftChange[]): Promise<string[]>;
   save?(key: string, value: SavedDraft | null, at: number): void;
+  /** The latest change time read from the database (any draft, any tab): this tab's next change is no older. */
+  latest(): number;
 }
 
 /**
@@ -412,8 +447,9 @@ export class DraftStore {
   }
   private queue(key: string, value: SavedDraft | null) {
     // When the change was made: an older change than the stored one is not written. The system clock may step
-    // back (a time sync, a resumed machine); this tab's next change still counts as no older than its last.
-    const at = this.clock = Math.max(Date.now(), this.clock);
+    // back (a time sync, a resumed machine); this tab's next change still counts as no older than its last,
+    // or than any change it has read, in this tab or another, before or after a reload.
+    const at = this.clock = Math.max(Date.now(), this.clock, this.db?.latest() ?? -Infinity);
     this.db?.save?.(key, value, at);
     this.pending.set(key, [key, value, at]);
     if (this.agentKeys.has(key)) { void this.flush(); return; }

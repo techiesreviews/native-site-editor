@@ -1215,6 +1215,51 @@ test("a change made after the system clock stepped back still wins over this tab
   assert.equal(store.get(draft, draft.path)?.content, "two");
   assert.equal(db.map.get(draftKey(draft, draft.path))?.content, "two");
 });
+for (const how of ["a reload", "another tab"] as const) test(`after the system clock stepped back, a change made in ${how} still wins over the newer-stamped one it read`, async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const db = memoryDrafts(), one = new DraftStore(storage(), db), two = new DraftStore(storage(), db);
+  await one.load("lex", loadRecovery);
+  if (how === "another tab") await two.load("lex", loadRecovery);
+  one.save({ ...draft, content: "one" });
+  await one.flush();
+  t.mock.timers.setTime(995_000);
+  // The other store reads the change: at its load, or when the first tab announces it.
+  if (how === "a reload") await two.load("lex", loadRecovery);
+  else await two.refresh([draftKey(draft, draft.path)]);
+  assert.equal(two.get(draft, draft.path)?.content, "one");
+  two.save({ ...draft, content: "two" });
+  await two.flush();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(two.get(draft, draft.path)?.content, "two");
+  assert.equal(db.map.get(draftKey(draft, draft.path))?.content, "two");
+});
+test("a normal start deletes discard records over 30 days old with no draft beside them, and keeps the rest", async (t) => {
+  const day = 24 * 60 * 60 * 1000, now = 100 * day;
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const discarded = (path: string, at: number, keep?: number): [string, SavedDraft][] => [
+    [discardRecordKey(draftKey(draft, path)), { ...draft, path, repo: "", baseSha: null, original: "", content: "", updatedAt: at }],
+    ...keep === undefined ? [] : [[draftKey(draft, path), { ...draft, path, updatedAt: keep }] as [string, SavedDraft]]];
+  const db = memoryDrafts();
+  await db.write([...discarded("old.md", now - 31 * day), ...discarded("recent.md", now - 29 * day),
+    // A copy its discard hides (another tab was moving it): its record stays while the copy is stored.
+    ...discarded("hidden.md", now - 31 * day, now - 32 * day)]);
+  await db.write([[discardRecordKey(draftKey(draft, "saved.md")), { savedAt: now - 40 * day }], [draftKey(draft, "saved.md"), { ...draft, path: "saved.md" }]]);
+  const store = new DraftStore(storage(), db);
+  await store.load("lex", loadRecovery);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(discardKeys(db).sort(), ["hidden.md", "recent.md"].map((path) => discardRecordKey(draftKey(draft, path))).sort());
+  assert.equal(db.map.has(discardRecordKey(draftKey(draft, "saved.md"))), true);
+  assert.equal(store.get(draft, "hidden.md"), undefined);
+  // With a localStorage copy left to recover, nothing is deleted: the old record may still have to hide it.
+  const disk = storage(), kept = memoryDrafts();
+  await kept.write(discarded("old.md", now - 31 * day));
+  disk.setItem(draftKey(draft, "old.md"), JSON.stringify({ ...draft, path: "old.md", updatedAt: now - 32 * day }));
+  const recovering = new DraftStore(disk, kept);
+  await recovering.load("lex", loadRecovery);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(discardKeys(kept).length, 1);
+  assert.equal(recovering.get(draft, "old.md"), undefined);
+});
 test("a write the database refuses sets the error, the rest still commit, and the next write retries it", async () => {
   const db = memoryDrafts();
   let full = true;
