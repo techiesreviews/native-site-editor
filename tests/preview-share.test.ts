@@ -403,6 +403,27 @@ test("Share preview: a link made, kept for its sign-in, repository and branch, s
   assert.deepEqual([offs.length, third.state(), serves.at(-1)!.open], [1, { on: false }, false]);
 });
 
+test("a link serves the saved files and the save it holds only while its own site shows, never another's (TOOLS-510)", async () => {
+  storage();
+  let shown = { repo: "lex/bakery", branch: "main", site: "bakery", host: "lex" };
+  const head = { commit: "c".repeat(40), at: 100 };
+  const site = siteFiles({ "index.html": "<h1>Saved</h1>" });
+  const serves: ServePorts[] = [];
+  const preview = createPreviewShare({
+    workspace: () => shown, enabled: () => true, files: async () => site, start: () => "/", saved: () => head,
+    mint: async () => ({ token, host: "f".repeat(64), link: `https://previews.example/s/bakery-${token}/`, ends: Date.now() + 86_400_000 }),
+    off: async () => {},
+    serve: async (ports) => { serves.push(ports); return { close: () => {} }; },
+  });
+  await preview.start();
+  await settle();
+  assert.equal(serves.length, 1);
+  assert.deepEqual([await serves[0].files(), serves[0].saved?.()], [site, head]);
+  // Another site shows (before the next sync): its link answers nothing and holds no save.
+  shown = { repo: "lex/other", branch: "main", site: "other", host: "lex" };
+  assert.deepEqual([await serves[0].files(), serves[0].saved?.()], [undefined, undefined]);
+});
+
 test("the link counts who watches and says while this tab's room reconnects; another serving's word does not count", async () => {
   storage();
   const serves: import("../src/preview-serve").ServePorts[] = [];

@@ -16,6 +16,9 @@ import type { HostMessage, VisitorMessage } from "../shared/preview-link";
 export type PreviewAnswer = { status: number; type?: string; body?: ArrayBuffer; location?: string };
 /** A file not answered by then is given up (the service worker waits a little longer). */
 const ANSWER_MS = 15_000;
+/** A page showing nothing yet waits this long at most for every tab of Lex's in the room to say hello (a tab waits up
+ * to 1.5 s before its own, src/preview-serve.ts), so it does not show an older save first. */
+const HELLO_MS = 2_000;
 
 export interface PreviewVisitorPorts {
   /** This visitor's id in its asks. */
@@ -45,6 +48,12 @@ export function createPreviewVisitor(ports: PreviewVisitorPorts) {
   // The tab it took the site from left with no other of Lex's known: the next of his tabs to join is asked (a reconnect
   // is told to the room as the old socket leaving, then the new one joining).
   let lost = false;
+  // Lex's tabs in the room, as the relay last told; and the wait, while nothing is shown, for the hello of each.
+  let editors: string[] = [];
+  let untilHellos: (() => void) | undefined;
+  let patient = true;
+  const unheard = () => patient && !ports.shown() && editors.some((peer) => !hosts.has(peer));
+  const stopWaiting = () => { untilHellos?.(); untilHellos = undefined; };
 
   const ask = (path: string) => { const host = serving && hosts.get(serving); if (host) ports.send({ t: "get", path, host: host.host, me: ports.me }); };
   /** The tab every visitor picks: the newest save taken up, then the smaller id. */
@@ -61,6 +70,12 @@ export function createPreviewVisitor(ports: PreviewVisitorPorts) {
   function choose(hello?: string) {
     const chosen = best();
     if (!chosen) return;
+    // Nothing shown yet and a tab of Lex's not heard: its save may be newer, so the first page waits for it a little.
+    if (unheard()) {
+      untilHellos ??= later(() => { untilHellos = undefined; patient = false; choose(); }, HELLO_MS);
+      return;
+    }
+    stopWaiting();
     const [peer, host] = chosen;
     const moved = peer !== serving;
     serving = peer;
@@ -121,11 +136,12 @@ export function createPreviewVisitor(ports: PreviewVisitorPorts) {
     /** Who else is in the room: tabs gone are forgotten; when the one followed went, the next best is followed, or the
      * next of Lex's tabs to join is asked. */
     members(members: ReadonlyMap<string, LiveAccess>) {
+      editors = [...members].filter(([, access]) => access === "editor").map(([peer]) => peer);
       for (const peer of [...hosts.keys()]) if (members.get(peer) !== "editor") hosts.delete(peer);
       if (serving && !hosts.has(serving)) {
         serving = undefined;
         if (hosts.size) choose(); else lost = true;
-      }
+      } else if (!serving && hosts.size) choose();
       if (lost && [...members.values()].includes("editor")) { lost = false; ports.send({ t: "hi" }); }
     },
     /** In the room, or back after a dropped socket: every tab is asked again, and each answers with where it stands. */
@@ -133,6 +149,8 @@ export function createPreviewVisitor(ports: PreviewVisitorPorts) {
       hosts.clear();
       serving = undefined;
       lost = false;
+      stopWaiting();
+      patient = true;
       ports.send({ t: "hi" });
     },
     /** One file for the page, from what it holds or from the tab it follows. */
@@ -157,6 +175,8 @@ export function createPreviewVisitor(ports: PreviewVisitorPorts) {
       hosts.clear();
       serving = undefined;
       lost = false;
+      stopWaiting();
+      patient = true;
       cache.clear();
       for (const list of waiting.values()) for (const resolve of list) resolve({ status: 503 });
       waiting.clear();

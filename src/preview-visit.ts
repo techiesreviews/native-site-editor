@@ -137,7 +137,7 @@ async function run(base: string, token: string, rawKey: string) {
   /** An address without its `#` part: the page it loads. */
   const withoutPart = (href: string) => href.replace(/#.*$/, "");
   /** Where the visitor is in the frame now, when it shows a page of this link. */
-  const place =(from: HTMLIFrameElement | undefined) => {
+  const place = (from: HTMLIFrameElement | undefined) => {
     try {
       const view = from?.contentWindow;
       if (!view || !view.location.pathname.startsWith(`${base}/site/`)) return undefined;
@@ -188,9 +188,15 @@ async function run(base: string, token: string, rawKey: string) {
         redraw();
         return;
       }
-      // Only the `#` part changed (an in-page link, or the site's own script): the page drawn carries it over, without
-      // loading it again or jumping to that part, as the visitor's scroll is restored below.
-      if (now && now.href !== at.href) { try { next.contentWindow?.history.replaceState(null, "", now.href); } catch { /* Not the site's page. */ } }
+      // Only the `#` part changed (an in-page link, or the site's own script): the page drawn goes to it in place, so a
+      // part the site styles as `:target` stays open, without loading again or adding to the history; the visitor's
+      // scroll is restored below. An address that lost its `#` part takes it as it is.
+      if (now && now.href !== at.href) {
+        try {
+          const view = next.contentWindow;
+          if (new URL(now.href).hash) view?.location.replace(now.href); else view?.history.replaceState(view.history.state, "", now.href);
+        } catch { /* Not the site's page. */ }
+      }
       // Where the visitor has scrolled to by now.
       const { x, y } = now ?? at;
       // Scrolled while hidden (so it never shows its top), then again once shown, and once more as pictures still

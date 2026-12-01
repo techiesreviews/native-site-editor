@@ -101,6 +101,8 @@ export function createNativeSiteRuntime(ports: NativeSiteRuntimePorts) {
   // (shared/native-project.ts), so this list, with new files drafted in the
   // browser (`nativeFiles`), decides the site's pages and components.
   let nativeBaseFiles: string[] = [];
+  // The last save taken up as GitHub's layer, and when: its texts are the base before the snapshot after it comes.
+  let nativeBaseSaved: { commit: string; at: number } | undefined;
   let request = 0;
   const state: NativeSiteState = {
     opaqueText: new Map(), componentStyles: new Map(), missingComponentStyles: new Set(), componentStyleRequests: new Set(),
@@ -232,6 +234,7 @@ export function createNativeSiteRuntime(ports: NativeSiteRuntimePorts) {
       if (!draft.opaque) nativeBaseSources.set(draft.path, draft.content);
       if (!nativeBaseFiles.includes(draft.path)) nativeBaseFiles = [...nativeBaseFiles, draft.path];
     }
+    if (nativeBaseSaved?.commit !== result.commit) nativeBaseSaved = { commit: result.commit, at: Date.now() };
     if (nativeSite) ports.changed();
   }
 
@@ -280,6 +283,8 @@ export function createNativeSiteRuntime(ports: NativeSiteRuntimePorts) {
       sources: nativeBaseSources,
       get files() { return nativeBaseFiles; },
       set files(files: string[]) { nativeBaseFiles = files; },
+      /** The last save taken up as this layer (`adoptSaved`), and when: the preview link's label for these texts. */
+      get saved() { return nativeBaseSaved; },
     },
     state,
     /** The text of `path` now, as the preview reads it (pages, templates, stylesheets, settings). */

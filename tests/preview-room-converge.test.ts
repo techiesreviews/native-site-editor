@@ -90,7 +90,7 @@ async function play(seed: number, length: number) {
   // Lex's tabs: the save each holds and when it took it up, and its room options while serving.
   const tabs = Array.from({ length: 3 }, (_, index) => {
     const tab = { name: `tab${index}`, save: saves[0], at: ++clock, options: undefined as LiveRoomOptions | undefined, peer: undefined as string | undefined,
-      looks: [] as (() => void)[], served: undefined as { close(): void } | undefined, id: "" };
+      looks: [] as (() => void)[], served: undefined as { close(): void } | undefined };
     return tab;
   });
   const startTab = async (tab: typeof tabs[number]) => {
@@ -117,12 +117,12 @@ async function play(seed: number, length: number) {
   };
   // Visitors: the room logic of each, its socket, and what it was drawn and sent.
   const visitors = Array.from({ length: 4 }, (_, index) => {
-    const state = { name: `visitor${index}`, peer: undefined as string | undefined, shown: false, draws: 0 };
+    const state = { name: `visitor${index}`, peer: undefined as string | undefined, shown: false };
     const wire = sessionWire<HostMessage>(() => (state.peer ? { send: async (frame: Uint8Array) => room.send(state.peer!, frame) } : undefined),
       (message, from) => logic.heard(message, from), () => undefined);
     const logic = createPreviewVisitor({
       me: (index + 1).toString(16).repeat(16), send: (message: VisitorMessage) => wire.send(message),
-      shown: () => state.shown, draw: () => { state.shown = true; state.draws++; }, later: () => () => undefined,
+      shown: () => state.shown, draw: () => { state.shown = true; }, later: () => () => undefined,
     });
     return Object.assign(state, { logic, wire });
   });
@@ -291,7 +291,7 @@ async function handRoom() {
       else if (event.kind === "key") logic.joined();
       else wire.receive(event.bytes, event.from);
     });
-    return { logic, seen };
+    return { logic, seen, peer };
   };
   const settle = async () => {
     for (let round = 0; round < 4 || room.busy(); round++) {
@@ -330,6 +330,56 @@ test("two tabs of Lex's on different saves: a visitor follows the one that took 
   assert.equal(await hand.ask(one.logic, "/"), "<h1>Fresh</h1>");
   assert.equal(one.seen.draws, draws);
   saver.served?.close();
+});
+
+test("a visitor opening the link draws nothing until every tab of Lex's in the room has said hello, so it never shows an older save first (TOOLS-510)", async () => {
+  const old: Save = { commit: "c1", files: { "index.html": "<h1>Old</h1>" } };
+  const fresh: Save = { commit: "c2", files: { "index.html": "<h1>Fresh</h1>" } };
+  const hand = await handRoom();
+  const stale = await hand.openTab(old, 1);
+  const saver = await hand.openTab(fresh, 2);
+  const one = hand.visitor();
+  // Only the stale tab hears the visitor at first, so only its hello reaches it.
+  for (let round = 0; round < 6; round++) {
+    for (const peer of [one.peer, stale.peer!]) while (hand.room.step(peer)) { /* Delivered. */ }
+    await pause(5);
+  }
+  assert.equal(one.logic.following(), undefined, "the other tab in the room has not said hello yet");
+  assert.equal(one.seen.draws, 0);
+  // The newer tab's hello comes: the page is drawn once, from it.
+  await hand.settle();
+  assert.equal(one.seen.draws, 1);
+  assert.equal(await hand.ask(one.logic, "/"), "<h1>Fresh</h1>");
+  stale.served?.close();
+  saver.served?.close();
+});
+
+test("a visitor opening the link while a tab of Lex's never says hello draws from the others after a short wait (TOOLS-510)", async () => {
+  let waits: (() => void)[] = [];
+  const draws: string[] = [];
+  const logic = createPreviewVisitor({ me: "e".repeat(16), send: () => undefined, shown: () => draws.length > 0, draw: (start) => { draws.push(start); },
+    later: (run) => { waits.push(run); return () => { waits = waits.filter((item) => item !== run); }; } });
+  logic.members(new Map([["tab-a", "editor"], ["tab-b", "editor"], ["me", "guest"]]));
+  logic.joined();
+  logic.heard({ t: "hello", host: "a", version: "a:1", start: "/", saved: 1, commit: "c1" }, { peer: "tab-a", access: "editor" });
+  assert.deepEqual(draws, []);
+  assert.equal(waits.length, 1, "one wait for the tab that has not answered");
+  // Tab b never answers: once the wait is over, the page is drawn from tab a.
+  waits[0]();
+  assert.deepEqual(draws, ["/"]);
+  assert.equal(logic.following(), "a");
+  // Tab b leaves before the wait was over, in another room: the page is drawn at once, and the wait goes.
+  const other: string[] = [];
+  let left: (() => void)[] = [];
+  const second = createPreviewVisitor({ me: "f".repeat(16), send: () => undefined, shown: () => other.length > 0, draw: (start) => { other.push(start); },
+    later: (run) => { left.push(run); return () => { left = left.filter((item) => item !== run); }; } });
+  second.members(new Map([["tab-a", "editor"], ["tab-b", "editor"]]));
+  second.joined();
+  second.heard({ t: "hello", host: "a", version: "a:1", start: "/", saved: 1, commit: "c1" }, { peer: "tab-a", access: "editor" });
+  assert.deepEqual(other, []);
+  second.members(new Map([["tab-a", "editor"]]));
+  assert.deepEqual(other, ["/"]);
+  assert.deepEqual(left, [], "the wait was let go");
 });
 
 test("a visitor in before a second tab of Lex's opens hears of that tab, and follows it once it holds a newer save (TOOLS-510)", async () => {

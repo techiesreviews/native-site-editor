@@ -63,7 +63,7 @@ function setup(paths = Object.keys(TEXTS).filter((path) => !path.startsWith("fon
   const calls: string[] = [], fetched: string[][] = [], started: { request: number; deferred?: boolean }[] = [];
   const preview: { warnings?: unknown[]; unreadable?: ReadonlyMap<string, string>; activated?: NativeSite; error?: string; updated?: Record<string, string> } = {};
   const runtime = createNativeSiteRuntime({
-    scope: () => undefined, shown: () => undefined, drafts: () => ({ get: () => undefined, list: () => [] }), mounted: () => undefined,
+    scope: () => undefined, shown: () => scope, drafts: () => ({ get: () => undefined, list: () => [] }), mounted: () => undefined,
     clean: new CleanSourceCache(() => "o"), textKey: () => "", route: () => "/", openFile: () => undefined, pageStyles: () => [],
     find: async () => undefined, readTexts: async () => ({ texts: new Map(), unreadable: [] }), unreadable: () => {}, changed: () => {}, closed: () => {},
   });
@@ -397,4 +397,31 @@ test("a preview link's files are the last saved version: drafts, deletions and u
   const next = loading.savedHead();
   assert.equal(next?.commit, "e".repeat(40));
   assert.ok(next!.at > first!.at, "a new commit is taken up later");
+});
+
+test("a save is the preview link's version as soon as its texts are taken up, before the snapshot after it comes", async () => {
+  const { loading, runtime, appStore, workspaceSession, snapshot, setScope } = setup();
+  await loading.activateNativeSite(REPO, snapshot, workspaceSession.begin());
+  setScope(SCOPE);
+  const before = loading.savedHead();
+  await new Promise(resolve => setTimeout(resolve, 2));
+  // The save went through: its texts are GitHub's layer at once, a new page and an edited one.
+  const saved = "f".repeat(40);
+  const submitted = (path: string, content: string): SavedDraft => ({ ...SCOPE, version: 1, path, baseSha: shaOf(path), original: "", content, updatedAt: 0 });
+  runtime.adoptSaved(SCOPE, { commit: saved, branch: "main", url: "", files: [], unchanged: false }, [submitted("index.html", "<h1>Saved</h1>"), submitted("contact.html", "<h1>New</h1>")]);
+  const files = await loading.nativeSavedFiles();
+  assert.equal(files?.held("index.html"), "<h1>Saved</h1>");
+  assert.equal(files?.held("contact.html"), "<h1>New</h1>");
+  assert.ok(files?.paths.includes("contact.html"));
+  // The same moment, its commit labels them: the texts and their label change together.
+  const head = loading.savedHead();
+  assert.equal(head?.commit, saved);
+  assert.ok(head!.at > before!.at);
+  // The snapshot after the save comes: the same commit keeps its time.
+  appStore.snapshot.value = { ...snapshot, commit: saved };
+  assert.deepEqual(loading.savedHead(), head);
+  // A newer commit from outside (a push) is newer than the save.
+  await new Promise(resolve => setTimeout(resolve, 2));
+  appStore.snapshot.value = { ...snapshot, commit: "a".repeat(40) };
+  assert.equal(loading.savedHead()?.commit, "a".repeat(40));
 });
