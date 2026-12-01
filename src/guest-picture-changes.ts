@@ -70,6 +70,16 @@ export function createGuestPictureChanges(ports: GuestPictureChangesPorts) {
     return "written";
   }
 
+  /** The picture as the image popup opens on it: the render is noted before Lex's page is `read`, so the page is
+   * never older than the render a crop names. Undefined when the page has no picture at `target` (`tagIn` its start
+   * tag in those files), or it is no longer selected once read. */
+  async function opening<Files>(target: GuestTarget, read: () => Promise<Files | undefined>, tagIn: (files: Files, at: GuestTarget) => Promise<string | undefined>) {
+    const seen = ports.seen();
+    const files = await read();
+    const tag = files === undefined ? undefined : await tagIn(files, target);
+    return files !== undefined && tag !== undefined && ports.still(target) ? { seen, tag, files } : undefined;
+  }
+
   /** A crop made in the image popup, which opened on render `opened.seen` with the picture's start tag `opened.tag`.
    * It names that render, or, while the same picture stays selected with the same tag on Lex's page now, the latest
    * render, taken before Lex's page is read: Lex's tab keeps only recent renders, and a change elsewhere meanwhile
@@ -80,5 +90,5 @@ export function createGuestPictureChanges(ports: GuestPictureChangesPorts) {
     return ports.closed() ? undefined : await ports.write({ kind: "crop", ...target, edit, recrop }, on);
   }
 
-  return { upload, choose, crop };
+  return { upload, choose, opening, crop };
 }
