@@ -16,11 +16,14 @@ const root = new URL("../", import.meta.url);
 /** The calls that write, by the files they are made in (a call's name read without its calls' brackets, so
  * `ports.draftStore().save` is `ports.draftStore.save`). Anywhere: the editor's guarded edits and draft writes. In the
  * Inbox, also each port that changes the site, the editor or a row's state: Media's Decorative, a request to the agent
- * or letting one go, a fix's write, Page settings, Edit component mode, a selection, and a row's state. */
+ * or letting one go, a fix's write, Page settings, Edit component mode, a selection, and a row's state. In a synced
+ * session guest's modules (sweep 2026-12-01 item 2), also a change sent to Lex's tab (the bar's `write` helper, its
+ * port, the asks' `change`) and Lex's tab's picture write (`ports.image`). */
 const writes: readonly { files: RegExp; call: RegExp; text: RegExp }[] = [
   { files: /^src\//, call: /(?:^|\.)edits\.(?:run|now)$/, text: /\bedits\b/ },
   { files: /^src\//, call: /(?:^|\.)(?:draftStore|drafts|store)\.(?:save|remove)$/, text: /\b(?:store|draftStore|drafts)\b/ },
   { files: /^src\/inbox\//, call: /(?:^|\.)(?:describe|ask|dismiss|write|pageDetails|editComponent|select|set)$/, text: /\w/ },
+  { files: /^src\/guest-/, call: /^(?:ports\.)?write$|(?:^|\.)asks\.change$|^ports\.image$/, text: /\b(?:write|change|image)\b/ },
 ];
 
 /** Modules that waited and then wrote with no race test when this check came in (2026-11-17), each with why it may
@@ -146,6 +149,15 @@ test("the check finds an await before a write, in the function that waits", () =
   assert.equal(waitThenWrite(inbox, "async function go(ports) { await ports.open(); ports.pageDetails(); }").length, 1);
   assert.deepEqual(waitThenWrite("src/x.ts", "async function go(ports) { await ports.open(); ports.pageDetails(); }"), []);
   assert.equal(waitThenWrite(inbox, "class A { async ask(link) { await link.ready(); states.set(1, 2); } }").length, 1);
+  // A guest's change sent after a wait, as the bar's upload once did (sweep 2026-12-01 item 2): through its `write`
+  // helper or port, or the asks' change; and Lex's tab's picture write. Only in the guest's modules.
+  const upload = "async function upload(target, file, on) {\n  send({ t: \"hold\", seen: on });\n  const data = await base64(file);\n  return await write({ kind: \"upload\", ...target, data }, on);\n}";
+  assert.deepEqual(waitThenWrite("src/guest-edit-bar.ts", upload), [{ file: "src/guest-edit-bar.ts", line: 1, wait: 3, write: "write", writeLine: 4 }]);
+  assert.equal(waitThenWrite("src/guest-picture-changes.ts", upload.replace("write(", "ports.write(")).length, 1);
+  assert.equal(waitThenWrite("src/guest-edit-bar.ts", "async function send(change) { await ready(); asks.change(change, 1); }").length, 1);
+  assert.equal(waitThenWrite("src/guest-edits.ts", "async function place(ports, at) { const proof = await ports.proof(); return ports.image(at, {}, proof); }").length, 1);
+  assert.deepEqual(waitThenWrite("src/x.ts", upload), []);
+  assert.deepEqual(waitThenWrite("src/guest-edit-bar.ts", "async function crop(target) { await ready(); pictures.write(target); }"), []);
 });
 
 test("a race test counts for the modules it imports for their values, and only when it calls forEachAwait", () => {
