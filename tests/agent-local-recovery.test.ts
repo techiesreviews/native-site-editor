@@ -9,7 +9,7 @@ import { draftDatabaseName, draftKey, type SavedDraft } from "../src/drafts.ts";
 import { memoryUploadBytes, uploadKey } from "../src/uploads.ts";
 import { unzipStored } from "../src/zip.ts";
 import { payloadIdentity, workspaceKey, type AgentReceipt } from "../shared/agent-command.ts";
-import { fakeIndexedDB } from "./support/fake-agent-indexeddb.ts";
+import { draftRows, fakeIndexedDB } from "./support/fake-agent-indexeddb.ts";
 
 // Ticket 10: receipts and their fences stay within 24 hours, 1,000 receipts and 1 MiB per
 // workspace without letting a late delivery apply; a full browser storage is relieved and the
@@ -90,7 +90,7 @@ test("a commit past 1,000 receipts evicts the oldest; its late delivery and a re
     await assert.rejects(records.commit(late), code("conflict"));
   }
   assert.equal((await records.workspace(workspace)).revision, revision);
-  assert.equal(fake.stores.get("drafts")!.size, RECEIPT_LIMIT + 1, "drafts are never evicted");
+  assert.equal(draftRows(fake).size, RECEIPT_LIMIT + 1, "drafts are never evicted");
 });
 
 test("an evicted id reused with a fresh issue time, other work and current proofs stays refused for the day", async () => {
@@ -104,7 +104,7 @@ test("an evicted id reused with a fresh issue time, other work and current proof
   reused.receipt.payloadIdentity = payloadIdentity({ other: "work" });
   await assert.rejects(records.commit(reused), code("conflict"));
   assert.equal((await records.workspace(workspace)).revision, revision);
-  assert.equal(fake.stores.get("drafts")!.has(draftKey(scope, "elsewhere.html")), false);
+  assert.equal(draftRows(fake).has(draftKey(scope, "elsewhere.html")), false);
 });
 
 test("fences age out after a day; deliveries they refused stay refused by age and horizon", async () => {
@@ -123,7 +123,7 @@ test("fences age out after a day; deliveries they refused stay refused by age an
   assert.deepEqual(fences, [], "tombstone, revocation and receipt are gone");
   // Each late delivery was issued over 23 hours ago: unknown, never a fresh edit.
   for (const late of [applied, cancelled, revoked]) await assert.rejects(records.commit({ ...late, expectedRevision: 1 }), code("conflict"));
-  assert.equal(fake.stores.get("drafts")!.size, 1);
+  assert.equal(draftRows(fake).size, 1);
   // A command issued now still applies.
   await records.commit({ ...command("fresh", "fresh.html", start + DAY), expectedRevision: 1 });
   assert.equal((await records.workspace(workspace)).revision, 2);
@@ -133,7 +133,7 @@ test("a command issued more than 23 hours ago is refused before mutation", async
   // Age is measured on the records' clock; a second Date.now() drifted past it on a busy machine.
   const { fake, records, now } = setup();
   await assert.rejects(records.commit(command("old", "old.html", now() - COMMAND_MAX_AGE_MS - 1)), code("conflict"));
-  assert.equal(fake.stores.get("drafts")!.size, 0);
+  assert.equal(draftRows(fake).size, 0);
 });
 
 test("full storage: expired receipts and completed history go, unfinished work stays, and the edit applies once on retry", async () => {
@@ -154,7 +154,7 @@ test("full storage: expired receipts and completed history go, unfinished work s
   assert.deepEqual([...fake.stores.get("receipts")!.values()].map((receipt) => (receipt as AgentReceipt).operationId).sort(), ["now", "recent"]);
   assert.deepEqual((await records.conversations(workspace)).map((item) => item.id), ["open"]);
   await assert.rejects(records.commit({ ...command("cancelled"), expectedRevision: 3 }), code("cancelled"));
-  assert.deepEqual([...fake.stores.get("drafts")!.keys()].sort(), ["now.html", "recent.html", "yesterday.html"].map((path) => draftKey(scope, path)));
+  assert.deepEqual([...draftRows(fake).keys()].sort(), ["now.html", "recent.html", "yesterday.html"].map((path) => draftKey(scope, path)));
   assert.equal(status.problem, undefined);
 });
 
@@ -175,7 +175,7 @@ test("quota relief turns a live receipt over ten minutes old into a marker: its 
   // Redelivered, or reused with a fresh issue time and current proofs: refused, nothing written.
   for (const late of [{ ...old, expectedRevision: 2 }, { ...command("old", "again.html"), expectedRevision: 2 }])
     await assert.rejects(records.commit(late), code("conflict"));
-  assert.deepEqual([...fake.stores.get("drafts")!.keys()].sort(), [draftKey(scope, "now.html"), draftKey(scope, "old.html"), otherKey].sort());
+  assert.deepEqual([...draftRows(fake).keys()].sort(), [draftKey(scope, "now.html"), draftKey(scope, "old.html"), otherKey].sort());
   const other = await records.workspace(elsewhere);
   assert.deepEqual([other.revision, other.generation], [1, 3]);
 });
@@ -192,16 +192,16 @@ test("storage still full after relief stops agent edits before any write; Try ag
   assert.equal(status.problem?.reason, "full");
   assert.equal(told, 1);
   // Unsaved drafts stay; the failed edit left nothing.
-  assert.deepEqual([...fake.stores.get("drafts")!.keys()], [draftKey(scope, "before.html")]);
+  assert.deepEqual([...draftRows(fake).keys()], [draftKey(scope, "before.html")]);
   assert.equal(await records.receipt(workspace, "full", "grant"), undefined);
   // Stopped: refused before a transaction, even with space again.
   fake.state.failPutsInto = undefined;
   await assert.rejects(records.commit({ ...command("next"), expectedRevision: 1 }), code("unavailable"));
-  assert.equal(fake.stores.get("drafts")!.size, 1);
+  assert.equal(draftRows(fake).size, 1);
   status.resume();
   assert.equal(status.problem, undefined);
   await records.commit({ ...command("next"), expectedRevision: 1 });
-  assert.equal(fake.stores.get("drafts")!.size, 2);
+  assert.equal(draftRows(fake).size, 2);
   unsubscribe();
 });
 
@@ -211,7 +211,7 @@ test("full storage with nothing to evict stops without a second attempt", async 
   await assert.rejects(records.commit(command("full")), code("aborted"));
   assert.equal(fake.state.refusedPuts, 1, "one attempt");
   assert.equal(status.problem?.reason, "full");
-  assert.equal(fake.stores.get("drafts")!.size, 0);
+  assert.equal(draftRows(fake).size, 0);
 });
 
 test("an uncertain commit that landed is settled from its receipt and applied exactly once", async () => {
@@ -221,7 +221,7 @@ test("an uncertain commit that landed is settled from its receipt and applied ex
   const result = await records.commit(input);
   assert.equal(result.duplicate, false, "this commit's own: still to be published");
   assert.equal(result.receipt.revision, 1);
-  assert.equal(fake.stores.get("drafts")!.size, 1);
+  assert.equal(draftRows(fake).size, 1);
   assert.equal(fake.stores.get("receipts")!.size, 1);
   assert.equal((await records.workspace(workspace)).revision, 1);
   assert.equal(status.problem, undefined);
@@ -240,7 +240,7 @@ test("a retry that lands but reports a full storage is settled from its receipt:
   const result = await records.commit(command("retried"));
   assert.equal(result.duplicate, false);
   assert.equal((await records.workspace(workspace)).revision, 1);
-  assert.equal(fake.stores.get("drafts")!.size, 1);
+  assert.equal(draftRows(fake).size, 1);
   assert.equal(status.problem, undefined);
 });
 
@@ -279,7 +279,7 @@ test("after a reload the failed edit is unknown and the committed drafts and rec
   const reloaded = indexedDbAgentRecords(draftDatabaseName, fake.factory);
   assert.ok(await reloaded.receipt(workspace, "kept", "grant"));
   assert.equal(await reloaded.receipt(workspace, "lost", "grant"), undefined);
-  assert.deepEqual([...fake.stores.get("drafts")!.keys()], [draftKey(scope, "kept.html")]);
+  assert.deepEqual([...draftRows(fake).keys()], [draftKey(scope, "kept.html")]);
   // It never applied, so its delivery now applies once.
   assert.equal((await reloaded.commit(failed)).duplicate, false);
 });

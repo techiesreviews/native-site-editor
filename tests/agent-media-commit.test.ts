@@ -12,7 +12,7 @@ import { DraftStore, draftDatabaseName, indexedDbDrafts, type DraftScope, type S
 import { mediaDraftTransaction, type MediaDraftHost } from "../src/page-builder/media-draft-transaction";
 import { applyMediaWorkspaceBatch, type MediaWorkspaceContext, type MediaWorkspaceBatch } from "../src/page-builder/media-workspace";
 import { indexedDbUploadBytes, uploadKey, gitBlobSha, sweepUploads } from "../src/uploads";
-import { fakeIndexedDB } from "./support/fake-agent-indexeddb";
+import { draftRows, fakeIndexedDB } from "./support/fake-agent-indexeddb";
 import { liveAuthor, type LiveAuthor } from "../src/live-author";
 
 const partial = <T>(value: Partial<T>): T => value as T;
@@ -90,7 +90,7 @@ async function setup(t: TestContext, extraMedia: string[] = [], race?: AwaitRace
   }
   const scope: DraftScope = { account: `media-${++sequence}`, repoId: 1, repo: "lex/site", branch: "main" };
   const db = indexedDbDrafts(draftDatabaseName, factory);
-  const store = new DraftStore(storage(), { ...db, write: changes => { writes++; return db.write(changes); } });
+  const store = new DraftStore(storage(), { ...db, update: (keys, decide) => { writes++; return db.update(keys, decide); } });
   await store.load(scope.account, () => import("../src/drafts-recovery.ts"));
   const bytes = indexedDbUploadBytes();
   const observedBytes = { ...bytes, put: async (key: string, blob: Blob) => { stages++; await bytes.put(key, blob); events.push("bytes durable"); },
@@ -395,7 +395,7 @@ test("abort at every real media preparation, upload and commit await cancels wit
     const f = state.fixture!, won = state.won!;
     if (won) applied++; else cancelled++;
     assert.equal((await f.records.status(f.scope, f.command.id, "grant")).status, won ? "applied" : "cancelled");
-    assert.equal(f.drafts.stores.get("drafts")!.size, won ? 3 : 0);
+    assert.equal(draftRows(f.drafts).size, won ? 3 : 0);
     assert.equal(f.drafts.stores.get("receipts")!.size, won ? 1 : 0);
     assert.equal(f.store.list(f.scope).length, won ? 3 : 0);
     assert.equal(f.counts().steps, won ? 1 : 0);
