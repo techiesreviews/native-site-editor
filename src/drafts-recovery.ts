@@ -67,7 +67,7 @@ export interface DraftRecovery extends Omit<DraftDatabase, "pair" | "update" | "
 const RECOVERY_INCOMPLETE = "Some drafts could not be recovered.";
 /**
  * Only the removal of the legacy bytes failed. The change itself committed (a removal puts its discard
- * record, a save deletes it), and the copy left behind is no newer than that change, so it never comes
+ * record, a save puts its own change record in its place), and the copy left behind is no newer than that change, so it never comes
  * back as the draft. Nothing failed to save: this is the store's notice, never its error.
  */
 const CLEANUP_FAILED = "Browser storage could not be updated. An old copy of a draft is still stored in this browser.";
@@ -173,8 +173,9 @@ export function recoverDrafts(
     };
     let resolved = false as boolean | "repaired";
     await from.update([file, discardKey(file)], ([record, discard]) => {
-      // A discard record it cannot read has no time, and nothing counts as made after it.
-      const discardedAt = discard === undefined ? -Infinity : validDraft(file, discard)?.updatedAt;
+      // A save's change record is no discard. A discard record it cannot read has no time, and nothing counts as made after it.
+      const saved = typeof discard === "object" && discard !== null && "savedAt" in discard;
+      const discardedAt = discard === undefined || saved ? -Infinity : validDraft(file, discard)?.updatedAt;
       const after = (time: unknown) => typeof time === "number" && Number.isFinite(time) && typeof discardedAt === "number" && time > discardedAt;
       const current = validDraft(file, record);
       const held = current && after(current.updatedAt) && !current.opaque && !current.upload ? current : undefined;
