@@ -138,6 +138,7 @@ interface ServiceWorkerScope {
  */
 export function previewServiceWorker(scope: ServiceWorkerScope) {
   const SITE = /^(\/s\/(?:[a-z0-9-]{1,40}-)?[a-f\d]{72})\/site(\/.*)$/;
+  const LIVE = /^\/s\/(?:[a-z0-9-]{1,40}-)?[a-f\d]{72}\/live$/;
   const WAIT_MS = 20_000;
   /** How long a link's page has to say how it is (a page from before this check never answers). */
   const STATE_MS = 1_000;
@@ -224,6 +225,8 @@ export function previewServiceWorker(scope: ServiceWorkerScope) {
     const request = event.request;
     const url = new URL(request.url);
     if (url.origin !== scope.location.origin || (request.method !== "GET" && request.method !== "HEAD")) return;
+    // A link page's look at whether the preview runs is never a site's file: it goes to the network as the page sent it.
+    if (LIVE.test(url.pathname)) return;
     const inSite = SITE.exec(url.pathname);
     // A page's own load is answered for the frame it makes; a file for the frame (or page) asking.
     if (inSite) { event.respondWith(serve(inSite[1], inSite[2], request, request.mode === "navigate" ? event.resultingClientId || undefined : event.clientId || undefined)); return; }
