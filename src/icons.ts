@@ -12,7 +12,6 @@ import arrowRight from "@phosphor-icons/core/regular/arrow-right.svg?raw";
 import arrowUp from "@phosphor-icons/core/regular/arrow-up.svg?raw";
 import arrowUpRight from "@phosphor-icons/core/regular/arrow-up-right.svg?raw";
 import arrowsClockwise from "@phosphor-icons/core/regular/arrows-clockwise.svg?raw";
-import broadcast from "@phosphor-icons/core/regular/broadcast.svg?raw";
 import caretDown from "@phosphor-icons/core/regular/caret-down.svg?raw";
 import caretLeft from "@phosphor-icons/core/regular/caret-left.svg?raw";
 import caretRight from "@phosphor-icons/core/regular/caret-right.svg?raw";
@@ -23,7 +22,6 @@ import copy from "@phosphor-icons/core/regular/copy.svg?raw";
 import dotsSixVertical from "@phosphor-icons/core/regular/dots-six-vertical.svg?raw";
 import dotsThree from "@phosphor-icons/core/regular/dots-three.svg?raw";
 import file from "@phosphor-icons/core/regular/file.svg?raw";
-import fileDashed from "@phosphor-icons/core/regular/file-dashed.svg?raw";
 import folder from "@phosphor-icons/core/regular/folder.svg?raw";
 import folderOpen from "@phosphor-icons/core/regular/folder-open.svg?raw";
 import gear from "@phosphor-icons/core/regular/gear.svg?raw";
@@ -53,7 +51,6 @@ const icons = {
   "arrow-up": arrowUp,
   "arrow-up-right": arrowUpRight,
   "arrows-clockwise": arrowsClockwise,
-  broadcast,
   "caret-down": caretDown,
   "caret-left": caretLeft,
   "caret-right": caretRight,
@@ -64,7 +61,6 @@ const icons = {
   "dots-six-vertical": dotsSixVertical,
   "dots-three": dotsThree,
   file,
-  "file-dashed": fileDashed,
   folder,
   "folder-open": folderOpen,
   "github-logo": githubLogo,

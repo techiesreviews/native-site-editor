@@ -94,7 +94,7 @@ const agentPresence = createAgentPresence({
 // An agent stopped in another tab of this browser (ticket am-12) goes from this one's views too.
 window.addEventListener("storage", event => { if (event.key === STOPPED_AGENTS_KEY) { agentStops.reread(); agentPresence.stopsChanged(); } });
 function nextLoad(scope?: WorkspaceScope) { workspaceSession.next(scope); finishedWork.loading(scope); agentPresence.loaded(); workingPart.left(); share.check(); previewShare.sync(); return workspaceSession.begin(); }
-const { share, preview: previewShare } = createWorkspaceShares({ shown: shownScope, siteOpen: () => Boolean(runtime.site), login: () => info?.user?.login, begin: () => workspaceSession.begin(), preview: () => nativePreview, previewLinks: () => Boolean(info?.previewLinks), files: () => nativeSiteFiles() }); // Share to edit (slice 30), Share preview (slice 35)
+const { share, preview: previewShare } = createWorkspaceShares({ shown: shownScope, siteOpen: () => Boolean(runtime.site), login: () => info?.user?.login, begin: () => workspaceSession.begin(), preview: () => nativePreview, previewLinks: () => Boolean(info?.previewLinks), files: () => nativeSavedFiles(), saved: () => savedHead() }); // Share to edit (slice 30), Share preview (slice 35)
 const cleanSources = new CleanSourceCache(() => info?.user?.login);
 // The open native site's state (src/native-site-runtime.ts); its preview adapter is the site preview below.
 const runtime = createNativeSiteRuntime({
@@ -125,7 +125,7 @@ const finishedWork = createFinishedElsewhere({ draw: (notes) => workspace.reposi
 // Made before anything hands its functions on: later consts and `let` state go in as getters, the text index as an arrow.
 const { readFile, readFiles, readBlob, readNativeTexts, noteNativeUnreadable, nativePreviewUnreadable, showNativeWarnings, updateCurrentPageLabel,
   loadNativeShownFiles, loadNativeStyleFiles, nativeRouteShownSources, loadNativeAssets, forgetDraftedAssets, loadNativeComponentStyles,
-  listRepositoryFiles, nativeSiteFiles, activateNativeSite } = createSiteLoading({
+  listRepositoryFiles, nativeSiteFiles, nativeSavedFiles, savedHead, activateNativeSite } = createSiteLoading({
   runtime, appStore, workspaceSession, api, cleanSources, element, draftScope, findEntry, entryAt, nativeLinkedSheets, updateNativePreviewSources,
   updateNativePreviewAssets, nativeModeActive, withSiteConfig, nativeRouteForPath, nativeRouteInfo, updateAgentContext,
   get repositoryIndex() { return repositoryIndex; }, get nativePreview() { return nativePreview; }, get pageStructure() { return pageStructure; },

@@ -26,7 +26,7 @@ import { relayObjectName, type RelaySocket } from "../worker/agent-relay";
 import { countedSocket, startCountedWorker } from "./fakes/counted-agent";
 import { createMemoryWorkspace, deferred } from "./fakes/memory-workspace";
 import { forEachAwait } from "./support/await-race";
-import { fakeIndexedDB } from "./support/fake-agent-indexeddb";
+import { draftRows, fakeIndexedDB } from "./support/fake-agent-indexeddb";
 import { commit, editorTab, files, origin, payload, repo, signIn, siteContext } from "./mcp-harness";
 
 const workspace = { account: "lex", repoId: repo.id, branch: "main" };
@@ -490,7 +490,7 @@ test("duplicate edit_file joins in flight and returns the receipt before re-read
   assert.deepEqual(await f.run({ ...input, createdAt: Date.now() + 1 }), a);
   assert.deepEqual(f.counts(), counts, "receipt lookup must precede context and file reads");
   assert.equal(f.commands.length, 1); assert.equal(f.counts().history, 1);
-  assert.equal(f.fake.stores.get("drafts")!.size, 1);
+  assert.equal(draftRows(f.fake).size, 1);
   const reuse = await f.run(request("write_file", { path: "index.html", content: "different" }, input.id));
   assert.equal(reuse.ok, false);
   assert.match(!reuse.ok ? reuse.message : "", /different work/);
@@ -511,7 +511,7 @@ test("unchanged edits record a fenced receipt that reserves their id; stale prep
   assert.deepEqual(await f.run(input), first);
   assert.equal(f.commands.length, 0);
   assert.ok(await f.records.receipt(workspace, input.id, input.grantId));
-  assert.equal(f.fake.stores.get("drafts")?.size ?? 0, 0);
+  assert.equal(draftRows(f.fake).size, 0);
   // The id stays reserved: different work, another grant, or a new tools instance over the same records is refused.
   const reuse = request("delete_file", { path: "index.html" }, input.id);
   assert.match(String(JSON.stringify(await f.run(reuse))), /already used for different work/);
@@ -600,7 +600,7 @@ test("already-authorized edit and duplicate: 3 auth + 1 real relay dispatch, 0 r
       assert.equal(h.github.requests.length, 0);
     }
     assert.equal(browser.commands.length, 1); assert.equal(browser.counts().history, 1);
-    assert.equal(browser.fake.stores.get("drafts")!.size, 1);
+    assert.equal(draftRows(browser.fake).size, 1);
     t.diagnostic("call counts: auth=3 dispatch=1 resultPolls=0 serverDraftFetches=0; duplicates: draft=1 history=1");
   } finally { await h.worker.dispose(); }
 });
@@ -688,7 +688,7 @@ for (const operation of ["update_active_draft", "create_file_draft"] as const) t
   const first = await run();
   assert.deepEqual(await run(), first);
   assert.equal(source(command.path), "after");
-  assert.equal(fake.stores.get("drafts")!.size, 1); assert.equal(fake.stores.get("receipts")!.size, 1);
+  assert.equal(draftRows(fake).size, 1); assert.equal(fake.stores.get("receipts")!.size, 1);
   assert.equal(memory.steps().length, 1); assert.equal(memory.undo(), true); assert.equal(memory.undo(), false);
   t.after(() => store.flush());
 });

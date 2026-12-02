@@ -239,6 +239,47 @@ test.describe("phone", () => {
     await sheet.getByRole("button", { name: "Pages", exact: true }).tap();
     await expect(sheet).toBeHidden();
   });
+
+  test("a long page title shows whole in the Menu's heading, and the Pages row keeps its arrow (320)", async ({ page, baseURL }) => {
+    await page.setViewportSize({ width: 320, height: 844 });
+    await startBlankSite(page, baseURL);
+    const sheet = page.getByRole("dialog", { name: "Menu", exact: true });
+    // The top bar's page name, which the Menu reads as it opens: a page whose title is long, and one longer still (a
+    // home page is always "Home"). The editor writes its own name again whenever the site updates, which a busy machine
+    // can make happen after the test set it, so the name is set and the Menu opened again until the Menu shows it.
+    await expect(page.locator("#current-page")).toHaveText("Home");
+    const pageName = sheet.locator(".top-bar-menu__title .top-bar-menu__page");
+    for (const title of ["Aleksandra Wiśniewska-Kowalczyk's homepage", "Aleksandra Wiśniewska-Kowalczyk's homepage and portfolio"]) {
+      await expect(async () => {
+        if (await sheet.isVisible()) {
+          await page.keyboard.press("Escape");
+          await expect(sheet).toBeHidden();
+        }
+        await page.locator("#current-page").evaluate((element, title) => { element.textContent = title; }, title);
+        await page.getByRole("banner").getByRole("button", { name: "Menu", exact: true }).tap();
+        await expect(sheet).toBeVisible();
+        await expect(pageName).toHaveText(`· ${title}`, { timeout: 1_000 });
+      }).toPass({ timeout: 15_000 });
+      // Every character of the heading's page name shows: it wraps instead of ending in an ellipsis.
+      expect(await pageName.evaluate((element) => element.scrollWidth <= element.clientWidth), title).toBe(true);
+      const headingBox = (await sheet.locator(".top-bar-menu__title").boundingBox())!;
+      expect(headingBox.x + headingBox.width).toBeLessThanOrEqual(320 + 0.5);
+      // The Pages row: the title may end in an ellipsis, but its arrow shows whole, inside the row.
+      const pages = sheet.getByRole("button", { name: "Pages", exact: true });
+      const row = (await pages.boundingBox())!;
+      const arrow = pages.locator(".top-bar-menu__end svg");
+      const arrowBox = (await arrow.boundingBox())!;
+      expect(arrowBox.width).toBeGreaterThanOrEqual(15.5);
+      expect(arrowBox.x + arrowBox.width, title).toBeLessThanOrEqual(row.x + row.width);
+      expect(await arrow.evaluate((icon) => {
+        const end = icon.parentElement!.getBoundingClientRect(), box = icon.getBoundingClientRect();
+        return box.left >= end.left && box.right <= end.right + 0.5;
+      }), title).toBe(true);
+      expect(await sheet.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+      await page.keyboard.press("Escape");
+      await expect(sheet).toBeHidden();
+    }
+  });
 });
 
 test("an ordinary repository lists no setup rows", async ({ page, baseURL }) => {

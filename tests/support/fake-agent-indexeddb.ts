@@ -4,6 +4,9 @@ import { draftKey, type SavedDraft } from "../../src/drafts.ts";
 // Deliberately partial DOM implementation of the IDB surface used by draft storage.
 const partial = <T>(value: Partial<T>): T => value as T;
 type Rows = Map<string, unknown>;
+/** The drafts a fake database holds, without the change records stored beside them in the same store. */
+export const draftRows = (fake: { stores: Map<string, Rows> }): Rows =>
+  new Map([...fake.stores.get("drafts") ?? []].filter(([key]) => key.startsWith("astro-site-editor:draft:v1:")));
 export function fakeIndexedDB(legacy?: SavedDraft, beforeOpen?: () => Promise<void>) {
   const stores = new Map<string, Rows>(legacy ? [["drafts", new Map([[draftKey(legacy, legacy.path), structuredClone(legacy)]])]] : []);
   const state = { version: legacy ? 1 : 0, openError: false, blocked: false, failPutAt: 0, failure: "AbortError", closed: 0,
@@ -12,7 +15,12 @@ export function fakeIndexedDB(legacy?: SavedDraft, beforeOpen?: () => Promise<vo
     /** The next readwrite transaction commits, then reports an abort with this error (an uncertain outcome). */
     abortAfterCommit: undefined as string | undefined, abortAfterCommitSkip: 0,
     /** Read-only transactions cannot start (a receipt that cannot be read). */
-    failReadonly: false };
+    failReadonly: false,
+    /**
+     * The page is gone (reloaded or closed): no answer reaches it, and only a transaction it committed
+     * itself (`commit()`) is stored, as Chrome drops the others with the page.
+     */
+    pageGone: false };
   const connections: IDBDatabase[] = [];
   const transactions: (() => void)[] = [];
   let busy = false;
@@ -38,9 +46,10 @@ export function fakeIndexedDB(legacy?: SavedDraft, beforeOpen?: () => Promise<vo
             if (state.failReadonly && mode !== "readwrite") throw new DOMException("Injected read failure", "UnknownError");
             const scope = typeof names === "string" ? [names] : [...names];
             for (const name of scope) assert.ok(stores.has(name));
-            let local: Map<string, Rows>, ended = false;
+            let local: Map<string, Rows>, ended = false, committed = false;
             const pending: (() => void)[] = [];
             const tx = partial<IDBTransaction>({ error: null, mode });
+            tx.commit = () => { committed = true; };
             const finish = () => { busy = false; start(); };
             tx.abort = () => {
               if (ended) throw new DOMException("Inactive", "InvalidStateError");
@@ -52,6 +61,7 @@ export function fakeIndexedDB(legacy?: SavedDraft, beforeOpen?: () => Promise<vo
               const next = pending.shift();
               if (next) { next(); if (!ended) setImmediate(step); return; }
               ended = true;
+              if (state.pageGone && !committed) { finish(); return; }
               if (mode === "readwrite") for (const [name, rows] of local) stores.set(name, rows);
               if (mode === "readwrite" && state.abortAfterCommit && state.abortAfterCommitSkip > 0) state.abortAfterCommitSkip--;
               else if (mode === "readwrite" && state.abortAfterCommit) {
@@ -59,7 +69,8 @@ export function fakeIndexedDB(legacy?: SavedDraft, beforeOpen?: () => Promise<vo
                 state.abortAfterCommit = undefined;
                 tx.onabort?.call(tx, event); finish(); return;
               }
-              tx.oncomplete?.call(tx, event); finish();
+              if (!state.pageGone) tx.oncomplete?.call(tx, event);
+              finish();
             };
             const enqueue = <T>(action: () => T) => {
               if (ended) throw new DOMException("Inactive", "TransactionInactiveError");
@@ -68,9 +79,10 @@ export function fakeIndexedDB(legacy?: SavedDraft, beforeOpen?: () => Promise<vo
                 try { Object.assign(request, { result: structuredClone(action()) }); }
                 catch (error) {
                   Object.assign(request, { error }); Object.assign(tx, { error });
-                  request.onerror?.call(request, event); tx.abort(); return;
+                  if (!state.pageGone) request.onerror?.call(request, event);
+                  tx.abort(); return;
                 }
-                request.onsuccess?.call(request, event);
+                if (!state.pageGone) request.onsuccess?.call(request, event);
               });
               return request;
             };

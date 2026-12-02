@@ -133,11 +133,10 @@
   inline-size: var(--size-touch);
   block-size: var(--size-touch);
 }
+/* A long page title takes more lines rather than ending in an ellipsis. */
 .top-bar-menu__page {
   min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: var(--type-base);
   font-weight: 400;
@@ -194,9 +193,16 @@ button.top-bar-menu__row:active {
   min-inline-size: 0;
   max-inline-size: 45%;
   color: var(--muted);
-  white-space: nowrap;
+}
+/* A long page title on the Pages row ends in an ellipsis; its arrow always shows whole. */
+.top-bar-menu__value {
+  min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.top-bar-menu__end > svg {
+  flex-shrink: 0;
 }
 .top-bar-menu__separator {
   margin: var(--space-3xs) var(--space-s);

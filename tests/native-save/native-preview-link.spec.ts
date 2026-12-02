@@ -3,13 +3,15 @@ import { openProjectMenu } from "./phone-menu";
 import { openEditor } from "../support/scenarios";
 import { clickOnText } from "./click-text";
 import { editorMounted } from "./drafts";
+import { publishButton, showPublish } from "./publish";
 
 // Preview link (slice 35, ticket 58; CONTEXT.md "Preview link"): Lex shares a preview from the project menu's Preview
 // link row (one row, as Connect to MCP: its dot and label are the state, and the row is the only control) and a customer opens
 // the link in another browser, on the preview Worker's own address (worker/preview-host.ts; `localhost` here, the
-// editor on 127.0.0.1). The real site shows there, its own scripts running, and Lex's typing arrives as he types.
-// Closing his editor shows "Not running"; opening it again brings the site back; turning the preview off refuses the
-// link. No request to the preview's address carries the editor's cookie, and every answer there says noindex.
+// editor on 127.0.0.1). The real site shows there, its own scripts running, as Lex last saved it (TOOLS-510): every
+// visitor sees the same page, and his edits arrive when he saves them. Closing his editor shows "Not running"; opening
+// it again brings the site back; turning the preview off refuses the link. No request to the preview's address carries
+// the editor's cookie, and every answer there says noindex.
 const pageErrors: string[] = [];
 const heading = "A native browser preview";
 // The frame on show (a page drawn again loads behind it first).
@@ -27,6 +29,23 @@ async function makeLink(page: Page) {
   await expect(previewLabel(page)).toHaveText("Link copied");
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(/^http:\/\/localhost:\d+\/s\/[\w-]+\/#k=[\w-]{43}$/);
   return page.evaluate(() => navigator.clipboard.readText());
+}
+/** Lex saves what he changed (Publish), as visitors see only what is saved. */
+async function save(page: Page) {
+  await showPublish(page);
+  await publishButton(page).click();
+  await expect(page.locator(".publish-menu__message")).toContainText("Saved to GitHub", { timeout: 30_000 });
+  await page.keyboard.press("Escape");
+}
+/** Lex adds `words` to the end of his heading, unsaved. */
+async function lexTypes(lex: Page, words: string) {
+  const lexHeading = lex.frameLocator(".native-preview-frame").locator(".hero h1");
+  await clickOnText(lexHeading);
+  await expect(lexHeading).toHaveAttribute("contenteditable", /.+/);
+  await lex.keyboard.press("End");
+  await lex.keyboard.type(words);
+  await lex.keyboard.press("Escape");
+  await expect(lexHeading).toContainText(words);
 }
 type SaidState = { ready: boolean; open: boolean; leaving: boolean; loading: string[] };
 /** What each link page in `customers` answers when the real service worker asks how it is (src/preview-visit.ts):
@@ -48,7 +67,7 @@ async function pageStates(customers: BrowserContext) {
   }) as (SaidState | undefined)[];
 }
 
-test("a visitor sees Lex's edits live; closing his editor shows not running; turning it off refuses the link", async ({ page: lex, browser, baseURL, context }) => {
+test("a visitor sees Lex's edits once saved; closing his editor shows not running; turning it off refuses the link", async ({ page: lex, browser, baseURL, context }) => {
   test.setTimeout(180_000);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   lex.on("pageerror", (error) => pageErrors.push(error.message));
@@ -110,18 +129,19 @@ test("a visitor sees Lex's edits live; closing his editor shows not running; tur
   await expect.poll(() => lex.evaluate(() => navigator.clipboard.readText())).toBe(link);
   await lex.keyboard.press("Escape");
 
-  // Lex types in his heading: the customer sees each change arrive.
-  await clickOnText(lexHeading);
-  await expect(lexHeading).toHaveAttribute("contenteditable", /.+/);
-  await lex.keyboard.press("End");
-  await lex.keyboard.type(" live");
-  await expect(previewHeading(visitor)).toHaveText(`${heading} live`, { timeout: 20_000 });
-  await lex.keyboard.press("Escape");
-
-  // Lex opens the link in his own browser too: the preview's address never gets the editor's cookie.
+  // Lex types in his heading. Not saved yet, it is his alone: a page opening the link now (Lex's own, in his browser)
+  // gets the heading as saved, like the customer's.
+  await lexTypes(lex, " live");
   const own = await context.newPage();
   await own.goto(link);
+  await expect(previewHeading(own)).toHaveText(heading, { timeout: 20_000 });
+  await expect(previewHeading(visitor)).toHaveText(heading);
+  // He saves: both pages show it.
+  await save(lex);
+  await expect(previewHeading(visitor)).toHaveText(`${heading} live`, { timeout: 20_000 });
   await expect(previewHeading(own)).toHaveText(`${heading} live`, { timeout: 20_000 });
+
+  // Lex's own page on the preview's address never got the editor's cookie.
   // Read while the page is open: closing it first can leave a request's headers unread (a loaded machine).
   const sent = (await Promise.all(previewRequests)).filter((request) => request !== undefined);
   await own.close();
@@ -135,7 +155,7 @@ test("a visitor sees Lex's edits live; closing his editor shows not running; tur
   await expect(visitor.getByRole("heading", { name: "Not running" })).toBeVisible({ timeout: 20_000 });
   await expect(visitor.getByText("This preview shows edits while the editor is open.")).toBeVisible();
 
-  // He opens it again: the preview runs again by itself, with his unsaved words.
+  // He opens it again: the preview runs again by itself, with his saved words.
   const back = await context.newPage();
   back.on("pageerror", (error) => pageErrors.push(error.message));
   await openEditor(back, baseURL);
@@ -232,7 +252,6 @@ test("the visitor's page carries on after Lex's connection drops and comes back"
   await lex.routeWebSocket(/\/api\/live\/preview/, (socket) => { socket.connectToServer(); pages.push(socket); });
   await openEditor(lex, baseURL);
   await editorMounted(lex);
-  const lexHeading = lex.frameLocator(".native-preview-frame").locator(".hero h1");
   const link = await makeLink(lex);
   await lex.keyboard.press("Escape");
 
@@ -253,12 +272,9 @@ test("the visitor's page carries on after Lex's connection drops and comes back"
   await expect.poll(() => pages.length, { timeout: 20_000 }).toBeGreaterThan(sockets);
   await expect(previewLabel(lex)).toHaveText("1 watching", { timeout: 20_000 });
   await lex.keyboard.press("Escape");
-  await clickOnText(lexHeading);
-  await expect(lexHeading).toHaveAttribute("contenteditable", /.+/);
-  await lex.keyboard.press("End");
-  await lex.keyboard.type(" back");
+  await lexTypes(lex, " back");
+  await save(lex);
   await expect(previewHeading(visitor)).toHaveText(`${heading} back`, { timeout: 20_000 });
-  await lex.keyboard.press("Escape");
 
   await customer.close();
   expect(pageErrors).toEqual([]);
@@ -326,9 +342,13 @@ test("with the link open in a tab that is not running, a second tab's page and f
   // The first tab is told the preview is not running (as when its connection failed), so it is out of its room.
   const away = await customers.newPage();
   away.on("pageerror", (error) => pageErrors.push(error.message));
-  await away.route((url) => url.pathname.endsWith("/live"), (route) => route.fulfill({ status: 409 }));
+  let refused = 0;
+  await away.route((url) => url.pathname.endsWith("/live"), (route) => { refused += 1; return route.fulfill({ status: 409 }); });
   await away.goto(link);
   await expect(away.getByRole("heading", { name: "Not running" })).toBeVisible({ timeout: 20_000 });
+  // Its next look, five seconds on, is refused too: by then its service worker runs the page, and passes the look on
+  // as the page sent it rather than fetch it itself (a fetch the page's route never sees).
+  await expect.poll(() => refused, { timeout: 15_000 }).toBeGreaterThan(1);
 
   const here = await customers.newPage();
   here.on("pageerror", (error) => pageErrors.push(error.message));
@@ -377,8 +397,58 @@ test("with the link open in two running tabs, while one tab's connection is down
   // The first tab says it cannot ask Lex's tab now, and a file neither tab asked for before comes from the second (a
   // 404 here, not the 504 of an ask that waited in vain).
   await expect.poll(async () => (await pageStates(customers)).map((state) => state?.ready).sort()).toEqual([false, true]);
+  // It does not count as in its room either, so it is not the one asked for its own frame's files while another tab
+  // may be there, even one that missed the service worker's question.
+  const said = (await pageStates(customers)) as ({ ready?: boolean; open?: boolean } | undefined)[];
+  expect(said.find((state) => state?.ready === false)).toMatchObject({ open: false });
   const site = here.frames().find((frame) => frame.url().includes("/site/"))!;
   expect(await site.evaluate(async () => (await fetch("/asked-while-the-other-is-down.txt")).status)).toBe(404);
+  // A file the dropped tab's own frame asks for gets a quick 404 from the other tab, not a 504 after the wait. A ready
+  // other tab is asked first with or without the fix; the `open: false` check above is the one that pins it.
+  const awaySite = away.frames().find((frame) => frame.url().includes("/site/"))!;
+  const asked = Date.now();
+  expect(await awaySite.evaluate(async () => (await fetch("/asked-from-the-dropped-tab.txt")).status)).toBe(404);
+  expect(Date.now() - asked).toBeLessThan(5_000);
+
+  await customers.close();
+  expect(pageErrors).toEqual([]);
+});
+
+test("with the link served from two of Lex's tabs, every visitor sees the same page: the one last saved (TOOLS-510)", async ({ page: lex, browser, baseURL, context }) => {
+  test.setTimeout(150_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  lex.on("pageerror", (error) => pageErrors.push(error.message));
+  await openEditor(lex, baseURL);
+  await editorMounted(lex);
+  const link = await makeLink(lex);
+  await lex.keyboard.press("Escape");
+
+  // One visitor comes while Lex has one tab, the other after he opened a second one: both tabs serve the link.
+  const customers = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const first = await customers.newPage();
+  first.on("pageerror", (error) => pageErrors.push(error.message));
+  await first.goto(link);
+  await expect(previewHeading(first)).toHaveText(heading, { timeout: 20_000 });
+  const second = await context.newPage();
+  second.on("pageerror", (error) => pageErrors.push(error.message));
+  await openEditor(second, baseURL);
+  await editorMounted(second);
+  const later = await customers.newPage();
+  later.on("pageerror", (error) => pageErrors.push(error.message));
+  await later.goto(link);
+  await expect(previewHeading(later)).toHaveText(heading, { timeout: 20_000 });
+
+  // Lex types in the second tab, unsaved: neither visitor sees it.
+  await lexTypes(second, " two");
+  // fixed-wait: checks that something does not happen; 2 s is ample for an edit to reach a visitor.
+  await first.waitForTimeout(2_000);
+  await expect(previewHeading(first)).toHaveText(heading);
+  await expect(previewHeading(later)).toHaveText(heading);
+
+  // He saves in the second tab: both visitors show what he saved.
+  await save(second);
+  await expect(previewHeading(first)).toHaveText(`${heading} two`, { timeout: 20_000 });
+  await expect(previewHeading(later)).toHaveText(`${heading} two`, { timeout: 20_000 });
 
   await customers.close();
   expect(pageErrors).toEqual([]);
@@ -417,7 +487,7 @@ test("a link in the site that sends no referrer opens its page in the preview, n
   expect(pageErrors).toEqual([]);
 });
 
-type Holding = Window & { hold?: Set<string>; held?: { path: string; go: () => void }[] };
+type Holding = Window & { hold?: Set<string>; held?: { path: string; go: () => void }[]; asks?: Record<string, number> };
 /** A visitor in a small window (so the About page scrolls) whose link page holds back the files named in `hold` until
  * the test lets them go: a page drawn again after an edit then waits behind the visible one. */
 async function holdingVisitor(browser: Browser, link: string) {
@@ -429,12 +499,14 @@ async function holdingVisitor(browser: Browser, link: string) {
     const holding = window as Holding;
     holding.hold = new Set();
     holding.held = [];
+    holding.asks = {};
     const container = navigator.serviceWorker;
     const add = container.addEventListener.bind(container);
     container.addEventListener = (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) => {
       if (type !== "message" || typeof listener !== "function") return add(type, listener, options);
       return add(type, (event: Event) => {
         const data = (event as MessageEvent).data as { type?: string; path?: string } | null;
+        if (data?.type === "preview-get" && typeof data.path === "string") holding.asks![data.path] = (holding.asks![data.path] ?? 0) + 1;
         if (data?.type === "preview-get" && typeof data.path === "string" && holding.hold!.has(data.path)) holding.held!.push({ path: data.path, go: () => listener(event) });
         else listener(event);
       }, options);
@@ -446,6 +518,8 @@ async function holdingVisitor(browser: Browser, link: string) {
     customer, visitor,
     hold: (paths: string[]) => visitor.evaluate((paths) => { for (const path of paths) (window as Holding).hold!.add(path); }, paths),
     asked: (path: string) => visitor.evaluate((path) => (window as Holding).held!.some((item) => item.path === path), path),
+    /** How often the page was asked for `path`, held or not. */
+    asks: (path: string) => visitor.evaluate((path) => (window as Holding).asks![path] ?? 0, path),
     release: (path: string) => visitor.evaluate((path) => {
       const holding = window as Holding;
       holding.hold!.delete(path);
@@ -455,14 +529,10 @@ async function holdingVisitor(browser: Browser, link: string) {
     }, path),
   };
 }
-/** Lex adds a word to his heading: visitors' pages are drawn again. */
+/** Lex adds a word to his heading and saves it: visitors' pages are drawn again. */
 async function lexEdits(lex: Page) {
-  const lexHeading = lex.frameLocator(".native-preview-frame").locator(".hero h1");
-  await clickOnText(lexHeading);
-  await expect(lexHeading).toHaveAttribute("contenteditable", /.+/);
-  await lex.keyboard.press("End");
-  await lex.keyboard.type("!");
-  await lex.keyboard.press("Escape");
+  await lexTypes(lex, "!");
+  await save(lex);
 }
 const framePath = (frame: Locator) => frame.evaluate((shown: HTMLIFrameElement) => shown.contentWindow!.location.pathname);
 
@@ -507,6 +577,50 @@ test("a page drawn again after an edit keeps where the visitor went and scrolled
   await expect(visitor.locator(".preview-visit__frame")).toHaveCount(1);
   expect(await framePath(shown)).toMatch(/\/site\/about\/$/);
   await expect.poll(() => shown.evaluate((frame: HTMLIFrameElement) => frame.contentWindow!.scrollY)).toBe(scrolled);
+
+  await customer.close();
+  expect(pageErrors).toEqual([]);
+});
+
+test("a page drawn again after an edit keeps the visitor's in-page # jump made while it loaded, without loading it again", async ({ page: lex, browser, baseURL, context }) => {
+  test.setTimeout(120_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  lex.on("pageerror", (error) => pageErrors.push(error.message));
+  await openEditor(lex, baseURL);
+  await editorMounted(lex);
+  const link = await makeLink(lex);
+  await lex.keyboard.press("Escape");
+  const { customer, visitor, hold, asked, asks, release } = await holdingVisitor(browser, link);
+  const shown = visitor.locator(".preview-visit__frame:not(.is-loading)");
+  // The visitor is on About (which scrolls in this small window).
+  await shown.evaluate((frame: HTMLIFrameElement) => { frame.contentWindow!.location.href = new URL("about/", frame.contentWindow!.location.href).href; });
+  await expect.poll(() => framePath(shown), { timeout: 20_000 }).toMatch(/\/site\/about\/$/);
+  await expect(visitor.frameLocator(".preview-visit__frame:not(.is-loading)").locator("body")).toBeVisible();
+  await shown.evaluate((frame: HTMLIFrameElement) => { frame.dataset.old = "1"; });
+  const before = await asks("/about/");
+
+  // About drawn again after Lex's edit waits; meanwhile the visitor jumps to a part of the same page (only the `#` part
+  // of the address changes) and scrolls.
+  await hold(["/about/"]);
+  await lexEdits(lex);
+  await expect.poll(() => asked("/about/"), { timeout: 20_000 }).toBe(true);
+  const scrolled = await shown.evaluate((frame: HTMLIFrameElement) => {
+    const view = frame.contentWindow!;
+    view.location.hash = "more";
+    view.scrollTo(0, Math.floor((view.document.documentElement.scrollHeight - view.innerHeight) / 2));
+    return view.scrollY;
+  });
+  expect(scrolled).toBeGreaterThan(50);
+
+  // The held page loads: it takes the old one's place at once, with the visitor's address and scroll, and the page is
+  // not asked for again.
+  await release("/about/");
+  await expect(visitor.locator(".preview-visit__frame[data-old]")).toHaveCount(0, { timeout: 20_000 });
+  await expect(visitor.locator(".preview-visit__frame.is-loading")).toHaveCount(0, { timeout: 20_000 });
+  await expect(visitor.locator(".preview-visit__frame")).toHaveCount(1);
+  expect(await shown.evaluate((frame: HTMLIFrameElement) => frame.contentWindow!.location.hash)).toBe("#more");
+  await expect.poll(() => shown.evaluate((frame: HTMLIFrameElement) => frame.contentWindow!.scrollY)).toBe(scrolled);
+  expect(await asks("/about/")).toBe(before + 1);
 
   await customer.close();
   expect(pageErrors).toEqual([]);
@@ -584,7 +698,6 @@ test("the only visitor, gone while Lex edits and then back, sees that edit and t
   lex.on("pageerror", (error) => pageErrors.push(error.message));
   await openEditor(lex, baseURL);
   await editorMounted(lex);
-  const lexHeading = lex.frameLocator(".native-preview-frame").locator(".hero h1");
   const link = await makeLink(lex);
   await lex.keyboard.press("Escape");
 
@@ -621,18 +734,15 @@ test("the only visitor, gone while Lex edits and then back, sees that edit and t
   await sockets.at(-1)!.close({ code: 4000 });
   await expect(previewLabel(lex)).toHaveText("Waiting for customer", { timeout: 20_000 });
   await lex.keyboard.press("Escape");
-  await clickOnText(lexHeading);
-  await expect(lexHeading).toHaveAttribute("contenteditable", /.+/);
-  await lex.keyboard.press("End");
-  await lex.keyboard.type(" away");
-  await expect(lexHeading).toHaveText(`${heading} away`);
+  await lexTypes(lex, " away");
+  await save(lex);
 
-  // Back in: the edit made while away shows, and so does the next one.
+  // Back in: the edit saved while away shows, and so does the next one.
   offline = false;
   await expect(previewHeading(visitor)).toHaveText(`${heading} away`, { timeout: 30_000 });
-  await lex.keyboard.type(" back");
+  await lexTypes(lex, " back");
+  await save(lex);
   await expect(previewHeading(visitor)).toHaveText(`${heading} away back`, { timeout: 20_000 });
-  await lex.keyboard.press("Escape");
 
   await customer.close();
   expect(pageErrors).toEqual([]);

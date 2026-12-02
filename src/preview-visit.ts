@@ -5,8 +5,9 @@
 // The page opens the link's live room with the key after `#`, says it is here,
 // and shows the site in a frame at `<link>/site/<page>`. The preview's service
 // worker asks this page for every file the frame needs; this page asks Lex's tab
-// through the room (src/preview-serve.ts), which answers from the editor's copy,
-// unsaved changes included, and says when a file changed: the frame is drawn
+// through the room (src/preview-serve.ts), which answers from the site as he last
+// saved it, so every visitor sees the same page (which of his tabs a visitor
+// follows is src/preview-visitor.ts). When he saves again the frame is drawn
 // again where the visitor was, behind the old one until it has loaded. Nothing
 // is stored on the way. While Lex's editor is closed the page says the preview is
 // not running and looks again now and then, only while it is shown.
@@ -14,11 +15,9 @@
 import "./preview-visit.css";
 import { importSessionKey, randomId, sessionWire } from "./live-wire";
 import { LiveRoomClosed, openLiveRoom, type LiveRoom, type LiveRoomSocket } from "./live-room";
-import { previewTokenEnds, readPreviewPath, type HostMessage, type VisitorMessage } from "../shared/preview-link";
+import { previewTokenEnds, readPreviewPath, type HostMessage } from "../shared/preview-link";
+import { createPreviewVisitor } from "./preview-visitor";
 
-type Answer = { status: number; type?: string; body?: ArrayBuffer; location?: string };
-/** A file not answered by then is given up (the service worker waits a little longer). */
-const ANSWER_MS = 15_000;
 /** While the preview is not running, it looks again this often: soon at first, then rarely (a link left open on a
  * closed editor must not eat its daily allowance). */
 const LOOK_AGAIN_MS = [5_000, 10_000, 20_000, 30_000, 60_000, 120_000, 300_000];
@@ -41,7 +40,6 @@ function note(title: string, detail?: string, busy = false) {
   if (detail) box.append(element("p", "preview-visit__detail", detail));
   root.replaceChildren(box);
 }
-const decode = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0)).buffer;
 
 const where = readPreviewPath(location.pathname);
 const key = new URLSearchParams(location.hash.slice(1)).get("k") ?? "";
@@ -62,86 +60,24 @@ async function run(base: string, token: string, rawKey: string) {
     ? note("This preview link has ended.", "Ask for a new link.")
     : note("This preview link is turned off.");
   let room: LiveRoom | undefined;
-  let version = "";
-  let start = "/";
   // The page the visitor is on and where they had scrolled, kept while the preview is not running.
   let lastHref: string | undefined;
   let frame: HTMLIFrameElement | undefined;
   let drawing: HTMLIFrameElement | undefined, drawAgain = false;
   // The frame on show whose next page a redraw waits for.
   let awaited: HTMLIFrameElement | undefined;
-  const cache = new Map<string, Answer>();
-  const waiting = new Map<string, ((answer: Answer) => void)[]>();
   let looks = 0, look: ReturnType<typeof setTimeout> | undefined, ended = false;
-  // This visitor's id in its asks, and the one tab of Lex's it takes the site from (he may have it open twice): that
-  // tab's id from its hello and its relay peer, so its leaving is noticed.
-  const me = randomId(8);
-  let serving: { host: string; peer: string } | undefined;
   // The room's socket dropped and is not back yet: the page cannot ask Lex's tab meanwhile.
   let down = false;
-  // The tab it took the site from left with no other of Lex's in: the next of his tabs to join is asked (a reconnect is
-  // told to the room as the old socket leaving, then the new one joining).
-  let lost = false;
 
-  // Files come only from Lex's tab, as the relay names the sender: another visitor cannot answer for it.
-  const wire = sessionWire<HostMessage>(() => room, (message, from) => {
-    if (from.access !== "editor") return;
-    if (message.t === "hello" && typeof message.host === "string" && !serving) serving = { host: message.host, peer: from.peer };
-    if (from.peer === serving?.peer) heard(message);
-  }, () => undefined);
-  const send = (message: VisitorMessage) => wire.send(message);
-  const ask = (path: string) => { if (serving) send({ t: "get", path, host: serving.host, me }); };
-
-  function heard(message: HostMessage) {
-    // Each (re)joining: files may have changed while this page was away, so it starts afresh where the visitor is.
-    if (message.t === "hello" && typeof message.version === "string" && typeof message.start === "string") {
-      const from = message.start.startsWith("/") ? message.start : "/";
-      // A hello goes to the whole room: one that brings nothing new (another visitor said hi, or this page is back after
-      // a dropped socket) leaves the page as it is, and asks again for files still awaited (an ask may have been lost).
-      if (frame && message.version === version && from === start) { for (const path of waiting.keys()) ask(path); return; }
-      version = message.version;
-      start = from;
-      forget();
-      if (!frame) show(lastHref ?? `${base}/site${start}`);
-      else redraw();
-    } else if (message.t === "file" && typeof message.path === "string" && message.version === version && Array.isArray(message.to) && message.to.includes(me)) {
-      const answer: Answer = {
-        status: typeof message.status === "number" ? message.status : 502,
-        ...(typeof message.type === "string" ? { type: message.type } : {}),
-        ...(typeof message.location === "string" ? { location: message.location } : {}),
-      };
-      if (typeof message.body === "string") { try { answer.body = decode(message.body); } catch { answer.status = 502; } }
-      cache.set(message.path, answer);
-      for (const resolve of waiting.get(message.path) ?? []) resolve(answer);
-      waiting.delete(message.path);
-    } else if (message.t === "changed" && typeof message.version === "string" && message.version !== version) {
-      version = message.version;
-      forget();
-      redraw();
-    }
-  }
-  /** A new version: what this page holds goes, and files still awaited are asked for again. */
-  function forget() {
-    cache.clear();
-    for (const path of waiting.keys()) ask(path);
-  }
-  /** One file for the service worker, from what this page holds or from Lex's tab. */
-  function get(path: string): Promise<Answer> {
-    const held = cache.get(path);
-    if (held) return Promise.resolve(held);
-    if (!room) return Promise.resolve({ status: 503 });
-    return new Promise((resolve) => {
-      const queue = waiting.get(path);
-      const settle = (answer: Answer) => { clearTimeout(timer); resolve(answer); };
-      const timer = setTimeout(() => {
-        const left = (waiting.get(path) ?? []).filter((item) => item !== settle);
-        if (left.length) waiting.set(path, left); else waiting.delete(path);
-        resolve({ status: 504 });
-      }, ANSWER_MS);
-      if (queue) queue.push(settle);
-      else { waiting.set(path, [settle]); ask(path); }
-    });
-  }
+  const wire = sessionWire<HostMessage>(() => room, (message, from) => visitor.heard(message, from), () => undefined);
+  // Which of Lex's tabs the site comes from, the files held, and when the page is drawn again (src/preview-visitor.ts).
+  const visitor = createPreviewVisitor({
+    me: randomId(8),
+    send: (message) => wire.send(message),
+    shown: () => frame !== undefined,
+    draw: (start) => { if (!frame) show(lastHref ?? `${base}/site${start}`); else redraw(); },
+  });
   navigator.serviceWorker.addEventListener("message", (event) => {
     const data = event.data as { type?: unknown; path?: unknown } | null;
     const port = event.ports[0];
@@ -149,14 +85,15 @@ async function run(base: string, token: string, rawKey: string) {
     // With the link open in more than one tab, the service worker asks each how it is and takes files from one that
     // can answer: in its room with a tab of Lex's to ask, and the one whose frame is on the way to the page asked for.
     // `loading`: the addresses of this page's frames still loading their first page, so a new frame's page comes from
-    // the tab that holds it.
+    // the tab that holds it. While its connection is down it is not `open` either, so a tab that missed the question
+    // (counted as open) is asked before it, even for its own frame's files; a lone tab is asked all the same.
     if (data?.type === "preview-state") {
       const loading = [frame, drawing].filter((made): made is HTMLIFrameElement => made !== undefined && unloaded.has(made)).map((made) => made.src);
-      port.postMessage({ ready: Boolean(room && serving && !down), open: Boolean(room), leaving: Boolean(frame && isLeaving(frame)), loading });
+      port.postMessage({ ready: Boolean(room && visitor.ready() && !down), open: Boolean(room && !down), leaving: Boolean(frame && isLeaving(frame)), loading });
       return;
     }
     if (data?.type !== "preview-get" || typeof data.path !== "string") return;
-    void get(data.path).then((answer) => port.postMessage(answer));
+    void (room ? visitor.get(data.path) : Promise.resolve({ status: 503 })).then((answer) => port.postMessage(answer));
   });
   navigator.serviceWorker.startMessages();
 
@@ -197,6 +134,8 @@ async function run(base: string, token: string, rawKey: string) {
     watch();
     shown.addEventListener("load", () => { titled(shown); watch(); });
   }
+  /** An address without its `#` part: the page it loads. */
+  const withoutPart = (href: string) => href.replace(/#.*$/, "");
   /** Where the visitor is in the frame now, when it shows a page of this link. */
   const place = (from: HTMLIFrameElement | undefined) => {
     try {
@@ -235,19 +174,28 @@ async function run(base: string, token: string, rawKey: string) {
       shown.addEventListener("load", go);
       return;
     }
-    const at = place(frame) ?? { href: `${base}/site${start}`, x: 0, y: 0 };
+    const at = place(frame) ?? { href: `${base}/site${visitor.start()}`, x: 0, y: 0 };
     const next = drawing = makeFrame(at.href);
     next.classList.add("is-loading");
     next.addEventListener("load", () => {
       if (drawing !== next) return;
       // The visitor went, or is going, to another page while it loaded: that page is drawn instead.
       const now = place(frame);
-      if ((frame && isLeaving(frame)) || (now && now.href !== at.href)) {
+      if ((frame && isLeaving(frame)) || (now && withoutPart(now.href) !== withoutPart(at.href))) {
         next.remove();
         drawing = undefined;
         drawAgain = false;
         redraw();
         return;
+      }
+      // Only the `#` part changed (an in-page link, or the site's own script): the page drawn goes to it in place, so a
+      // part the site styles as `:target` stays open, without loading again or adding to the history; the visitor's
+      // scroll is restored below. An address that lost its `#` part takes it as it is.
+      if (now && now.href !== at.href) {
+        try {
+          const view = next.contentWindow;
+          if (new URL(now.href).hash) view?.location.replace(now.href); else view?.history.replaceState(view.history.state, "", now.href);
+        } catch { /* Not the site's page. */ }
       }
       // Where the visitor has scrolled to by now.
       const { x, y } = now ?? at;
@@ -274,9 +222,7 @@ async function run(base: string, token: string, rawKey: string) {
     lastHref = place(frame)?.href ?? lastHref;
     frame = drawing = undefined;
     drawAgain = false;
-    cache.clear();
-    for (const list of waiting.values()) for (const resolve of list) resolve({ status: 503 });
-    waiting.clear();
+    visitor.stop();
     note("Not running", "This preview shows edits while the editor is open.");
     lookLater();
   }
@@ -318,15 +264,11 @@ async function run(base: string, token: string, rawKey: string) {
       connect,
       onMessage: (bytes, from) => wire.receive(bytes, from),
       // In, or back after a dropped socket: say so, and Lex's tab answers with where to start.
-      onKey: () => { if (room !== joined) return; looks = 0; serving = undefined; lost = false; down = false; send({ t: "hi" }); },
+      onKey: () => { if (room !== joined) return; looks = 0; down = false; visitor.joined(); },
       // The socket dropped: until it is back, another tab on this link that can ask Lex's is asked for files first.
       onDropped: () => { if (room === joined) down = true; },
-      // The tab it took the site from left: it takes the site from another of Lex's, now or once one joins.
-      onMembers: (members) => {
-        if (room !== joined || (serving && members.has(serving.peer))) return;
-        if (serving) { serving = undefined; lost = true; }
-        if (lost && [...members.values()].includes("editor")) { lost = false; send({ t: "hi" }); }
-      },
+      // A tab of Lex's left: the site comes from another of his, now or once one joins.
+      onMembers: (members) => { if (room === joined) visitor.members(members); },
       onClosed: (why) => {
         if (room === joined) { room = undefined; down = false; }
         if (why === 410) { ended = true; clearTimeout(look); over(); return; }

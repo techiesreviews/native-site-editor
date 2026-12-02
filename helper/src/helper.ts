@@ -66,7 +66,9 @@ interface Work {
   busy: number;
   idle?: ReturnType<typeof setTimeout>;
   /** The approval the pin is asked for now: its question, and its answer's resolver. */
-  approval?: { question: string; settle(answer: string | undefined): void };
+  approval?: { question: string; settle(answer: string | undefined): void; answered?: boolean;
+    /** Answered in time: its timer stops while the answer is read, and later messages are follow-ups. */
+    hold(): void };
   approvals: Promise<unknown>;
   closed: boolean;
 }
@@ -87,6 +89,14 @@ const said = (error: unknown) => error instanceof Error ? error.message : String
 const STOPPED = /stopped you/;
 /** How many of the user's messages a request carries: one more than the helper heard is something new. */
 const userMessages = (request: Request) => (request.thread ?? []).filter(item => item.from === "user").length;
+/** The pin a get_selection read returned, if the read worked and is that pin. */
+const readRequest = (read: { error: boolean; text: string }, id: string) => {
+  if (read.error) return undefined;
+  try {
+    const request = JSON.parse(read.text) as Request;
+    return request.id === id ? request : undefined;
+  } catch { return undefined; }
+};
 const textOf = (result: unknown) => {
   const content = (result as { content?: { type?: string; text?: string }[] }).content ?? [];
   return content.find(item => item.type === "text")?.text ?? "";
@@ -147,7 +157,9 @@ export async function runHelper(options: HelperOptions): Promise<HelperEnd> {
       // runs from then. Every settle (answer, time, close, a failed post) clears the timer and the approval.
       let timer: ReturnType<typeof setTimeout> | undefined;
       const answer = new Promise<string | undefined>(resolve => {
-        job.approval = { question, settle(value) { clearTimeout(timer); job.approval = undefined; resolve(value); } };
+        job.approval = { question,
+          settle(value) { clearTimeout(timer); job.approval = undefined; resolve(value); },
+          hold() { clearTimeout(timer); this.answered = true; } };
       });
       const settle = job.approval!.settle;
       try { await sayOnPin(job, "question", question); } catch (error) {
@@ -155,7 +167,7 @@ export async function runHelper(options: HelperOptions): Promise<HelperEnd> {
         log(`${job.request}: the question could not be asked (${error instanceof Error ? error.message : error}); refused.`);
         return choose(request.options, "reject");
       }
-      if (job.approval?.settle === settle) timer = setTimeout(() => settle(undefined), approvalMs);
+      if (job.approval?.settle === settle && !job.approval.answered) timer = setTimeout(() => settle(undefined), approvalMs);
       return choose(request.options, approves(await answer) ? "allow" : "reject");
     });
     job.approvals = asked.catch(() => {});
@@ -279,13 +291,27 @@ export async function runHelper(options: HelperOptions): Promise<HelperEnd> {
     const known = heard.get(request.id), users = userMessages(request);
     heard.set(request.id, Math.max(known ?? 0, users));
     if (known !== undefined && users <= known) return;
-    const answer = job?.approval && answerTo(request, job.approval.question);
-    if (job?.approval && answer !== undefined) {
-      const plain = approves(answer) || refuses(answer);
-      job.approval.settle(answer);
-      // A plain yes or no is the helper's: read as the agent's, so the agent's own reply is not held up by it.
+    // An approval whose plain answer is being read is answered: a message meanwhile is a follow-up, not part of it.
+    const approval = job?.approval && !job.approval.answered ? job.approval : undefined;
+    const answer = approval && answerTo(request, approval.question);
+    if (job && approval && answer !== undefined) {
+      const { settle } = approval;
+      // A plain yes or no is the helper's: read as the agent's before the agent hears it, so the agent's own reply
+      // right after it is kept (one sent before that read would be refused as not having read the user, TOOLS-505).
+      // The approval settles only if it is still this one (the agent closed meanwhile).
+      if (approves(answer) || refuses(answer)) {
+        approval.hold();
+        void call("get_selection", { request: request.id, agent: job.name }).then(read => readRequest(read, request.id), () => undefined)
+          .then(read => {
+            if (job.approval?.settle === settle) settle(answer);
+            // A message that came in before the read was read with it, so no later wait brings it: it goes to the
+            // agent from here, as a follow-up (one a wait brought meanwhile is not sent twice).
+            if (read && !job.closed && userMessages(read) > users) dispatch(read);
+          });
+        return;
+      }
       // Anything more ("no, but make it blue") also goes to the agent, as a follow-up.
-      if (plain) { void call("get_selection", { request: request.id, agent: job.name }).catch(() => {}); return; }
+      settle(answer);
     }
     if (job) { log(`${request.id} goes back to ${job.name}.`); turn(job, followUpPrompt(job.name, request.id)); return; }
     // A message on a pin waiting its turn: its agent reads the whole thread when it starts.

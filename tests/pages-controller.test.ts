@@ -195,6 +195,27 @@ test("retitle accepts a rebuilt site but refuses workspace or route drift", asyn
   }
 });
 
+test("retitle of a page not read yet waits for the site index; a page already read does not", async () => {
+  for (const index of ["read", "loads", "switched", "fails"] as const) {
+    const h = fixture();
+    let indexed = false, writes = 0;
+    if (index !== "read") h.ports.source = path => indexed || path !== target.file ? h.edits.peek.source(path) : undefined;
+    h.ports.ensureIndex = async () => {
+      assert.notEqual(index, "read", "a page already read does not wait for the index");
+      if (index === "switched") h.memory.setScope("other@branch");
+      if (index === "fails") return "The site's links could not be fully read. Refresh the repository and try again.";
+      indexed = true;
+      return undefined;
+    };
+    h.ports.writeMeta = async () => { writes++; return undefined; };
+    const error = await h.controller.retitle(target.file, "New");
+    if (index === "switched") assert.match(error!, /repository changed meanwhile/);
+    else if (index === "fails") assert.match(error!, /could not be fully read/);
+    else assert.equal(error, undefined);
+    assert.equal(writes, index === "read" || index === "loads" ? 1 : 0);
+  }
+});
+
 test("page meta now groups keystrokes into one undo step", () => {
   const h = fixture();
   for (const value of ["N", "Ne", "New"]) {

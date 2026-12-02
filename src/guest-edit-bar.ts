@@ -12,7 +12,8 @@ import type { MediaControllerPorts } from "./controllers/media-controller";
 import type { ImagePopupHost } from "./page-builder/image-popup";
 import type { MediaPickerHost } from "./page-builder/media-picker";
 import { createGuestAsks } from "./guest-asks";
-import { GUEST_NOT_KEPT, GUEST_OTHER_PAGE, GUEST_UPLOAD_BYTES, guestPhoto, type GuestChange } from "./guest-changes";
+import { GUEST_NOT_KEPT, GUEST_OTHER_PAGE, type GuestChange } from "./guest-changes";
+import { createGuestPictureChanges, type GuestTarget as Target } from "./guest-picture-changes";
 import { blobOfDataUrl } from "./data-url-blob";
 import { nativeKindLabel } from "./native-structure";
 import { TEXT_LINE_TAGS } from "./page-builder/rules/text-level";
@@ -20,13 +21,11 @@ import { createGuestTextEdits } from "./guest-text-edits";
 import { GUEST_PICTURES_MAX, type GuestMessage, type HostMessage } from "./live-session";
 
 type FrameLink = ReturnType<typeof createPreviewLink>;
-type Target = { path: string; node: number[] };
 interface Selected extends Target { tag: string; link: string | undefined; rect: SelectionRect }
 
 /** The picker lists the site's pictures as Lex's Replace does; a guest may add photos only, as a drawing (SVG) can
  * carry a script (src/guest-changes.ts), so another added file is refused when it is used. */
 const ACCEPT = "image/*";
-const NOT_A_PHOTO = "Only a photo can be added here.";
 const SOURCES_MS = 10_000;
 const MEASURE_MS = 8_000;
 const WANT_MS = 15_000;
@@ -176,21 +175,14 @@ export function createGuestEditBar(options: GuestEditBarOptions) {
     for (const list of [...waiting.values()]) for (const done of [...list]) done(undefined);
   }
 
-  /** Sends `file` for `target`, unless `cancelled` (the picker's Cancel) turned true while it was read, or `gone` (the
-   * picker's picture no longer selected) says why it is no change any more. */
-  async function upload(target: Target, file: File | undefined, on = selectedSeen, cancelled = () => false,
-    gone = (at: Target): string | undefined => context?.path !== at.path ? GUEST_OTHER_PAGE : undefined): Promise<string | undefined> {
-    if (!file) return undefined;
-    if (!guestPhoto(file.name, file.type)) return NOT_A_PHOTO;
-    if (file.size > GUEST_UPLOAD_BYTES) return `That picture is over ${GUEST_UPLOAD_BYTES / 1024 / 1024} MB.`;
-    // Lex's tab keeps the render the upload names while its bytes travel.
-    send({ t: "hold", seen: on });
-    const data = await base64(file);
-    if (closed || cancelled()) return undefined;
-    const why = gone(target);
-    if (why) return why;
-    return await write({ kind: "upload", ...target, name: file.name, type: file.type, data }, on);
-  }
+  // The picture changes wait (a photo is read, Lex's page is asked for) and check after each wait that they may still
+  // be sent (src/guest-picture-changes.ts).
+  const pictures = createGuestPictureChanges({
+    send, write, read: base64,
+    tag: async (target) => pictureTagAt(await sources(), target),
+    picture: async (target) => { const files = await sources(); return files && pictureAt(files, target); },
+    seen: () => selectedSeen, page: () => context?.path, closed: () => closed, still, stale,
+  });
 
   // The Media picker lent the site's pictures as Lex's tab offers them, read-only: a guest's choice is the only thing
   // that reaches the site, as their change. A file added in the picker stays on this page until it is chosen.
@@ -224,23 +216,10 @@ export function createGuestEditBar(options: GuestEditBarOptions) {
       adapter: library, accept: ACCEPT, place, chooseOnly: true,
       onClose: stopThumbnails,
       onPick: async (image, cancelled, held) => {
-        // The change names the render the choice was made on.
-        const on = selectedSeen, file = held?.chosen?.()?.request.file;
-        const check = () => { const why = stale(target); if (why) throw new Error(why); };
-        check();
-        if (!file) {
-          // The picture already there is no change.
-          const now = await sources().then((files) => files && pictureAt(files, target)).catch(() => undefined);
-          if (cancelled()) return;
-          if (now === image.path) { stopThumbnails(); return; }
-        }
-        if (cancelled()) return;
-        check();
-        const reason = file ? await upload(target, file, on, cancelled, stale) : await write({ kind: "picture", ...target, file: image.path }, on);
-        if (cancelled()) return;
-        if (reason) throw new Error(reason);
-        answered(target, undefined);
-        stopThumbnails();
+        // The picture already there is no change; a written one clears the last refusal.
+        const done = await pictures.choose(target, image.path, held?.chosen?.()?.request.file, cancelled);
+        if (done === "written") answered(target, undefined);
+        if (done) stopThumbnails();
       },
     });
   }
@@ -273,20 +252,11 @@ export function createGuestEditBar(options: GuestEditBarOptions) {
     refused = undefined;
     render();
     try {
-      // The render is noted before the sources are asked for, so they are never older than the render the crop names.
-      const opened = selectedSeen;
-      const [{ openImagePopup }, files] = await Promise.all([import("./page-builder/image-popup"), sources()]);
-      const openedTag = await pictureTagAt(files, target);
-      if (!files || !openedTag || !still(target)) return;
-      // The crop is made on the picture as the popup opened on it. It names the render it opened on, or, while the
-      // same picture stays selected with the same tag on Lex's page now, the latest render: Lex's tab keeps only
-      // recent renders, and a change elsewhere meanwhile keeps the crop. A picture replaced meanwhile refuses it.
+      const [{ openImagePopup }, opened] = await Promise.all([import("./page-builder/image-popup"), pictures.opening(target, sources, pictureTagAt)]);
+      if (!opened || !still(target)) return;
+      const { files } = opened;
+      // The crop is made on the picture as the popup opened on it, and names the render it may (pictures.crop).
       const live = () => still(target);
-      const proof = async () => {
-        const latest = selectedSeen;
-        if (latest === opened || !still(target)) return opened;
-        return (await pictureTagAt(await sources(), target)) === openedTag ? latest : opened;
-      };
       // Only what the popup reads and calls on a guest's page (no files, no history, no saving).
       const ports = {
         source: (path: string) => files[path], openFile: () => target.path, stamp: () => ({ holds: live, changed: () => undefined }),
@@ -302,8 +272,7 @@ export function createGuestEditBar(options: GuestEditBarOptions) {
         },
         guest: {
           write: (edit, recrop) => {
-            void proof().then((on) => closed ? undefined : write({ kind: "crop", ...target, edit, recrop }, on))
-              .then((reason) => answered(target, reason));
+            void pictures.crop(target, opened, edit, recrop).then((reason) => answered(target, reason));
           },
           replace: (place) => { void replace(target, place); },
         },
@@ -387,7 +356,7 @@ export function createGuestEditBar(options: GuestEditBarOptions) {
     frameLink.on("image-drop", (message) => {
       if (context?.path !== message.path) return;
       const target = { path: message.path, node: [...message.node] };
-      void upload(target, message.files[0], seen).catch(() => "That picture could not be added.").then((reason) => answered(target, reason));
+      void pictures.upload(target, message.files[0], seen).catch(() => "That picture could not be added.").then((reason) => answered(target, reason));
     }),
   ];
 

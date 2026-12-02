@@ -16,6 +16,9 @@ const command = (): AgentCommit => ({
   fence: 0, expectedRevision: 0, expectedDrafts: [[key, null]], drafts: [[key, { ...draft }]],
   receipt: { operationId: "one", authorizationId: "grant", payloadIdentity: payloadIdentity({ content: "agent" }), outcome: { changed: 1 }, createdAt: 1, issuedAt: ++issued },
 });
+/** The drafts the store holds, without the change record kept beside each (src/drafts.ts). */
+const storedDrafts = (fake: ReturnType<typeof fakeIndexedDB>) =>
+  [...fake.stores.get("drafts")!].filter(([name]) => String(name).startsWith("astro-site-editor:draft:v1:")).map(([, value]) => value);
 const code = (expected: AgentRecordsError["code"]) => (error: unknown) => error instanceof AgentRecordsError && error.code === expected;
 function setup() {
   const fake = fakeIndexedDB();
@@ -35,7 +38,7 @@ for (const mismatch of ["payload", "authorization", "generation", "account", "re
   if (mismatch === "repository") input.workspace.repoId++;
   if (mismatch === "branch") input.workspace.branch = "other";
   await assert.rejects(records.commit(input), code("duplicate-id"));
-  assert.deepEqual([...fake.stores.get("drafts")!.values()], [draft]);
+  assert.deepEqual(storedDrafts(fake), [draft]);
   assert.equal(fake.stores.get("receipts")!.size, 1);
 });
 
@@ -56,7 +59,7 @@ test("expired receipt is unknown; late delivery cannot become a fresh edit", asy
   const transfer = await owner.takeover([input]);
   assert.deepEqual(transfer.outcomes, [{ operationId: "one", status: "unknown" }]);
   await assert.rejects(records.commit(input), code("conflict"));
-  assert.deepEqual([...fake.stores.get("drafts")!.values()], [draft]);
+  assert.deepEqual(storedDrafts(fake), [draft]);
   // The dropped receipt left its issue time as the workspace's horizon.
   assert.deepEqual(await records.workspace(draft), { revision: 1, generation: 1, horizon: input.receipt.issuedAt });
   assert.equal(fake.stores.get("receipts")!.size, 0, "0 late commits");
@@ -89,7 +92,7 @@ for (const elapsed of [24 * 60 * 60 * 1000 - 1, 24 * 60 * 60 * 1000, 24 * 60 * 6
     input.expectedRevision = 1; input.expectedDrafts = [[key, draft]];
     await assert.rejects(records.commit(input), code("conflict"));
   }
-  assert.deepEqual([...fake.stores.get("drafts")!.values()], [draft]);
+  assert.deepEqual(storedDrafts(fake), [draft]);
   assert.deepEqual(await records.workspace(draft), { revision: 1, generation: 0 });
   assert.equal(fake.stores.get("receipts")!.size, 1);
 });
@@ -105,7 +108,7 @@ for (const lookup of ["cancel", "revoke"] as const) test(`${lookup} never claims
   } else assert.deepEqual(await records.revoke(draft, "grant"), []);
   assert.equal(await records.evictReceipts(draft), 1);
   assert.equal(fake.stores.get("receipts")!.size, 0);
-  assert.deepEqual([...fake.stores.get("drafts")!.values()], [draft]);
+  assert.deepEqual(storedDrafts(fake), [draft]);
   assert.deepEqual(await records.workspace(draft), { revision: 1, generation: 0, horizon: input.receipt.issuedAt });
 });
 
@@ -129,7 +132,7 @@ test("cancellation after commit reports the receipt and never undoes application
   assert.deepEqual(await records.cancel(draft, "one", "grant"), { status: "applied", receipt: applied.receipt });
   await assert.rejects(records.cancel(draft, "one", "other"), code("duplicate-id"));
   assert.deepEqual(await records.commit(input), { ...applied, duplicate: true });
-  assert.deepEqual([...fake.stores.get("drafts")!.values()], [draft]);
+  assert.deepEqual(storedDrafts(fake), [draft]);
   assert.deepEqual(await records.workspace(draft), { revision: 1, generation: 0 });
   await records.revoke(draft, "grant");
   await assert.rejects(records.cancel(draft, "one", "grant"), code("revoked"));
@@ -184,7 +187,7 @@ test("cancellation disturbs every commit await; either applied and reported or n
       if (result.cancellation.status === "applied") {
         assert.deepEqual(result.commit, { receipt: result.cancellation.receipt, duplicate: false });
         assert.equal(result.cancelled, undefined);
-        assert.deepEqual([...fake.stores.get("drafts")!.values()], [draft]);
+        assert.deepEqual(storedDrafts(fake), [draft]);
         assert.equal(fake.stores.get("receipts")!.size, 1);
         assert.deepEqual(await records.workspace(draft), { revision: 1, generation: 0 });
       } else {
@@ -223,7 +226,7 @@ test("receipt caps evict oldest completed records per workspace, never drafts", 
   assert.equal(await records.evictReceipts(draft, 3), 1);
   assert.equal(await records.receipt(draft, "old", "grant"), undefined);
   assert.ok(await records.receipt(draft, "new", "grant"));
-  assert.deepEqual([...fake.stores.get("drafts")!.values()], [draft]);
+  assert.deepEqual(storedDrafts(fake), [draft]);
 });
 
 test("commit makes room transactionally; an oversized required receipt refuses before mutation", async () => {
@@ -251,7 +254,7 @@ test("completed revocation blocks new commits and duplicate disclosure; prior ap
   const late = command(); late.receipt.operationId = "late"; late.expectedRevision = 1; late.expectedDrafts = [[key, draft]];
   await assert.rejects(records.commit(late), code("revoked"));
   assert.equal(fake.stores.get("receipts")!.size, 1, "0 late commits");
-  assert.deepEqual([...fake.stores.get("drafts")!.values()], [draft]);
+  assert.deepEqual(storedDrafts(fake), [draft]);
   // Revocation survives another connection and stays scoped to this authorization/workspace.
   const reopened = indexedDbAgentRecords(draftDatabaseName, fake.factory);
   await assert.rejects(reopened.commit(late), code("revoked"));
@@ -474,7 +477,7 @@ test("eviction and draft mutation roll back together when receipt persistence fa
   assert.equal(await records.receipt(draft, "one", "grant"), undefined, "rolled-back eviction does not make an expired receipt live");
   assert.equal(fake.stores.get("receipts")!.size, 1, "eviction rolled back with the draft mutation");
   assert.equal(await records.receipt(draft, "two", "grant"), undefined);
-  assert.deepEqual([...fake.stores.get("drafts")!.values()], [draft]);
+  assert.deepEqual(storedDrafts(fake), [draft]);
   assert.deepEqual(await records.workspace(draft), { revision: 1, generation: 0 });
 });
 

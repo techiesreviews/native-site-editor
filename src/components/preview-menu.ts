@@ -6,6 +6,8 @@ import { markTile, shareRow, type RowDot, type RowView } from "./share-row";
 /** The preview control the row drives (src/preview-control.ts `createPreviewControl`). */
 export interface PreviewControlPort {
   state(): PreviewState;
+  /** Which sign-in, project and branch the state is about (opaque); none while no site is shown. */
+  shown(): string | undefined;
   /** Whether a site is shown to share (or a link is on): the row is pressable only then. */
   available(): boolean;
   watch(listener: (state: PreviewState) => void): () => void;
@@ -29,9 +31,9 @@ export function previewItems(port: PreviewControlPort, actionClass: string, root
   root.classList.add("link-rows");
   root.dataset.share = "preview";
   root.hidden = false;
-  // A failed make or turn-off, said on the row until the next press or the link changes.
+  // A failed make or turn-off, said on the row until the next press, the link changes, or another project or branch opens.
   let failed: string | undefined;
-  let wasOn = port.state().on;
+  let wasOn = port.state().on, wasShown = port.shown();
   let destroyed = false;
   const view = (): RowView => {
     const state = port.state();
@@ -69,8 +71,10 @@ export function previewItems(port: PreviewControlPort, actionClass: string, root
   });
   root.replaceChildren(row.root);
   const unwatch = port.watch((state) => {
-    if (state.on !== wasOn) failed = undefined;
+    const shown = port.shown();
+    if (state.on !== wasOn || shown !== wasShown) failed = undefined;
     wasOn = state.on;
+    wasShown = shown;
     row.draw();
   });
   return { refresh: row.draw, destroy() { destroyed = true; unwatch(); row.destroy(); } };

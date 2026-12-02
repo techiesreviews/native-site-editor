@@ -1,4 +1,4 @@
-import { draftKey, type DraftDatabase, type DraftStore, type SavedDraft } from "./drafts";
+import { changedAt, draftKey, isSaveStamp, writeNewest, type DraftChange, type DraftDatabase, type DraftStore, type SavedDraft } from "./drafts";
 import { gitBlobSha } from "./uploads";
 
 /**
@@ -8,7 +8,7 @@ import { gitBlobSha } from "./uploads";
  * when localStorage holds a draft or cannot be listed, so a normal start
  * pays nothing for it.
  */
-export interface DraftRecovery extends Omit<DraftDatabase, "pair" | "update"> {
+export interface DraftRecovery extends Omit<DraftDatabase, "pair" | "update" | "write"> {
   /**
    * The localStorage draft keys a listing must still read: every key it can
    * list (one it cannot list shows the notice), and none once the database
@@ -24,7 +24,7 @@ export interface DraftRecovery extends Omit<DraftDatabase, "pair" | "update"> {
    * other one stays stored and sets the notice. A
    * discarded draft is left out of the result. Discard records are only
    * read here: one with no copy left to hide stays stored until its draft
-   * is saved again.
+   * is saved again, or until a later normal start prunes it (`pruneDiscards`).
    */
   load(from: string): Promise<[string, unknown][]>;
   /**
@@ -36,16 +36,18 @@ export interface DraftRecovery extends Omit<DraftDatabase, "pair" | "update"> {
    */
   get(key: string): Promise<unknown>;
   /**
-   * The database's `write`, with each draft's discard record in the same
-   * transaction: a removal that must survive retained legacy bytes puts the
-   * record, and a save deletes it. The store writes through here (also when
-   * it tries a failed batch again one change at a time), so a removal never
-   * commits without its record. Once the transaction has committed, the
-   * legacy bytes of its drafts are removed; a removal that fails is the
-   * store's notice (never its error: the change itself was saved) until a
-   * later write removes every copy it tries to.
+   * Writes the newest changes (`writeNewest`: each draft with its change
+   * record, in one transaction; a removal's record is its discard record)
+   * and resolves to the keys another tab changed later. The store writes
+   * through here (also when it tries a failed batch again one change at a
+   * time). Once the transaction has committed, the legacy bytes of the
+   * drafts it wrote are removed; a removal that fails is the store's notice
+   * (never its error: the change itself was saved) until a later write
+   * removes every copy it tries to. `leaving`: as `writeNewest`'s `leaving`.
    */
-  write(changes: [string, SavedDraft | null][]): Promise<void>;
+  write(changes: DraftChange[], leaving?: boolean): Promise<string[]>;
+  /** The latest change time read from any change record (any draft, any tab): the store's next change is no older. */
+  latest(): number;
   /**
    * The draft at `key`, which this tab has not changed. `kept` is the
    * store's own copy: it is the answer once the database holds every legacy
@@ -55,10 +57,11 @@ export interface DraftRecovery extends Omit<DraftDatabase, "pair" | "update"> {
   /**
    * A change was queued. A removal that must survive retained legacy bytes
    * (localStorage copies are still read, or holds one at this key right
-   * now) takes its discard time now, not when it is written: a copy another
-   * tab saves in between is newer and stays. A save ends its draft's discard.
+   * now) takes its discard time `at` (when it was queued), so a copy
+   * another tab saves in between is newer and stays. A save ends its draft's
+   * discard.
    */
-  save(key: string, value: SavedDraft | null): void;
+  save(key: string, value: SavedDraft | null, at: number): void;
   /** The store signed out: a write still running no longer changes its notice, which is the next session's. */
   release(): void;
 }
@@ -66,8 +69,9 @@ export interface DraftRecovery extends Omit<DraftDatabase, "pair" | "update"> {
 const RECOVERY_INCOMPLETE = "Some drafts could not be recovered.";
 /**
  * Only the removal of the legacy bytes failed. The change itself committed (a removal puts its discard
- * record, a save deletes it), and the copy left behind is no newer than that change, so it never comes
- * back as the draft. Nothing failed to save: this is the store's notice, never its error.
+ * record, a save puts its own change record in its place), and the copy left behind is no newer than
+ * that change, so it never comes back as the draft. Nothing failed to save: this is the store's notice,
+ * never its error.
  */
 const CLEANUP_FAILED = "Browser storage could not be updated. An old copy of a draft is still stored in this browser.";
 /** The fields of a plain text edit: a copy with any other (a deletion, a move, an upload, bytes) holds more than its text. */
@@ -96,8 +100,12 @@ export function recoverDrafts(
   const discardPrefix = discardKey(draftPrefix);
   /** Durable discard times keep retained legacy bytes from reviving a discarded draft. */
   const discards = new Map<string, number>();
+  /** The latest change time read from any change record. */
+  let latest = -Infinity;
+  const see = (time: number) => { if (time > latest) latest = time; };
   /** A discard record read from the database: the latest discard time known for its draft stays. */
   const learn = (key: string, record: unknown) => {
+    see(changedAt(key, record));
     const discard = validDraft(key, record);
     if (discard && discard.updatedAt > (discards.get(key) ?? -Infinity)) discards.set(key, discard.updatedAt);
     return discard;
@@ -172,8 +180,9 @@ export function recoverDrafts(
     };
     let resolved = false as boolean | "repaired";
     await from.update([file, discardKey(file)], ([record, discard]) => {
-      // A discard record it cannot read has no time, and nothing counts as made after it.
-      const discardedAt = discard === undefined ? -Infinity : validDraft(file, discard)?.updatedAt;
+      // A save's change record is no discard. A discard record it cannot read has no time, and nothing counts as made after it.
+      const saved = isSaveStamp(discard);
+      const discardedAt = discard === undefined || saved ? -Infinity : validDraft(file, discard)?.updatedAt;
       const after = (time: unknown) => typeof time === "number" && Number.isFinite(time) && typeof discardedAt === "number" && time > discardedAt;
       const current = validDraft(file, record);
       const held = current && after(current.updatedAt) && !current.opaque && !current.upload ? current : undefined;
@@ -227,7 +236,8 @@ export function recoverDrafts(
         const moved: [string, SavedDraft][] = [];
         unmoved.forEach(([key, value, raw], i) => {
           learn(key, records[2 * i + 1]);
-          if (discarded(key, value)) return;
+          // A discard or save committed after this copy was written is the newer change.
+          if (discarded(key, value) || changedAt(key, records[2 * i + 1]) > value.updatedAt) return;
           // A copy written while the database was unavailable may be the newer one.
           const kept = validDraft(key, records[2 * i]);
           if (kept && kept.updatedAt > value.updatedAt) return;
@@ -280,42 +290,42 @@ export function recoverDrafts(
       if (!database) return;
       // Both as one transaction left them: no save or discard in another tab falls between the two reads.
       const [record, stored] = await database.pair(key, discardKey(key));
+      see(changedAt(key, stored));
       const discard = (active ? learn : validDraft)(key, stored);
       const draft = validDraft(key, record);
       return draft && discard && draft.updatedAt <= discard.updatedAt ? undefined : record;
     },
-    async write(changes) {
-      const all = [...changes];
+    async write(changes, leaving) {
       /** Legacy bytes no newer than their change: removed once it has committed. */
       const before = new Map<string, string>();
-      for (const [key, value] of changes) {
-        const discardedAt = discards.get(key);
-        if (value || discardedAt !== undefined) all.push(discardChange(key, value ? undefined : discardedAt));
+      for (const [key, value, at] of changes) {
         if (active) try {
           const raw = storage.getItem(key);
           const stored = validDraft(key, JSON.parse(raw ?? "null"));
-          const updatedAt = value?.updatedAt ?? discardedAt;
-          if (raw !== null && stored && updatedAt !== undefined && stored.updatedAt <= updatedAt) before.set(key, raw);
+          if (raw !== null && stored && stored.updatedAt <= (value?.updatedAt ?? at)) before.set(key, raw);
         } catch {}
       }
-      // The transaction starts before the first await, so it is queued when this returns.
-      await database?.write(all);
+      // The transaction is queued when this returns (the database is open once the store has loaded).
+      const stale = database ? await writeNewest(database, changes, see, leaving) : [];
+      for (const key of stale) before.delete(key);
       let failed = false;
       for (const [key, raw] of before) try {
         if (storage.getItem(key) === raw) storage.removeItem(key);
       } catch { failed = true; }
-      if (released) return;
+      if (released) return stale;
       // A notice already shown (incomplete recovery) stays; the next clean write clears only this one.
       const shown = store.notice;
       if (!failed) {
         if (shown === CLEANUP_FAILED) store.notice = null;
       } else store.notice ??= CLEANUP_FAILED;
       if (store.notice !== shown) store.onNotice?.();
+      return stale;
     },
-    save(key, value) {
+    save(key, value, at) {
       if (value) discards.delete(key);
-      else if (active || retained(key)) discards.set(key, Date.now());
+      else if (active || retained(key)) discards.set(key, at);
     },
+    latest: () => latest,
     release() { released = true; },
   };
 }

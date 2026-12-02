@@ -204,6 +204,30 @@ test("with the link open in two tabs, a tab that does not say how it is is not a
   assert.deepEqual(asked.map((ask) => ask.id), ["live", "live", "live"]);
 });
 
+test("with the link open in two tabs, a tab whose connection dropped is not asked for its own frame's files while the other is there", async () => {
+  const page = `${origin}${base}/`;
+  const about = `${origin}${base}/site/about/`;
+  // The first tab's frame loads from it, so the frame's files are its own; then its connection drops (`dropped`: what
+  // src/preview-visit.ts says while its socket is down), and the other tab says it can answer, or does not say at all
+  // (it missed the question, so it counts as in its room but not as able to ask Lex's tab).
+  const dropped = { ready: false, open: false };
+  for (const other of [{ state: { ready: true, open: true } }, { silent: true }]) {
+    const away: PageWindow = { url: page, id: "away", state: { ready: true, open: true, loading: [about] } };
+    const tabs = await serviceWorker([away, { url: page, id: "other", ...other }]);
+    await tabs.fetchAs(about, { mode: "navigate", destination: "iframe", resultingClientId: "frame" });
+    away.state = dropped;
+    await tabs.fetchAs(`${origin}${base}/site/logo.svg`, { clientId: "frame" });
+    assert.deepEqual(tabs.asked.map((ask) => [ask.id, ask.path]), [["away", "/about/"], ["other", "/logo.svg"]], JSON.stringify(other));
+  }
+  // A frame's own tab still in its room but unable to ask Lex's tab loses to a tab that can.
+  const away: PageWindow = { url: page, id: "away", state: { ready: true, open: true, loading: [about] } };
+  const tabs = await serviceWorker([away, { url: page, id: "other" }]);
+  await tabs.fetchAs(about, { mode: "navigate", destination: "iframe", resultingClientId: "frame" });
+  away.state = { ready: false, open: true };
+  await tabs.fetchAs(`${origin}${base}/site/logo.svg`, { clientId: "frame" });
+  assert.deepEqual(tabs.asked.map((ask) => ask.id), ["away", "other"]);
+});
+
 test("a link in a site page that sends no referrer stays in the site in the frame; a typed address does not", async () => {
   const page = `${origin}${base}/`;
   const { fetchAs } = await serviceWorker([{ url: page }], { frame: `${origin}${base}/site/about/` });
@@ -243,6 +267,9 @@ test("the service worker answers a link's site paths, root-relative files of its
   }
   assert.equal(await fetchAs("https://cdn.example/x.js", { clientId: "sitePage" }), undefined);
   assert.equal(await fetchAs(`${origin}${base}/site/form`, { method: "POST" }), undefined);
+  // The link page's look at whether the preview runs is left to the browser, as the page sent it.
+  assert.equal(await fetchAs(`${origin}${base}/live`, { clientId: "shellPage" }), undefined);
+  assert.equal(await fetchAs(`${origin}${base}/live?fresh=1`, { clientId: "shellPage" }), undefined);
   assert.equal(asked.length, 2);
 });
 

@@ -1,10 +1,11 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { DraftStore, discardChange, draftKey, indexedDbDrafts, memoryDrafts, type DraftDatabase, type SavedDraft } from "../src/drafts.ts";
+import { DraftStore, discardChange, draftKey, draftStore, indexedDbDrafts, memoryDrafts, type DraftDatabase, type SavedDraft } from "../src/drafts.ts";
 import { moveFile } from "../src/file-changes.ts";
 import { githubScope, holdsDraftScope } from "../src/workspace-session.ts";
 import { forEachAwait } from "./support/await-race.ts";
+import { draftRows, fakeIndexedDB } from "./support/fake-agent-indexeddb.ts";
 const loadRecovery = () => import("../src/drafts-recovery.ts");
 function storage() {
   const data = new Map<string, string>();
@@ -13,6 +14,11 @@ function storage() {
 const draft: SavedDraft = { version: 1, account: "lex", repoId: 1, repo: "lex/site", branch: "main", path: "src/index.astro", baseSha: "a".repeat(40), original: "original", content: "draft", updatedAt: 1 };
 /** Where the database keeps the discard record of the draft at `key`. */
 const discardRecordKey = (key: string) => "astro-site-editor:discard:v1:" + key.slice("astro-site-editor:draft:v1:".length);
+/** The draft keys the database holds, without the change records written beside them. */
+const draftKeys = (db: { map: Map<string, unknown> }) => [...db.map.keys()].filter((name) => name.startsWith("astro-site-editor:draft:v1:"));
+/** The keys of the discard records the database holds (a save's change record is a time, not a discard). */
+const discardKeys = (db: { map: Map<string, unknown> }) =>
+  [...db.map].filter(([name, value]) => name.startsWith("astro-site-editor:discard:v1:") && !("savedAt" in (value as object))).map(([name]) => name);
 test("drafts survive a fresh store and are isolated by account, repository ID and branch", () => {
   const disk = storage();
   const first = new DraftStore(disk);
@@ -107,7 +113,7 @@ test("a failed recovery import still lets drafts be removed, renamed and edited 
   assert.deepEqual(store.list(draft).map((value) => value.path), ["to.md"]);
   (await store.fenceAgent(draft, ["to.md"]))();
   assert.equal(store.error, null);
-  assert.deepEqual([...db.map.keys()], [draftKey(draft, "to.md")]);
+  assert.deepEqual(draftKeys(db), [draftKey(draft, "to.md")]);
   assert.equal(disk.getItem("astro-site-editor:draft:v1:damaged"), "{");
   // A discard holds across a reload that does load the recovery code.
   assert.equal(store.remove(draft, "to.md"), true);
@@ -133,7 +139,7 @@ test("a discard made after a failed recovery import survives a reload over the m
   assert.equal(again.get(draft, draft.path), undefined);
   assert.deepEqual(again.list(draft), []);
 });
-test("after a failed recovery import, only a discard a legacy copy could undo leaves a record", async () => {
+test("after a failed recovery import, every discard leaves its record", async () => {
   const disk = storage(), db = memoryDrafts(), key = draftKey(draft, draft.path);
   const other = { ...draft, path: "database-only.txt" };
   await db.write([[key, draft], [draftKey(other, other.path), other]]);
@@ -143,7 +149,7 @@ test("after a failed recovery import, only a discard a legacy copy could undo le
   store.remove(draft, draft.path);
   store.remove(other, other.path);
   await store.flush();
-  assert.deepEqual([...db.map.keys()], ["astro-site-editor:discard:v1:" + key.slice("astro-site-editor:draft:v1:".length)]);
+  assert.deepEqual([...db.map.keys()], [discardRecordKey(key), discardRecordKey(draftKey(other, other.path))]);
 });
 test("a draft saved again after a failed recovery import ends its discard", async () => {
   const disk = storage(), db = memoryDrafts(), key = draftKey(draft, draft.path);
@@ -153,17 +159,18 @@ test("a draft saved again after a failed recovery import ends its discard", asyn
   await store.load("lex", () => Promise.reject(new Error("Failed to fetch dynamically imported module")));
   store.remove(draft, draft.path);
   await store.flush();
-  // Its time is older than the discard: only the record's removal lets it show after a reload.
+  // Its time is older than the discard: only the save's own change record in place of the discard lets it show after a reload.
   store.save({ ...draft, content: "written again", updatedAt: 2 });
   await store.flush();
-  assert.deepEqual([...db.map.keys()], [key]);
+  assert.deepEqual(draftKeys(db), [key]);
+  assert.deepEqual(discardKeys(db), []);
   const again = new DraftStore(disk, db);
   await again.load("lex", loadRecovery);
   assert.equal(again.get(draft, draft.path)?.content, "written again");
 });
 test("a discard and its record commit together or not at all when the database refuses the record", async () => {
   const disk = storage(), db = memoryDrafts(), key = draftKey(draft, draft.path);
-  const discards = () => [...db.map.keys()].filter((name) => name.startsWith("astro-site-editor:discard:v1:")).length;
+  const discards = () => discardKeys(db).length;
   await db.write([[key, draft]]);
   disk.setItem(key, JSON.stringify(draft));
   const getItem = disk.getItem;
@@ -171,8 +178,12 @@ test("a discard and its record commit together or not at all when the database r
   let refuse = true;
   const store = new DraftStore(disk, {
     ...db,
-    write: (changes) => refuse && changes.some(([name, value]) => value && name.startsWith("astro-site-editor:discard:v1:"))
-      ? Promise.reject(new Error("Discard record refused")) : db.write(changes),
+    update: (keys, decide) => db.update(keys, (records) => {
+      const changes = decide(records) ?? [];
+      if (refuse && changes.some(([name, value]) => value && "updatedAt" in value && name.startsWith("astro-site-editor:discard:v1:")))
+        throw new Error("Discard record refused");
+      return changes;
+    }),
   });
   await store.load("lex", loadRecovery);
   // A second change, so the refused batch is tried again one change at a time.
@@ -356,8 +367,8 @@ test("a damaged copy under the wrong key, or with a fixable shape, becomes a nor
 });
 test("a damaged copy whose text is already safe elsewhere is dropped, and the notice goes", async () => {
   const disk = storage(), db = memoryDrafts();
-  // The file's newer healthy draft holds the same text.
-  await db.write([[draftKey(draft, draft.path), { ...draft, updatedAt: 5 }]]);
+  // The file's newer healthy draft holds the same text, with the change record a save leaves (its time, no discard).
+  await db.write([[draftKey(draft, draft.path), { ...draft, updatedAt: 5 }], [discardRecordKey(draftKey(draft, draft.path)), { savedAt: 5 }]]);
   disk.setItem(draftKey(draft, draft.path), JSON.stringify(noRepo));
   // Only GitHub's own text: the blob the copy began from.
   const onGitHub = { ...noRepo, path: "about.md", original: "on GitHub", content: "on GitHub", baseSha: blobSha("on GitHub") };
@@ -368,7 +379,7 @@ test("a damaged copy whose text is already safe elsewhere is dropped, and the no
   assert.equal(disk.length, 0);
   assert.deepEqual(store.get(draft, draft.path), { ...draft, updatedAt: 5 });
   assert.equal(store.get(draft, "about.md"), undefined);
-  assert.deepEqual([...db.map.keys()], [draftKey(draft, draft.path)]);
+  assert.deepEqual(draftKeys(db), [draftKey(draft, draft.path)]);
 });
 test("a damaged copy that may still hold work stays stored, with the notice", async () => {
   const disk = storage(), db = memoryDrafts();
@@ -847,10 +858,11 @@ test("a draft saved again over a discarded copy the database still holds shows a
   const { disk, db, key } = await discardedDuringMove();
   const store = new DraftStore(disk, db);
   await store.load("lex", loadRecovery);
-  // Its time is older than the discard: only the record's removal lets it show after a reload.
+  // Its time is older than the discard: only the save's own change record in place of the discard lets it show after a reload.
   store.save({ ...draft, content: "written again", updatedAt: 2 });
   await store.flush();
-  assert.deepEqual([...db.map.keys()], [key]);
+  assert.deepEqual(draftKeys(db), [key]);
+  assert.deepEqual(discardKeys(db), []);
   const again = new DraftStore(disk, db);
   await again.load("lex", loadRecovery);
   assert.equal(again.get(draft, draft.path)?.content, "written again");
@@ -1106,7 +1118,7 @@ for (const phase of ["migration", "flush"] as const) test(`legacy cleanup preser
       ...db,
       get: phase === "migration" ? race.port("get", name => db.get(name)) : name => db.get(name),
       load: phase === "migration" ? race.port("load", from => db.load(from)) : from => db.load(from),
-      update: phase === "migration" ? race.port("update", (keys, decide) => db.update(keys, decide)) : (keys, decide) => db.update(keys, decide),
+      update: race.port("update", (keys, decide) => db.update(keys, decide)),
       write: race.port("write", changes => db.write(changes)),
     });
     const done = store.load("lex", loadRecovery).then(async () => {
@@ -1118,7 +1130,8 @@ for (const phase of ["migration", "flush"] as const) test(`legacy cleanup preser
     });
     return { done, disk, db, key };
   }, run => {
-    new DraftStore(run.disk).save({ ...draft, content: "newer from another tab", updatedAt: 3 });
+    // Saved now, as a tab saves: after this tab's own change, whose change record holds the time it was made.
+    new DraftStore(run.disk).save({ ...draft, content: "newer from another tab", updatedAt: Date.now() + 1 });
   }, async run => {
     assert.equal(JSON.parse(run.disk.getItem(run.key)!).content, "newer from another tab");
     const again = new DraftStore(run.disk, run.db);
@@ -1167,7 +1180,7 @@ test("another tab cleaning up the same legacy copy is not incomplete recovery", 
 test("once loaded, writes go through to the database shortly after, coalesced, and survive a fresh store", async () => {
   const disk = storage(), db = memoryDrafts();
   let writes = 0;
-  const counted: DraftDatabase = { ...db, write: (changes) => { writes++; return db.write(changes); } };
+  const counted: DraftDatabase = { ...db, update: (keys, decide) => { writes++; return db.update(keys, decide); } };
   const store = new DraftStore(disk, counted);
   await store.load("lex", loadRecovery);
   const big = "x".repeat(900 * 1024);
@@ -1189,13 +1202,87 @@ test("once loaded, writes go through to the database shortly after, coalesced, a
   assert.equal(again.get(draft, draft.path)?.content, "draft 2");
   assert.equal(again.get(draft, "big-0.txt"), undefined);
 });
+test("a change made after the system clock stepped back still wins over this tab's earlier one", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const db = memoryDrafts(), store = new DraftStore(storage(), db);
+  await store.load("lex", loadRecovery);
+  store.save({ ...draft, content: "one" });
+  await store.flush();
+  // A time sync moves the clock back five seconds.
+  t.mock.timers.setTime(995_000);
+  store.save({ ...draft, content: "two" });
+  await store.flush();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(store.get(draft, draft.path)?.content, "two");
+  assert.equal(db.map.get(draftKey(draft, draft.path))?.content, "two");
+});
+for (const how of ["a reload", "a recovering reload", "another tab"] as const) test(`after the system clock stepped back, a change made in ${how} still wins over the newer-stamped one it read`, async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const db = memoryDrafts(), disk = storage(), one = new DraftStore(storage(), db), two = new DraftStore(disk, db);
+  await one.load("lex", loadRecovery);
+  // A localStorage copy of another draft makes the reload start with the recovery code.
+  if (how === "a recovering reload") disk.setItem(draftKey(draft, "other.md"), JSON.stringify({ ...draft, path: "other.md", updatedAt: 1 }));
+  if (how === "another tab") await two.load("lex", loadRecovery);
+  one.save({ ...draft, content: "one" });
+  await one.flush();
+  t.mock.timers.setTime(995_000);
+  // The other store reads the change: at its load, or when the first tab announces it.
+  if (how !== "another tab") await two.load("lex", loadRecovery);
+  else await two.refresh([draftKey(draft, draft.path)]);
+  assert.equal(two.get(draft, draft.path)?.content, "one");
+  two.save({ ...draft, content: "two" });
+  await two.flush();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(two.get(draft, draft.path)?.content, "two");
+  assert.equal(db.map.get(draftKey(draft, draft.path))?.content, "two");
+});
+test("a normal start deletes discard records over 30 days old with no draft beside them, and keeps the rest", async (t) => {
+  const day = 24 * 60 * 60 * 1000, now = 100 * day;
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const discarded = (path: string, at: number, keep?: number): [string, SavedDraft][] => [
+    [discardRecordKey(draftKey(draft, path)), { ...draft, path, repo: "", baseSha: null, original: "", content: "", updatedAt: at }],
+    ...keep === undefined ? [] : [[draftKey(draft, path), { ...draft, path, updatedAt: keep }] as [string, SavedDraft]]];
+  const db = memoryDrafts();
+  await db.write([...discarded("old.md", now - 31 * day), ...discarded("recent.md", now - 29 * day),
+    // A copy its discard hides (another tab was moving it): its record stays while the copy is stored.
+    ...discarded("hidden.md", now - 31 * day, now - 32 * day)]);
+  await db.write([[discardRecordKey(draftKey(draft, "saved.md")), { savedAt: now - 40 * day }], [draftKey(draft, "saved.md"), { ...draft, path: "saved.md" }]]);
+  const store = new DraftStore(storage(), db);
+  await store.load("lex", loadRecovery);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(discardKeys(db).sort(), ["hidden.md", "recent.md"].map((path) => discardRecordKey(draftKey(draft, path))).sort());
+  assert.equal(db.map.has(discardRecordKey(draftKey(draft, "saved.md"))), true);
+  assert.equal(store.get(draft, "hidden.md"), undefined);
+  // With a localStorage copy left to recover, nothing is deleted: the old record may still have to hide it.
+  const disk = storage(), kept = memoryDrafts();
+  await kept.write(discarded("old.md", now - 31 * day));
+  disk.setItem(draftKey(draft, "old.md"), JSON.stringify({ ...draft, path: "old.md", updatedAt: now - 32 * day }));
+  const recovering = new DraftStore(disk, kept);
+  await recovering.load("lex", loadRecovery);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(discardKeys(kept).length, 1);
+  assert.equal(recovering.get(draft, "old.md"), undefined);
+  // Nor when the recovery code could not be fetched: the copy is still in localStorage.
+  const failed = memoryDrafts(), left = storage();
+  await failed.write(discarded("old.md", now - 31 * day));
+  left.setItem(draftKey(draft, "old.md"), JSON.stringify({ ...draft, path: "old.md", updatedAt: now - 32 * day }));
+  await new DraftStore(left, failed).load("lex", () => Promise.reject(new Error("offline")));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(discardKeys(failed).length, 1);
+  const later = new DraftStore(left, failed);
+  await later.load("lex", loadRecovery);
+  assert.equal(later.get(draft, "old.md"), undefined);
+});
 test("a write the database refuses sets the error, the rest still commit, and the next write retries it", async () => {
   const db = memoryDrafts();
   let full = true;
   const store = new DraftStore(storage(), {
     ...db,
-    write: (changes) => full && changes.some(([, value]) => value?.content === "huge")
-      ? Promise.reject(new DOMException("full", "QuotaExceededError")) : db.write(changes),
+    update: (keys, decide) => db.update(keys, (records) => {
+      const changes = decide(records) ?? [];
+      if (full && changes.some(([, value]) => value && "content" in value && value.content === "huge")) throw new DOMException("full", "QuotaExceededError");
+      return changes;
+    }),
   });
   const errors: string[] = [];
   store.onError = (message) => errors.push(message);
@@ -1268,4 +1355,121 @@ test("indexedDbDrafts upgrades v1 without recreating drafts or losing the manual
   await store.load("lex", loadRecovery);
   assert.deepEqual(store.get(draft, draft.path), draft);
   assert.deepEqual([...stores.keys()], ["drafts", "receipts", "workspaces", "conversations"]);
+});
+/** A draft store on a fake IndexedDB whose page can leave (`fake.state.pageGone`) before the database answers. */
+async function leavingStore(t: TestContext) {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "IDBKeyRange");
+  Object.defineProperty(globalThis, "IDBKeyRange", { configurable: true, value: { bound: (lower: string, upper: string) => ({ lower, upper }) } });
+  t.after(() => { if (descriptor) Object.defineProperty(globalThis, "IDBKeyRange", descriptor); else Reflect.deleteProperty(globalThis, "IDBKeyRange"); });
+  const fake = fakeIndexedDB(), db = indexedDbDrafts("leaving-drafts", fake.factory);
+  /** Checked writes (`update`) the store started. */
+  const checked = { count: 0 };
+  const store = new DraftStore(storage(), { ...db, update: (keys, decide) => { checked.count++; return db.update(keys, decide); } });
+  await store.load("lex", loadRecovery);
+  // The fake runs each request on its own setImmediate turn: 20 ms is many times what a few transactions take.
+  const settle = () => new Promise((done) => setTimeout(done, 20));
+  /** The page leaves: the store flushes as on pagehide, and no answer from the database reaches it again. */
+  const leave = async () => { void store.flush(true); fake.state.pageGone = true; await settle(); };
+  return { fake, store, leave, settle, checked };
+}
+const aboutDraft: SavedDraft = { ...draft, path: "src/about.astro", content: "about draft" };
+test("the last typing is stored when the page leaves before the database answers", async (t) => {
+  const { fake, store, leave } = await leavingStore(t);
+  store.save({ ...draft, content: "typed just before leaving" });
+  await leave();
+  assert.equal((draftRows(fake).get(draftKey(draft, draft.path)) as SavedDraft | undefined)?.content, "typed just before leaving");
+});
+test("a draft removed as the page leaves (a reload right after Publish) is gone when the page comes back", async (t) => {
+  const { fake, store, leave } = await leavingStore(t);
+  store.save(draft);
+  await store.flush();
+  assert.ok(draftRows(fake).has(draftKey(draft, draft.path)));
+  store.remove(draft, draft.path);
+  await leave();
+  assert.equal(draftRows(fake).has(draftKey(draft, draft.path)), false);
+  assert.ok(fake.stores.get("drafts")!.has(discardRecordKey(draftKey(draft, draft.path))));
+});
+test("a change whose checked write still waits for its answer is stored when the page leaves", async (t) => {
+  const { fake, store, leave } = await leavingStore(t);
+  store.save(draft);
+  void store.flush();
+  store.save(aboutDraft);
+  await leave();
+  assert.equal((draftRows(fake).get(draftKey(draft, draft.path)) as SavedDraft | undefined)?.content, "draft");
+  assert.equal((draftRows(fake).get(draftKey(aboutDraft, aboutDraft.path)) as SavedDraft | undefined)?.content, "about draft");
+});
+test("a change a failed write gave back is not written over another tab's newer one as the page leaves", async (t) => {
+  const { fake, store, leave } = await leavingStore(t);
+  const key = draftKey(draft, draft.path);
+  fake.state.failPutAt = 1;
+  store.save({ ...draft, content: "failed to save" });
+  await store.flush();
+  assert.equal(draftRows(fake).has(key), false);
+  // Another tab saves the same file later.
+  const later = Date.now() + 60_000;
+  fake.stores.get("drafts")!.set(key, { ...draft, content: "another tab's save", updatedAt: later });
+  fake.stores.get("drafts")!.set(discardRecordKey(key), { savedAt: later });
+  await leave();
+  assert.equal((draftRows(fake).get(key) as SavedDraft | undefined)?.content, "another tab's save");
+});
+test("a leaving page's last change is stored even over another tab's newer one (it cannot wait to check)", async (t) => {
+  const { fake, store, leave } = await leavingStore(t);
+  const key = draftKey(draft, draft.path), later = Date.now() + 60_000;
+  fake.stores.get("drafts")!.set(key, { ...draft, content: "another tab's save", updatedAt: later });
+  fake.stores.get("drafts")!.set(discardRecordKey(key), { savedAt: later });
+  store.save({ ...draft, content: "this tab" });
+  await leave();
+  assert.equal((draftRows(fake).get(key) as SavedDraft | undefined)?.content, "this tab");
+  assert.ok((fake.stores.get("drafts")!.get(discardRecordKey(key)) as { savedAt: number }).savedAt < later);
+});
+test("a failed older write of a file does not hold back the newer one still waiting when the page leaves", async (t) => {
+  const { fake, store, settle } = await leavingStore(t);
+  store.save({ ...draft, content: "older" });
+  void store.flush();
+  store.save({ ...draft, content: "newer" });
+  void store.flush();
+  fake.state.failPutAt = 1;
+  // The older write fails while the newer one waits for its answer: the page leaves right then.
+  store.onError = () => { void store.flush(true); fake.state.pageGone = true; };
+  await settle();
+  assert.equal(fake.state.pageGone, true);
+  assert.equal((draftRows(fake).get(draftKey(draft, draft.path)) as SavedDraft | undefined)?.content, "newer");
+});
+test("leaving the page flushes without the newest check; hiding it flushes with it; asking to leave flushes nothing", (t) => {
+  const listeners = new Map<string, EventListenerOrEventListenerObject>();
+  const listen = (name: string, listener: EventListenerOrEventListenerObject | null) => { if (listener) listeners.set(name, listener); };
+  const fire = (name: string) => {
+    const listener = listeners.get(name)!, event = new Event(name);
+    if (typeof listener === "function") listener(event); else listener.handleEvent(event);
+  };
+  // Only the parts of the page that draftStore() uses: no IndexedDB or BroadcastChannel, so it keeps drafts in memory.
+  const target = { addEventListener: listen } satisfies Pick<Window, "addEventListener">;
+  let visibility: DocumentVisibilityState = "visible";
+  const page = { addEventListener: listen, get visibilityState() { return visibility; } } satisfies Pick<Document, "addEventListener" | "visibilityState">;
+  for (const [name, value] of Object.entries({ window: target, document: page, indexedDB: undefined, BroadcastChannel: undefined })) {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => { if (descriptor) Object.defineProperty(globalThis, name, descriptor); else Reflect.deleteProperty(globalThis, name); });
+  }
+  // draftStore() keeps this instance, with the recording flush, for the rest of the file: no other test here calls it.
+  const store = draftStore(), calls: (boolean | undefined)[][] = [];
+  store.flush = (...args: [boolean?]) => { calls.push(args); return Promise.resolve(); };
+  fire("pagehide");
+  fire("visibilitychange");
+  visibility = "hidden";
+  fire("visibilitychange");
+  assert.deepEqual(calls, [[true], []]);
+  // A checked write started on beforeunload would hold the store, and pagehide's write behind it would be lost.
+  assert.equal(listeners.has("beforeunload"), false);
+});
+test("when a leaving page's write fails, each change is tried again without waiting for answers", async (t) => {
+  const { fake, store, settle, checked } = await leavingStore(t);
+  store.save(draft);
+  store.save(aboutDraft);
+  fake.state.failPutAt = 1;
+  void store.flush(true);
+  await settle();
+  assert.equal(checked.count, 0);
+  assert.equal((draftRows(fake).get(draftKey(draft, draft.path)) as SavedDraft | undefined)?.content, "draft");
+  assert.equal((draftRows(fake).get(draftKey(aboutDraft, aboutDraft.path)) as SavedDraft | undefined)?.content, "about draft");
 });

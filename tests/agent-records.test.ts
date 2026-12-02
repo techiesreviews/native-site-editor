@@ -13,7 +13,9 @@ const draft: SavedDraft = { version: 1, account: "Lex", repoId: 1, repo: "lex/si
 const key = draftKey(draft, draft.path);
 /** Where the database keeps the discard record of the draft at `key`, and that record for a discard at `at`. */
 const discardKey = "astro-site-editor:discard:v1:" + key.slice("astro-site-editor:draft:v1:".length);
-const discardAt = (at: number): SavedDraft => ({ version: 1, account: "lex", repoId: draft.repoId, repo: "", branch: draft.branch, path: draft.path, baseSha: null, original: "", content: "", updatedAt: at });
+const discardAt = (at: number, path = draft.path): SavedDraft => ({ version: 1, account: "lex", repoId: draft.repoId, repo: "", branch: draft.branch, path, baseSha: null, original: "", content: "", updatedAt: at });
+/** Where the database keeps the change record of any draft key (a save's is `{ savedAt }`, a removal's its discard record). */
+const changeKey = (name: string) => "astro-site-editor:discard:v1:" + name.slice("astro-site-editor:draft:v1:".length);
 // Issue times only increase, as an issuer's clock does between commands.
 let issued = Date.now();
 const command = () => ({ workspace: { account: draft.account, repoId: draft.repoId, branch: draft.branch }, fence: 0, expectedRevision: 0, expectedDrafts: [[key, null]] as [string, SavedDraft | null][], drafts: [[key, { ...draft }]] as [string, SavedDraft | null][], receipt: { authorizationId: "grant-1", operationId: "operation-1", payloadIdentity: payloadIdentity({ edit: "draft" }), outcome: { changed: 1 }, createdAt: 100, issuedAt: ++issued } });
@@ -94,8 +96,9 @@ test("changed drafts require workspace-scoped expectations, including deletions"
   assert.deepEqual(await records.workspace(draft), { revision: 0, generation: 0 });
   const other = { ...draft, path: "about.html" }, otherKey = draftKey(other, other.path);
   await records.commit({ ...command(), expectedDrafts: [[key, draft], [otherKey, null]], drafts: [[key, null], [otherKey, other]] });
-  // The removal leaves its discard record; the save leaves none.
-  assert.deepEqual([...fake.stores.get("drafts")!.keys()], [discardKey, otherKey]);
+  // Each change leaves its change record: the removal its discard record, the save the time it was made.
+  assert.deepEqual([...fake.stores.get("drafts")!.keys()], [discardKey, otherKey, changeKey(otherKey)]);
+  assert.equal(typeof (fake.stores.get("drafts")!.get(changeKey(otherKey)) as { savedAt: unknown }).savedAt, "number");
   assert.deepEqual((await records.snapshot(draft)).drafts, [[otherKey, other]]);
   assert.deepEqual(await records.workspace(draft), { revision: 1, generation: 0 });
 });
@@ -117,8 +120,10 @@ test("a draft its discard record hides is absent for agents too: commits, snapsh
   assert.deepEqual(await records.setFence(draft, 0, 1, { revision: 0, generation: 0, drafts: [] }), { revision: 0, generation: 1 });
   const fresh = { ...draft, content: "agent edit", updatedAt: 2 };
   await records.commit({ ...command(), fence: 1, drafts: [[key, fresh]] });
-  // The save ends the discard in the same transaction, like a save made by hand.
-  assert.deepEqual([...fake.stores.get("drafts")!], [[key, fresh]]);
+  // The save ends the discard in the same transaction, like a save made by hand: its change record is its time.
+  const [[savedKey, saved], [recordKey, record]] = [...fake.stores.get("drafts")!] as [string, { savedAt?: number }][];
+  assert.deepEqual([savedKey, saved, recordKey], [key, fresh, discardKey]);
+  assert.ok(record.savedAt! > draft.updatedAt);
   assert.deepEqual((await records.snapshot(draft)).drafts, [[key, fresh]]);
 });
 
@@ -136,20 +141,20 @@ test("an agent's removal commits with its discard record: a copy left in localSt
   assert.equal(disk.getItem(key), null);
 });
 
-test("only an agent's removal of a draft the database shows writes a discard record, and never an earlier time", async () => {
+test("an agent's removal writes its discard record, and never at an earlier time than the stored one", async () => {
   const fake = fakeIndexedDB(draft), records = indexedDbAgentRecords(draftDatabaseName, fake.factory, () => 50);
   const other = { ...draft, path: "about.html" }, otherKey = draftKey(other, other.path);
   fake.stores.get("drafts")!.set(discardKey, discardAt(90));
   // The stored copy is hidden (no newer than the discard at 90) and no draft is stored for the other
-  // path: a plan that leaves both without a draft removes the hidden copy and writes no record.
+  // path: a plan that leaves both without a draft keeps the later discard time, and records the other's removal.
   await records.commit({ ...command(), expectedDrafts: [[key, null], [otherKey, null]], drafts: [[key, null], [otherKey, null]] });
-  assert.deepEqual([...fake.stores.get("drafts")!], [[discardKey, discardAt(90)]]);
+  assert.deepEqual([...fake.stores.get("drafts")!], [[discardKey, discardAt(90)], [changeKey(otherKey), discardAt(50, other.path)]]);
   // A draft dated after that discard shows; its removal at 50 leaves the later discard time as it is.
   const later = { ...draft, updatedAt: 95 };
   fake.stores.get("drafts")!.set(key, later);
   const second = command(); second.receipt.operationId = "operation-2";
   await records.commit({ ...second, expectedRevision: 1, expectedDrafts: [[key, later]], drafts: [[key, null]] });
-  assert.deepEqual([...fake.stores.get("drafts")!], [[discardKey, discardAt(90)]]);
+  assert.deepEqual([...fake.stores.get("drafts")!], [[discardKey, discardAt(90)], [changeKey(otherKey), discardAt(50, other.path)]]);
 });
 
 test("contending commits cannot both pass the same revision proof", async () => {

@@ -1093,6 +1093,20 @@ async function expectHistoryPins(page: Page, branch: string, count: number, time
   await expect(page.locator(".agent-pin")).toHaveCount(count, { timeout });
 }
 
+// A pin follows its element, so an image in the page that arrives late moves it: a click on it waits for
+// the page's images and then for the pin to stay put, or it lands where the pin was (TOOLS-505).
+async function steadyPin(page: Page, pin: Locator) {
+  await expect.poll(() => frame(page).locator("img").evaluateAll(images =>
+    images.every(image => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
+  let last = "";
+  await expect.poll(async () => {
+    const box = JSON.stringify(await pin.boundingBox());
+    const same = box === last;
+    last = box;
+    return same;
+  }, { intervals: [250] }).toBe(true);
+}
+
 for (const delayedRestore of [false, true]) test(`Ask agent history stays in this browser: after a reload its pins show, clearing and dismissing make no hub calls, and another branch has its own${delayedRestore ? " (delayed restore)" : ""}`, async ({ page, baseURL }) => {
   const history = await pinHistory(page);
   await open(page, baseURL);
@@ -1145,14 +1159,26 @@ for (const delayedRestore of [false, true]) test(`Ask agent history stays in thi
     await expect(page.locator("#status")).toContainText("Up to date with history", { timeout: 30_000 });
     await expect(heading).toBeVisible({ timeout: 30_000 });
     await expectHistoryPins(page, "history", 0);
+    // The hero image above the second card's sentence arrives late, as on a busy machine: here a second
+    // after the pins show, or the moment the pointer comes to a pin. That moment is the worst case, chosen
+    // so a click that does not wait for the pin to stay put fails every time rather than now and then (TOOLS-505).
+    let showImage = () => {};
+    const imageHeld = new Promise<void>(resolve => { showImage = resolve; });
+    await page.route("**/api/blob?*type=svg*", async route => { await imageHeld; await route.continue(); });
+    await page.exposeFunction("showHeldImage", () => showImage());
     await page.evaluate(() => { location.hash = "#repo=501&branch=main&file=index.html"; });
     await expect(page.locator("#status")).toContainText("Up to date with main", { timeout: 30_000 });
     await expectHistoryPins(page, "main", 2);
+    await page.locator(".agent-pins").evaluate(layer => layer.addEventListener("pointerover", () => (window as Window & { showHeldImage?: () => void }).showHeldImage?.(), { once: true }));
+    // fixed-wait: Injected image latency; the pointer coming to a pin releases it sooner.
+    setTimeout(showImage, 1000);
 
     // Answering needs remote agents; the card says so and keeps the question.
     const question = page.locator('.agent-pin[data-state="question"]');
     const asking = page.getByRole("dialog", { name: "Request 2" });
-    await question.click();
+    await steadyPin(page, question);
+    // A press as slow as on a busy machine.
+    await question.click({ delay: 300 });
     await asking.getByRole("textbox", { name: "Answer the agent" }).fill("The first sentence");
     await page.keyboard.press("Enter");
     await expect(asking.locator(".agent-pin-card__error")).toContainText("Remote agents are off in this tab");

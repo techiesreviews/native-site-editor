@@ -101,6 +101,11 @@ export function createNativeSiteRuntime(ports: NativeSiteRuntimePorts) {
   // (shared/native-project.ts), so this list, with new files drafted in the
   // browser (`nativeFiles`), decides the site's pages and components.
   let nativeBaseFiles: string[] = [];
+  // The last save taken up as GitHub's layer, and when: its texts are the base before the snapshot after it comes.
+  let nativeBaseSaved: { commit: string; at: number } | undefined;
+  // The blob of each file those saves wrote, oldest save first, until a snapshot holds them: an image saved has no
+  // text to hold, and the snapshot it is listed in comes later (`base.caughtUp`).
+  let nativeBaseBlobs: { commit: string; shas: Map<string, string> }[] = [];
   let request = 0;
   const state: NativeSiteState = {
     opaqueText: new Map(), componentStyles: new Map(), missingComponentStyles: new Set(), componentStyleRequests: new Set(),
@@ -232,6 +237,8 @@ export function createNativeSiteRuntime(ports: NativeSiteRuntimePorts) {
       if (!draft.opaque) nativeBaseSources.set(draft.path, draft.content);
       if (!nativeBaseFiles.includes(draft.path)) nativeBaseFiles = [...nativeBaseFiles, draft.path];
     }
+    if (nativeBaseSaved?.commit !== result.commit) nativeBaseSaved = { commit: result.commit, at: Date.now() };
+    nativeBaseBlobs = [...nativeBaseBlobs, { commit: result.commit, shas: new Map(result.files.map((file) => [file.path, file.sha])) }];
     if (nativeSite) ports.changed();
   }
 
@@ -259,6 +266,7 @@ export function createNativeSiteRuntime(ports: NativeSiteRuntimePorts) {
   function deactivateNative() {
     nativeSite = undefined;
     nativeBaseFiles = [];
+    nativeBaseBlobs = [];
     nativeEngaged = false;
     clearReads();
     state.opaqueText.clear();
@@ -280,6 +288,23 @@ export function createNativeSiteRuntime(ports: NativeSiteRuntimePorts) {
       sources: nativeBaseSources,
       get files() { return nativeBaseFiles; },
       set files(files: string[]) { nativeBaseFiles = files; },
+      /** The last save taken up as this layer (`adoptSaved`), and when: the preview link's label for these texts. */
+      get saved() { return nativeBaseSaved; },
+      /** The blob a save taken up wrote to `path` that no snapshot holds yet, newest first. */
+      savedBlob(path: string) {
+        for (let index = nativeBaseBlobs.length - 1; index >= 0; index--) {
+          const sha = nativeBaseBlobs[index].shas.get(path);
+          if (sha) return sha;
+        }
+        return undefined;
+      },
+      /** A snapshot at `commit` came: the saves up to it are in it now. A commit not saved here (from outside) is taken
+       * as newer than them all, so none is kept; a slow snapshot of an older outside commit that lands after a save
+       * leaves that save's files to the next snapshot, one redraw later. */
+      caughtUp(commit: string) {
+        const index = nativeBaseBlobs.findIndex((save) => save.commit === commit);
+        nativeBaseBlobs = index < 0 ? [] : nativeBaseBlobs.slice(index + 1);
+      },
     },
     state,
     /** The text of `path` now, as the preview reads it (pages, templates, stylesheets, settings). */

@@ -111,6 +111,10 @@ test.describe("desktop", () => {
   });
 
   test("a page whose title is removed waits in the Inbox, and its item opens the page's details", async ({ page, baseURL }) => {
+    // The other pages' text arrives late, as on a busy machine: the rename waits for it rather than finding
+    // About unread (TOOLS-505).
+    // fixed-wait: Injected latency on the other pages' text.
+    await page.route("**/api/files?*", async route => { await new Promise(resolve => setTimeout(resolve, 5000)); await route.continue(); });
     await open(page, baseURL);
     await page.locator("#explorer-toggle").click();
     const about = page.locator("#explorer").getByRole("treeitem", { name: /About/ }).first();

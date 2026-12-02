@@ -62,7 +62,7 @@
     "src/screens/explorer.css": { "timings": 1 },
     "src/screens/notices.css": { "spacing": 5 },
     "src/screens/topbar.css": { "spacing": 1, "radii": 1, "fontSizes": 3 },
-    "src/screens/welcome.css": { "spacing": 32, "radii": 2, "timings": 1, "localProperties": 2, "fontSizes": 3 },
+    "src/screens/welcome.css": { "spacing": 31, "radii": 2, "timings": 1, "localProperties": 2, "fontSizes": 3 },
     "src/screens/workspace.css": { "spacing": 15, "radii": 1, "shadows": 1 },
     "src/tokens/framework-editor.css": { "localProperties": 8 },
     "src/ui/editor-scrollbars.css": { "radii": 2 },

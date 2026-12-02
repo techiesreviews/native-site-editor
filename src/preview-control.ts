@@ -10,6 +10,7 @@
 // this browser can serve that link. Turn preview off tells the Worker, which refuses
 // the link from then on.
 
+import type { SavedHead } from "./preview-serve";
 import type { SiteFiles } from "./site-download";
 
 /** What the menu shows: no link (or one being made), or the link, when it ends, how many visitors are on it, whether
@@ -64,8 +65,10 @@ export interface PreviewSharePorts {
   workspace(): { repo: string; branch: string; site: string; host: string } | undefined;
   /** Whether this editor has a preview Worker (the session's `previewLinks`). */
   enabled(): boolean;
-  /** The site as edited (src/site-loading.ts `nativeSiteFiles`). */
+  /** The site as last saved (src/site-loading.ts `nativeSavedFiles`): every visitor sees the same page. */
   files(): Promise<SiteFiles | undefined>;
+  /** The save this tab holds and when it took it up (src/site-loading.ts `savedHead`). */
+  saved?(): SavedHead | undefined;
   /** The page on show: where a visitor starts. */
   start(): string;
   /** Seams for tests. */
@@ -113,6 +116,7 @@ export function createPreviewControl(ports: PreviewSharePorts) {
         key, start: () => ports.start(),
         // Only the site this link is for: while another shows (before the next sync), nothing is answered.
         files: async () => { const at = where(); return at && idOf(at) === id ? ports.files() : undefined; },
+        saved: () => { const at = where(); return at && idOf(at) === id ? ports.saved?.() : undefined; },
         // Who watches, and the room dropping and coming back, for the link shown while this serving is the current one.
         visitors: (count) => { if (mine === run && shown === id && state.on && state.watching !== count) set({ ...state, watching: count }); },
         dropped: (down) => {
@@ -152,6 +156,8 @@ export function createPreviewControl(ports: PreviewSharePorts) {
 
   return {
     state: () => state,
+    /** The workspace the state is about (sign-in, repository, branch), as of the last sync. */
+    shown: () => shown,
     /** Whether Share preview shows: a preview Worker is set up and a site is shown, or a link is on. */
     available: () => state.on || where() !== undefined,
     /** Hears each change of state; returns the way to stop. */
