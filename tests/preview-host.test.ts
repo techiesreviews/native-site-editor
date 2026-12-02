@@ -267,6 +267,9 @@ test("the service worker answers a link's site paths, root-relative files of its
   }
   assert.equal(await fetchAs("https://cdn.example/x.js", { clientId: "sitePage" }), undefined);
   assert.equal(await fetchAs(`${origin}${base}/site/form`, { method: "POST" }), undefined);
+  // The link page's look at whether the preview runs is left to the browser, as the page sent it.
+  assert.equal(await fetchAs(`${origin}${base}/live`, { clientId: "shellPage" }), undefined);
+  assert.equal(await fetchAs(`${origin}${base}/live?fresh=1`, { clientId: "shellPage" }), undefined);
   assert.equal(asked.length, 2);
 });
 
