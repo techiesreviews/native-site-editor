@@ -65,6 +65,9 @@
     "monaco-editor": {
       "dompurify": "3.4.17"
     },
+    "miniflare": {
+      "ws": "^8.23.1"
+    },
     "typescript-eslint": {
       "typescript": "$typescript"
     },
