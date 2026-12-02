@@ -342,9 +342,13 @@ test("with the link open in a tab that is not running, a second tab's page and f
   // The first tab is told the preview is not running (as when its connection failed), so it is out of its room.
   const away = await customers.newPage();
   away.on("pageerror", (error) => pageErrors.push(error.message));
-  await away.route((url) => url.pathname.endsWith("/live"), (route) => route.fulfill({ status: 409 }));
+  let refused = 0;
+  await away.route((url) => url.pathname.endsWith("/live"), (route) => { refused += 1; return route.fulfill({ status: 409 }); });
   await away.goto(link);
   await expect(away.getByRole("heading", { name: "Not running" })).toBeVisible({ timeout: 20_000 });
+  // Its next look, five seconds on, is refused too: by then its service worker runs the page, and passes the look on
+  // as the page sent it rather than fetch it itself (a fetch the page's route never sees).
+  await expect.poll(() => refused, { timeout: 15_000 }).toBeGreaterThan(1);
 
   const here = await customers.newPage();
   here.on("pageerror", (error) => pageErrors.push(error.message));
