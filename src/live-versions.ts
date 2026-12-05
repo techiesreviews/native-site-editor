@@ -9,7 +9,8 @@
 //   versions and that snapshot, so every tab writes the same items. Its record (`e:` and `b:` in the copy's `meta` map:
 //   the two versions, and the snapshot after it) is written by that client in the same update.
 // - A save from the room is no outside change: the saving tab notes the copy as saved (`s:` and `t:`, keyed by a hash
-//   of the text), and a tab hearing the commit takes the note as the new version (`g:`), with no text entering.
+//   of the text; `writeNote`), and a tab hearing the commit takes the note as the new version (`g:`; `takeNote`), with no
+//   text entering.
 // - Two edges into one version (two tabs folding from different versions at once, or a save folded in as an outside
 //   change before its note arrived): the copy keeps one way there and every tab takes the other's words out
 //   (`superseded`), so each word of GitHub's text shows once. Kept is a save; else the edge that came by more versions;
@@ -105,6 +106,34 @@ function apply(text: import("yjs").Text, changes: readonly TextChange[]) {
 
 /** The copy's record of its versions. */
 export const metaOf = (doc: Doc) => doc.getMap<unknown>("meta");
+type Meta = ReturnType<typeof metaOf>;
+
+// A save's note, the one place its keys in `meta` are written and read: the copy as it was saved (`s:<key>`), the
+// version it was saved from (`t:<key>`), and, once a version took the note, the note's key under that version
+// (`g:<version>`). Callers write inside their own transaction, so each keeps its origin.
+
+/** Notes a save as `key`: the copy as it was saved (`snapshot`), from version `from`. */
+export function writeNote(meta: Meta, key: string, snapshot: Uint8Array, from: string) {
+  meta.set(`s:${key}`, snapshot);
+  meta.set(`t:${key}`, from);
+}
+/** Version `version` takes the note `key`: the copy holds that version as the note's saved copy. */
+export const takeNote = (meta: Meta, version: string, key: string) => { meta.set(`g:${version}`, key); };
+/** The note `key`, when both its parts are there. */
+export function readNote(meta: Meta, key: string) {
+  const snapshot = meta.get(`s:${key}`), from = meta.get(`t:${key}`);
+  return snapshot instanceof Uint8Array && typeof from === "string" ? { snapshot, from } : undefined;
+}
+/** Every note's key with the version it was saved from, in the order `meta` holds them. */
+export function* notesOf(meta: Meta) {
+  for (const [key, from] of meta.entries()) if (key.startsWith("t:") && typeof from === "string") yield { key: key.slice(2), from };
+}
+/** The keys of the notes a version took. */
+export function takenNotes(meta: Meta) {
+  const taken = new Set<unknown>();
+  for (const [key, value] of meta.entries()) if (key.startsWith("g:")) taken.add(value);
+  return taken;
+}
 
 /** Every edge the copy holds whose snapshot it can make again now (its items all arrived). */
 export function edges(Y: Yjs, doc: Doc): Edge[] {
@@ -115,8 +144,8 @@ export function edges(Y: Yjs, doc: Doc): Edge[] {
       if (snapshot instanceof Uint8Array && to && ready(Y, doc, snapshot))
         out.push({ id: key, from: from === "-" ? "" : from, to, client: parseInt(key.slice(2), 16) >>> 0, snapshot });
     } else if (key.startsWith("g:") && typeof value === "string") {
-      const snapshot = meta.get(`s:${value}`), from = meta.get(`t:${value}`);
-      if (snapshot instanceof Uint8Array && typeof from === "string" && ready(Y, doc, snapshot)) out.push({ id: key, from, to: key.slice(2), snapshot });
+      const note = readNote(meta, value);
+      if (note && ready(Y, doc, note.snapshot)) out.push({ id: key, from: note.from, to: key.slice(2), snapshot: note.snapshot });
     }
   }
   return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
