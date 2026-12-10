@@ -192,6 +192,7 @@ test("while remote agents are paused, minting and a machine grant's requests get
     assert.equal(paused.status, 403);
     assert.match(await paused.text(), /paused/);
     const call = await rpc(grant.token);
+    assert.equal(call.status, 403);
     assert.match(await call.text(), /paused/);
     Object.assign(h.env, { AGENT_RELAY: "on" });
     assert.equal((await rpc(grant.token)).status, 200, "it works again once agents are back on");
@@ -211,6 +212,9 @@ test("past 20 machine grants a mint is refused, and a revoke frees a place", asy
       "the refused mint leaves no grant behind");
     assert.equal((await editor(cookie).revoke({ id: grants[0].id })).status, 200);
     await minted(mint);
+    // A new owner gets all 20 places: the former owner's grants, which nobody can revoke, take none.
+    Object.assign(h.env, { OWNER_GITHUB: "someone-else" });
+    assert.equal((await mint(mintKey)).status, 200);
   } finally { await h.worker.dispose(); }
 });
 
@@ -236,17 +240,22 @@ test("when machine grants cannot be read, the editor still lists and revokes its
     const { cookie } = await signIn(h.worker);
     const tab = editor(cookie);
     await minted(mint);
-    const connected = await h.dispatchFetch(`${origin}/api/agent/connect`, {
-      method: "POST", headers: { Origin: origin, Cookie: cookie, "Content-Type": "application/json" }, body: JSON.stringify(site),
-    });
-    assert.equal(connected.status, 200, await connected.clone().text());
-    const token = (await connected.json() as { id: string; token: string });
+    const connect = async () => {
+      const connected = await h.dispatchFetch(`${origin}/api/agent/connect`, {
+        method: "POST", headers: { Origin: origin, Cookie: cookie, "Content-Type": "application/json" }, body: JSON.stringify(site),
+      });
+      assert.equal(connected.status, 200, await connected.clone().text());
+      return await connected.json() as { id: string; token: string };
+    };
+    const single = await connect();
+    const token = await connect();
     h.env.SESSIONS = { ...sessions, get: (id: string) => id === "machine-grants"
       // eslint-disable-next-line no-restricted-syntax -- a stub with only fetch; the real stub type has RPC members the route never calls
       ? { fetch: async () => new Response("down", { status: 500 }) } as unknown as ReturnType<typeof sessions.get>
       : sessions.get(id) } as typeof sessions;
     const listed = (await tab.connections()).grants as Listed[];
-    assert.deepEqual(listed.map(entry => entry.id), [token.id], "the editor's own connection, without the machine grants");
+    assert.deepEqual(listed.map(entry => entry.id).sort(), [single.id, token.id].sort(), "the editor's own connections, without the machine grants");
+    assert.equal((await tab.revoke({ id: single.id })).status, 200, "one own connection revokes without the machine grants");
     assert.equal((await tab.revoke({ all: true, repoId: repo.id, branch: "main" })).status, 503);
     h.env.SESSIONS = sessions;
     assert.equal((await tab.connections()).grants.some((entry: Listed) => entry.id === token.id), false, "its own connection was ended first");

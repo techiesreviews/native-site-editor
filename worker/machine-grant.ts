@@ -71,7 +71,9 @@ export async function machineGrants(storage: MachineStorage, operation: MachineA
     case "add": {
       const grant = operation.grant;
       if (!hex(grant?.id) || grants[grant.id]) return { ok: false, reason: "invalid" };
-      if (Object.keys(grants).length >= MAX_GRANTS) return { ok: false, reason: "full" };
+      // Only the minting account's grants count: a former owner's, which nobody can list or revoke, take no place.
+      if (Object.values(grants).filter(entry => same(entry.login, grant.login)).length >= MAX_GRANTS)
+        return { ok: false, reason: "full" };
       grants[grant.id] = grant;
       await storage.put(MACHINE_GRANT_KEY, grants);
       return { ok: true, grant };
@@ -164,13 +166,14 @@ export async function revokeMachineGrants(env: Env, login: string, which: { id?:
 const sanitizedClient = (client: unknown) =>
   typeof client === "string" ? client.trim().replace(/[\u0000-\u001f]/g, "").slice(0, 100) || undefined : undefined;
 
-/** The first request of a machine grant marks it used, with the client's name from `initialize`: on its record, then
- * on the index the editor lists. */
+/** The first request of a machine grant marks it used, with the client's name from `initialize`: on the index the
+ * editor lists, then on its record. The record's mark ends the tries, so it goes last: a failed index write is tried
+ * again on the next request. */
 export async function markMachineGrantUsed(env: Env, grant: MachineGrant, client?: unknown) {
   if (grant.usedAt) return;
   const use: MachineAction = { action: "use", id: grant.id, usedAt: Date.now(), client: sanitizedClient(client) };
-  await operate(env, recordName(grant.id), use);
   await operate(env, INDEX_NAME, use);
+  await operate(env, recordName(grant.id), use);
 }
 
 /**
