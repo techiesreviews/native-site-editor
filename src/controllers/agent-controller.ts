@@ -56,7 +56,7 @@ export function createAgentController<Root extends { remove(): void } = HTMLElem
   history?: (workspace: AgentWorkspace) => Promise<boolean>;
   /** Whether the session is the owner's, the only account with machine grants (TOOLS-587): the menu mounts on each
    * site, to link up by itself (its one connections read decides). */
-  machine?: (repoId: number) => boolean;
+  machine?: () => boolean;
 }) {
   const environment = options.environment ?? { window };
   let menu: AgentMenuPort<Root> | undefined;
@@ -124,7 +124,7 @@ export function createAgentController<Root extends { remove(): void } = HTMLElem
       currentMenu()?.changed();
       if (currentMenu()) return;
       // Mounted after this effect, as kept requests mount it: nothing the load reads is tracked here.
-      if (options.machine?.(repository.id)) {
+      if (options.machine?.()) {
         void Promise.resolve().then(() => { if (isCurrent(account, host, mount)) return ensure(); }).catch((error: unknown) => options.onError(error));
         return;
       }

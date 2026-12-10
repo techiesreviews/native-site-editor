@@ -139,12 +139,12 @@ export const machineGrantOwner = (env: Env, login: string) => {
 export async function machineGrant(env: Env, id: string): Promise<MachineGrant | undefined> {
   if (!hex(id)) return undefined;
   const { grant } = await operate(env, recordName(id), { action: "get", id });
-  return grant && machineGrantOwner(env,grant.login) ? grant : undefined;
+  return grant && machineGrantOwner(env, grant.login) ? grant : undefined;
 }
 
 /** The owner's machine grants as the editor lists them; another account has none and reads nothing. */
 export async function listMachineGrants(env: Env, login: string): Promise<MachineGrant[]> {
-  if (!machineGrantOwner(env,login)) return [];
+  if (!machineGrantOwner(env, login)) return [];
   return (await operate(env, INDEX_NAME, { action: "list", login })).grants ?? [];
 }
 
@@ -154,7 +154,7 @@ export async function listMachineGrants(env: Env, login: string): Promise<Machin
  * first, so a failure part way leaves the rest listed and revocable, never a grant that works unlisted.
  */
 export async function revokeMachineGrants(env: Env, login: string, which: { id?: string; repoId?: number; branch?: string }) {
-  if (!machineGrantOwner(env,login)) return { other: false, grants: [] as MachineGrant[] };
+  if (!machineGrantOwner(env, login)) return { other: false, grants: [] as MachineGrant[] };
   const matched = await operate(env, INDEX_NAME, { action: "match", login, ...which });
   if (matched.reason === "other") return { other: true, grants: [] as MachineGrant[] };
   const grants = matched.grants ?? [];

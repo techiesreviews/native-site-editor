@@ -89,7 +89,7 @@ export function createAgentMenu(options: {
   repository: () => { id: number; fullName: string; branch: string } | undefined;
   /** Whether the session is the owner's, the only account with machine grants (TOOLS-587): only then does a tab
    * with remote agents off read its connections, to link up by itself (`resume`). */
-  machine?: (repoId: number) => boolean;
+  machine?: () => boolean;
   /** Local context port retained for the host's read tools; never uploaded. */
   context: () => Promise<SharedContext | undefined>;
   tools?: AgentReadPorts;
@@ -939,7 +939,7 @@ export function createAgentMenu(options: {
       if (recoveryHolds(localStorage, { account: options.account.toLowerCase(), repoId: repo.id }, Date.now())) return;
       const since = activation;
       await resumeMachine<HubGrant, HubState>({
-        named: () => options.machine?.(repo.id) ?? false,
+        owner: () => options.machine?.() ?? false,
         still: () => !disposed && !remote && !changing && activation === since && sameRepository(options.repository(), repo),
         read: () => api("connections").catch(() => undefined),
         matches: grant => sameBranch(grant, branchOf(repo)),

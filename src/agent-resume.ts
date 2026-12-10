@@ -184,7 +184,7 @@ export const usedGrant = (grant: { via: string; usedAt?: number }) => grant.via 
  */
 export async function resumeMachine<Grant extends { via: string }, Found extends { grants?: Grant[] }>(ports: {
   /** The session is the owner's, the only account with machine grants (`/api/session`, `machineGrantOwner`). */
-  named(): boolean;
+  owner(): boolean;
   /** Same site shown, remote agents still off, not destroyed. */
   still(): boolean;
   read(): Promise<Found | undefined>;
@@ -195,7 +195,7 @@ export async function resumeMachine<Grant extends { via: string }, Found extends
   live(activation: number): boolean;
   open(): Promise<void>;
 }) {
-  if (!ports.named()) return;
+  if (!ports.owner()) return;
   const found = await ports.read();
   if (!ports.still()) return;
   if (!found?.grants?.some((grant) => grant.via === "machine" && ports.matches(grant))) return;
