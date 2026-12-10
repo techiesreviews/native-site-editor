@@ -79,6 +79,8 @@ export interface SessionInfo {
   onboarding?: "install" | "create" | null;
   /** This editor has a preview Worker (PREVIEW_ORIGIN, slice 35): Share preview shows in the project menu. */
   previewLinks?: boolean;
+  /** The repository ids of the sites with the owner's machine grants (TOOLS-587): only the owner's session names any. */
+  machineGrantSites?: number[];
 }
 
 /**
