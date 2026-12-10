@@ -21,7 +21,7 @@ import {
   type AgentHub,
 } from "./agent-context";
 import {
-  listMachineGrants, MACHINE_GRANT_PATH, machineGrant, markMachineGrantUsed, mintMachineGrant, mintRefused, revokeMachineGrants,
+  listMachineGrants, MACHINE_GRANT_PATH, machineGrant, machineGrantOwner, markMachineGrantUsed, mintMachineGrant, mintRefused, revokeMachineGrants,
   type MachineGrant,
 } from "./machine-grant";
 import {
@@ -1107,11 +1107,6 @@ async function route(
       const account = id === current ? user : await loadSession(env, id);
       return account ? { login: account.login, avatar_url: account.avatar_url, current: id === current } : null;
     })).then((list) => list.filter((account) => account !== null)) : undefined;
-    // The owner's sites with a machine grant: the tab mounts its agent menu there and links up by itself
-    // (src/controllers/agent-controller.ts). Another account reads nothing; a failed read names none.
-    const machineSites = user
-      ? await listMachineGrants(env, user.login).then(grants => [...new Set(grants.map(grant => grant.repoId))], () => [])
-      : [];
     return Response.json({
       configured: Boolean(app),
       user: user ? { login: user.login, avatar_url: user.avatar_url } : null,
@@ -1124,7 +1119,10 @@ async function route(
       // Share preview shows only when a preview Worker is set up (slice 35).
       ...(previewOrigin(env) ? { previewLinks: true } : {}),
       ...(user ? { accounts } : {}),
-      ...(machineSites.length ? { machineGrantSites: machineSites } : {}),
+      // Only the owner's machine grants exist: the owner's tab looks for one on each site it opens and links up
+      // by itself (src/controllers/agent-controller.ts), with or without one yet, so a grant made later works.
+      // Another account's session is not marked, and its tabs make no agent request.
+      ...(user && machineGrantOwner(env, user.login) ? { machineGrantOwner: true } : {}),
     }, { headers: request.method === "GET" ? await bootSessionHeaders(user) : undefined });
   }
   if (path === "/api/publish") {

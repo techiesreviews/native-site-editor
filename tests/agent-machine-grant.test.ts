@@ -291,17 +291,16 @@ test("when machine grants cannot be read, the editor still lists and revokes its
   } finally { h.env.SESSIONS = sessions; await h.worker.dispose(); }
 });
 
-test("the owner's session names the sites with a machine grant, so the tab mounts its agent menu and links up", async () => {
+test("only the owner's session is marked for machine grants, with or without one yet, so a grant made later still links up", async () => {
   const { h, mint } = await start();
-  const sites = async (cookie: string) =>
-    (await (await h.dispatchFetch(`${origin}/api/session`, { headers: { Cookie: cookie } })).json() as { machineGrantSites?: number[] }).machineGrantSites;
+  const owner = async (cookie: string) =>
+    (await (await h.dispatchFetch(`${origin}/api/session`, { headers: { Cookie: cookie } })).json() as { machineGrantOwner?: boolean }).machineGrantOwner;
   try {
     const { cookie } = await signIn(h.worker);
-    assert.equal(await sites(cookie), undefined, "no grant yet: nothing named");
+    assert.equal(await owner(cookie), true, "no grant yet: the owner's tab still looks, so a grant minted after it loads works");
     await minted(mint);
-    await minted(mint);
-    assert.deepEqual(await sites(cookie), [repo.id], "each site once");
+    assert.equal(await owner(cookie), true);
     Object.assign(h.env, { OWNER_GITHUB: "someone-else" });
-    assert.equal(await sites(cookie), undefined, "another account's session names none");
+    assert.equal(await owner(cookie), undefined, "another account's session is not marked: its tabs make no agent request");
   } finally { await h.worker.dispose(); }
 });
