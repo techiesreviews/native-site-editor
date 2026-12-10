@@ -186,7 +186,8 @@ test("owner setup answers only on the editor's own address", async () => {
 test("a change that may come from anywhere is one of the other services' deliveries, each proving itself", () => {
   const anywhere = rules.filter(entry => entry.method === "POST" && entry.rule.from === "anywhere");
   assert.deepEqual(anywhere.map(entry => `${entry.path} ${entry.rule.signIn}`).sort(), [
-    "/__maintenance/cleanup own", "/__maintenance/inventory own", "/api/github/webhook own", "/auth/mcp/register none", "/auth/mcp/token own",
+    "/__maintenance/cleanup own", "/__maintenance/inventory own", "/api/agent/machine-grant own", "/api/github/webhook own", "/auth/mcp/register none",
+    "/auth/mcp/token own",
   ]);
 });
 
