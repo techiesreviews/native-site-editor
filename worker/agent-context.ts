@@ -7,7 +7,7 @@ import { workspaceKey, type AgentWorkspace } from "../shared/agent-command";
 import { relayObjectName } from "./agent-relay";
 import { AGENT_PERMISSION_LIFETIME } from "./agent-lifecycle";
 import { METADATA_ROUTE, type MetadataOperation, type MetadataResult, type Entry } from "./agent-metadata";
-import { operateMachineGrants, type MachineGrant } from "./machine-grant";
+import { machineGrant, type MachineGrant } from "./machine-grant";
 
 
 /**
@@ -495,10 +495,11 @@ export async function authenticateAgent(
 /**
  * A machine grant as an agent connection: no editor session, hub or GitHub token. Its tools reach the owner's
  * open editor tab for its repository and branch only (the relay is named by that workspace), and that tab
- * does the GitHub work under its own sign-in. A token it does not know is refused as revoked.
+ * does the GitHub work under its own sign-in. A token it does not know, or one made for an account that is no
+ * longer the owner, is refused as revoked.
  */
 async function machineConnection(env: Env, id: string) {
-  const { grant: machine } = await operateMachineGrants(env, { action: "get", id });
+  const machine = await machineGrant(env, id);
   if (!machine) throw new HttpError(401, "Agent connection expired or was revoked.");
   const grant: AgentGrant = {
     kind: "agent", sessionId: `machine:${id}`, login: machine.login, repoId: machine.repoId, repo: machine.repo,

@@ -8,6 +8,8 @@ import { origin, repo, signIn } from "./mcp-harness";
 
 const mintKey = "m".repeat(40);
 const site = { repo: repo.full_name, repoId: repo.id, branch: "main" };
+/** One connection as the editor's agent menu lists it. */
+type Listed = { id: string; via: string; repoId: number; branch: string; client?: string; usedAt?: number };
 
 async function start() {
   const h = await startCountedWorker();
@@ -23,7 +25,7 @@ async function start() {
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "fleet", version: "1" } } }),
   });
   const editor = (cookie: string) => ({
-    connections: async () => (await h.dispatchFetch(`${origin}/api/agent/connections`, { headers: { Origin: origin, Cookie: cookie } })).json() as Promise<any>,
+    connections: async () => (await h.dispatchFetch(`${origin}/api/agent/connections`, { headers: { Origin: origin, Cookie: cookie } })).json() as Promise<{ grants: Listed[] }>,
     revoke: (body: unknown) => h.dispatchFetch(`${origin}/api/agent/revoke`, {
       method: "POST", headers: { Origin: origin, Cookie: cookie, "Content-Type": "application/json" }, body: JSON.stringify(body),
     }),
@@ -108,7 +110,7 @@ test("the editor lists a machine grant with its agent connections, and its revok
     const tab = editor(cookie);
     const grant = await minted(mint);
     assert.equal((await rpc(grant.token)).status, 200);
-    const listed = (await tab.connections()).grants.find((entry: any) => entry.id === grant.id);
+    const listed = (await tab.connections()).grants.find(entry => entry.id === grant.id);
     assert.ok(listed, "listed");
     assert.equal(listed.via, "machine");
     assert.equal(listed.repoId, repo.id);
@@ -119,7 +121,7 @@ test("the editor lists a machine grant with its agent connections, and its revok
     const refused = await rpc(grant.token);
     assert.equal(refused.status, 401);
     assert.match(await refused.text(), /Agent connection expired or was revoked\./);
-    assert.equal((await tab.connections()).grants.some((entry: any) => entry.id === grant.id), false);
+    assert.equal((await tab.connections()).grants.some(entry => entry.id === grant.id), false);
   } finally { await h.worker.dispose(); }
 });
 
@@ -137,16 +139,116 @@ test("Disconnect MCP (revoke all for the site) ends machine grants for that site
   } finally { await h.worker.dispose(); }
 });
 
-test("another account's editor neither sees nor revokes the owner's machine grant", async () => {
+test("another account's editor neither sees nor revokes the owner's machine grant, and reads none of them", async () => {
   const { h, mint, rpc, editor } = await start();
   try {
     Object.assign(h.env, { OWNER_GITHUB: "someone-else" });
     const grant = await minted(mint);
     const { cookie } = await signIn(h.worker);
     const tab = editor(cookie);
-    assert.equal((await tab.connections()).grants.some((entry: any) => entry.id === grant.id), false);
-    assert.equal((await tab.revoke({ id: grant.id })).status, 403);
+    h.counters.reset();
+    assert.equal((await tab.connections()).grants.some((entry: Listed) => entry.id === grant.id), false);
+    assert.equal((await tab.revoke({ id: grant.id })).status, 200, "ends nothing of the owner's");
     assert.equal((await tab.revoke({ all: true, repoId: repo.id, branch: "main" })).status, 200);
+    assert.equal(h.counters.log.some(row => row.name.startsWith("machine-grant")), false, "no machine grant object is read");
     assert.equal((await rpc(grant.token)).status, 200);
   } finally { await h.worker.dispose(); }
+});
+
+test("a machine grant made for a former owner stops working, and is not listed, once the owner changes", async () => {
+  const { h, mint, rpc, editor } = await start();
+  try {
+    const grant = await minted(mint);
+    const { cookie } = await signIn(h.worker);
+    assert.equal((await rpc(grant.token)).status, 200);
+    Object.assign(h.env, { OWNER_GITHUB: "someone-else" });
+    const refused = await rpc(grant.token);
+    assert.equal(refused.status, 401);
+    assert.match(await refused.text(), /Agent connection expired or was revoked\./);
+    Object.assign(h.env, { OWNER_GITHUB: "LEX" });
+    assert.equal((await rpc(grant.token)).status, 200, "the owner's name in any case");
+    assert.ok((await editor(cookie).connections()).grants.some((entry: Listed) => entry.id === grant.id));
+  } finally { await h.worker.dispose(); }
+});
+
+test("an unknown token reads only an object of its own, never the shared list of machine grants", async () => {
+  const { h, mint, rpc } = await start();
+  try {
+    await minted(mint);
+    h.counters.reset();
+    const unknown = `ase_${"0".repeat(64)}`;
+    assert.equal((await rpc(unknown)).status, 401);
+    assert.equal(h.counters.log.some(row => row.name === "machine-grants"), false);
+  } finally { await h.worker.dispose(); }
+});
+
+test("while remote agents are paused, minting and a machine grant's requests get the paused answer; a wrong key learns nothing", async () => {
+  const { h, mint, rpc } = await start();
+  try {
+    const grant = await minted(mint);
+    Object.assign(h.env, { AGENT_RELAY: "off" });
+    assert.equal((await mint("x".repeat(40))).status, 401, "the key is checked before the paused answer");
+    const paused = await mint(mintKey);
+    assert.equal(paused.status, 403);
+    assert.match(await paused.text(), /paused/);
+    const call = await rpc(grant.token);
+    assert.match(await call.text(), /paused/);
+    Object.assign(h.env, { AGENT_RELAY: "on" });
+    assert.equal((await rpc(grant.token)).status, 200, "it works again once agents are back on");
+  } finally { await h.worker.dispose(); }
+});
+
+test("past 20 machine grants a mint is refused, and a revoke frees a place", async () => {
+  const { h, mint, editor } = await start();
+  try {
+    const { cookie } = await signIn(h.worker);
+    const grants = [];
+    for (let index = 0; index < 20; index++) grants.push(await minted(mint));
+    const full = await mint(mintKey);
+    assert.equal(full.status, 409);
+    assert.match(await full.text(), /Revoke one in the editor first/);
+    assert.equal((await editor(cookie).connections()).grants.filter((entry: Listed) => entry.via === "machine").length, 20,
+      "the refused mint leaves no grant behind");
+    assert.equal((await editor(cookie).revoke({ id: grants[0].id })).status, 200);
+    await minted(mint);
+  } finally { await h.worker.dispose(); }
+});
+
+test("revoking a machine grant sends its agent out of the live room, and the room refuses it after", async () => {
+  const { h, mint, editor } = await start();
+  try {
+    const { cookie } = await signIn(h.worker);
+    const grant = await minted(mint);
+    const room = () => h.dispatchFetch(`${origin}/api/live/room?${new URLSearchParams({ repo: repo.full_name, branch: "main", file: "index.html" })}`,
+      { headers: { Authorization: `Bearer ${grant.token}` } });
+    assert.equal((await room()).status, 426);
+    h.counters.reset();
+    assert.equal((await editor(cookie).revoke({ id: grant.id })).status, 200);
+    assert.ok(h.counters.log.some(row => row.path === "/live/end-agent"), "the room is told to end its agent");
+    assert.equal((await room()).status, 401);
+  } finally { await h.worker.dispose(); }
+});
+
+test("when machine grants cannot be read, the editor still lists and revokes its own agent connections", async () => {
+  const { h, mint, editor } = await start();
+  const sessions = h.env.SESSIONS;
+  try {
+    const { cookie } = await signIn(h.worker);
+    const tab = editor(cookie);
+    await minted(mint);
+    const connected = await h.dispatchFetch(`${origin}/api/agent/connect`, {
+      method: "POST", headers: { Origin: origin, Cookie: cookie, "Content-Type": "application/json" }, body: JSON.stringify(site),
+    });
+    assert.equal(connected.status, 200, await connected.clone().text());
+    const token = (await connected.json() as { id: string; token: string });
+    h.env.SESSIONS = { ...sessions, get: (id: string) => id === "machine-grants"
+      // eslint-disable-next-line no-restricted-syntax -- a stub with only fetch; the real stub type has RPC members the route never calls
+      ? { fetch: async () => new Response("down", { status: 500 }) } as unknown as ReturnType<typeof sessions.get>
+      : sessions.get(id) } as typeof sessions;
+    const listed = (await tab.connections()).grants as Listed[];
+    assert.deepEqual(listed.map(entry => entry.id), [token.id], "the editor's own connection, without the machine grants");
+    assert.equal((await tab.revoke({ all: true, repoId: repo.id, branch: "main" })).status, 503);
+    h.env.SESSIONS = sessions;
+    assert.equal((await tab.connections()).grants.some((entry: Listed) => entry.id === token.id), false, "its own connection was ended first");
+  } finally { h.env.SESSIONS = sessions; await h.worker.dispose(); }
 });
