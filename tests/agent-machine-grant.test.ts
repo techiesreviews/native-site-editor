@@ -233,6 +233,35 @@ test("revoking a machine grant sends its agent out of the live room, and the roo
   } finally { await h.worker.dispose(); }
 });
 
+test("a first use the editor's list could not record is recorded on the next request", async () => {
+  const { h, mint, rpc, editor } = await start();
+  const sessions = h.env.SESSIONS;
+  try {
+    const { cookie } = await signIn(h.worker);
+    const grant = await minted(mint);
+    let failed = false;
+    h.env.SESSIONS = { ...sessions, get: (id: string) => {
+      const stub = sessions.get(id);
+      if (id !== "machine-grants") return stub;
+      // eslint-disable-next-line no-restricted-syntax -- a stub with only fetch; the real stub type has RPC members the route never calls
+      return { fetch: async (request: Request) => {
+        if (!failed && (await request.clone().json() as { action?: string }).action === "use") {
+          failed = true;
+          return new Response("down", { status: 500 });
+        }
+        return stub.fetch(request);
+      } } as unknown as typeof stub;
+    } } as typeof sessions;
+    assert.equal((await rpc(grant.token)).status, 200, "a failed mark does not refuse the request");
+    assert.ok(failed);
+    assert.equal((await rpc(grant.token)).status, 200);
+    h.env.SESSIONS = sessions;
+    const listed = (await editor(cookie).connections()).grants.find((entry: Listed) => entry.id === grant.id);
+    assert.ok(listed?.usedAt, "shown as connected after the second request");
+    assert.equal((await rpc(grant.token)).status, 200);
+  } finally { h.env.SESSIONS = sessions; await h.worker.dispose(); }
+});
+
 test("when machine grants cannot be read, the editor still lists and revokes its own agent connections", async () => {
   const { h, mint, editor } = await start();
   const sessions = h.env.SESSIONS;
