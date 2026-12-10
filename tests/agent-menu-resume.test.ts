@@ -299,8 +299,8 @@ test("revokeUnused: a site switch or turn-off at any await revokes nothing more;
 // The agent menu with remote agents not remembered on (src/components/agent-menu.ts resume()): the
 // owner's machine grant (worker/machine-grant.ts) needs this tab's socket, so one read turns them on.
 type MachineRead = "machine" | "other-branch" | "token-only" | "none" | "unanswered";
-function machineMenu(race: Parameters<Parameters<typeof forEachAwait>[0]>[0], read: MachineRead) {
-  let site = "main", activation = 0, remote = false, destroyed = false, sockets = 0, starts = 0;
+function machineMenu(race: Parameters<Parameters<typeof forEachAwait>[0]>[0], read: MachineRead, named = true) {
+  let site = "main", activation = 0, remote = false, destroyed = false, sockets = 0, starts = 0, reads = 0;
   const grant = (via: string, branch = "main") => ({ id: via, repoId: 1, repo: "o/site", branch, via, createdAt: 1 });
   const answers: Record<MachineRead, { grants: ReturnType<typeof grant>[] } | undefined> = {
     machine: { grants: [grant("token"), grant("machine")] },
@@ -311,8 +311,9 @@ function machineMenu(race: Parameters<Parameters<typeof forEachAwait>[0]>[0], re
   };
   const live = (at: number) => !destroyed && remote && activation === at && site === "main";
   const done = resumeMachine({
+    named: () => named,
     still: () => !destroyed && !remote && site === "main",
-    read: race.port("read", async () => answers[read]),
+    read: race.port("read", async () => { reads++; return answers[read]; }),
     matches: found => found.branch === site,
     start: () => { remote = true; starts++; return ++activation; },
     live,
@@ -331,8 +332,16 @@ function machineMenu(race: Parameters<Parameters<typeof forEachAwait>[0]>[0], re
       else { remote = true; activation++; }
     },
     state: () => ({ sockets, starts }),
+    reads: () => reads,
   };
 }
+
+test("resumeMachine: a site the session does not name for a machine grant reads nothing (every other tab stays quiet)", async () => {
+  const m = machineMenu({ port: (_name, work) => work }, "machine", false);
+  await m.done;
+  assert.equal(m.reads(), 0);
+  assert.deepEqual(m.state(), { sockets: 0, starts: 0 });
+});
 
 test("resumeMachine: only a machine grant for the open site and branch turns remote agents on and opens one socket", async () => {
   const run = async (read: MachineRead) => {

@@ -179,9 +179,12 @@ export const usedGrant = (grant: { via: string; usedAt?: number }) => grant.via 
  * socket, so a site with one comes on without the agents-on mark (a fresh browser, or a mark an
  * ended sign-in cleared): one connections read; a machine grant for the open site and branch turns
  * remote agents on and opens the socket. A site switch, a turn-on or a destroy while it reads ends
- * it with no write.
+ * it with no write. Only a site the owner's session names for a machine grant is read: every other
+ * tab with remote agents off makes no request.
  */
 export async function resumeMachine<Grant extends { via: string }, Found extends { grants?: Grant[] }>(ports: {
+  /** The session names the open site for the owner's machine grant (`/api/session`, `machineGrantSites`). */
+  named(): boolean;
   /** Same site shown, remote agents still off, not destroyed. */
   still(): boolean;
   read(): Promise<Found | undefined>;
@@ -192,6 +195,7 @@ export async function resumeMachine<Grant extends { via: string }, Found extends
   live(activation: number): boolean;
   open(): Promise<void>;
 }) {
+  if (!ports.named()) return;
   const found = await ports.read();
   if (!ports.still()) return;
   if (!found?.grants?.some((grant) => grant.via === "machine" && ports.matches(grant))) return;

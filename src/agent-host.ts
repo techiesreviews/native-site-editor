@@ -29,16 +29,18 @@ export function createAgentHost(ports: AgentHostPorts) {
     return path ??= createAgentPath(ports);
   });
 
+  /** The session names the site for the owner's machine grant (TOOLS-587): the menu mounts there and its tab links up. */
+  const machine = (repoId: number) => ports.info?.machineGrantSites?.includes(repoId) ?? false;
   const agentController = createAgentController<HTMLElement>({
     account: () => ports.info?.user?.login,
     host: () => document.getElementById("agent-menu") ?? undefined,
     appStore: ports.appStore,
     load: async () => {
       const [{ createAgentMenu }, made] = await Promise.all([ports.loadAgentMenu(), loadPath()]);
-      return { createAgentMenu: (mount: AgentMenuMount) => createAgentMenu({ ...made.menu(), ...mount }) };
+      return { createAgentMenu: (mount: AgentMenuMount) => createAgentMenu({ ...made.menu(), ...mount, machine }) };
     },
     onError: error => ports.notices.errorMessage(error),
-    machine: repoId => ports.info?.machineGrantSites?.includes(repoId) ?? false,
+    machine,
   });
 
   /** The agent's commands as the editor reads them: the path's once it has loaded; before, nothing acts and nothing
