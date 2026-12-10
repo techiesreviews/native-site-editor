@@ -38,8 +38,8 @@ Lex can still end at once, and that reaches only the site's repository.
 - Pausing agents pauses minting and every machine grant with the rest.
 - Disconnect MCP ends the site's machine grants too, as the card asks of the existing control. Reconnecting the fleet
   then needs a new mint.
-- The owner's `/api/session` names the sites with a machine grant (one read of the grants' list per session read,
-  for the owner only). On those sites a tab with agents off mounts its agent menu and reads the agent connections
-  once per load or site change, to find the grant for its branch. Another account's session names none, so its
-  tabs keep making no agent requests at startup.
+- The owner's `/api/session` marks the owner (no read of the grants). The owner's tab with agents off mounts its
+  agent menu and reads the agent connections once per load or site change, to find the grant for its branch, so a
+  grant minted after the tab opened links up on the next load or site change. Another account's session is not
+  marked, so its tabs keep making no agent requests at startup.
 - A former owner's grants stay stored but work for no one, and take none of the new owner's 20 places.

@@ -226,7 +226,7 @@ test("an approval naming the repository in other capitals mounts the menu and re
   f.cleanup();
 });
 
-test("a site the session names for a machine grant mounts the menu with no kept requests; another site does not (TOOLS-587)", async () => {
+test("a site the machine check marks (the owner's session) mounts the menu with no kept requests; an unmarked one does not (TOOLS-587)", async () => {
   const f = fixture(repoId => repoId === 1);
   f.controller.start();
   f.show();
@@ -240,7 +240,7 @@ test("a site the session names for a machine grant mounts the menu with no kept 
   other.controller.start();
   other.show();
   await settle();
-  assert.equal(other.loads.length, 0, "no grant for this site: startup makes no agent requests");
+  assert.equal(other.loads.length, 0, "not marked (another account): startup makes no agent requests");
   other.cleanup();
 });
 

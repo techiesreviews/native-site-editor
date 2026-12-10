@@ -29,8 +29,8 @@ export function createAgentHost(ports: AgentHostPorts) {
     return path ??= createAgentPath(ports);
   });
 
-  /** The session names the site for the owner's machine grant (TOOLS-587): the menu mounts there and its tab links up. */
-  const machine = (repoId: number) => ports.info?.machineGrantSites?.includes(repoId) ?? false;
+  /** The owner's session (TOOLS-587): the menu mounts on each site and links up where a machine grant is listed. */
+  const machine = () => ports.info?.machineGrantOwner === true;
   const agentController = createAgentController<HTMLElement>({
     account: () => ports.info?.user?.login,
     host: () => document.getElementById("agent-menu") ?? undefined,

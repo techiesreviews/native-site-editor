@@ -87,8 +87,8 @@ export function createAgentMenu(options: {
   account: string;
   /** The open repository, for the panel; nothing before one is open. */
   repository: () => { id: number; fullName: string; branch: string } | undefined;
-  /** Whether the session names this site for the owner's machine grant (TOOLS-587): only there does a tab with
-   * remote agents off read its connections, to link up by itself (`resume`). */
+  /** Whether the session is the owner's, the only account with machine grants (TOOLS-587): only then does a tab
+   * with remote agents off read its connections, to link up by itself (`resume`). */
   machine?: (repoId: number) => boolean;
   /** Local context port retained for the host's read tools; never uploaded. */
   context: () => Promise<SharedContext | undefined>;

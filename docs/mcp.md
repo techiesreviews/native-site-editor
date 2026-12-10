@@ -71,10 +71,11 @@ exists for the site and branch it shows, without the agents-on choice, so the
 fleet's tools reach it without a click. Only the owner (`OWNER_GITHUB`, in any
 letter case) sees, revokes and uses machine grants: when the owner changes, the
 grants made for the former owner stop working and take none of the new owner's
-20 places. The owner's session (`/api/session`, `machineGrantSites`) names the
-sites with a machine grant; there a tab with agents off mounts its agent menu
-and reads its connections once per load or site change to find the grant.
-Another account's session names none and its tabs read nothing more. Each
+20 places. The owner's session (`/api/session`, `machineGrantOwner`) marks the
+owner; their tab with agents off mounts its agent menu and reads its
+connections once per load or site change to find the grant, so a grant minted
+after the tab opened links up on the next load or site change. Another
+account's session is not marked and its tabs read nothing more. Each
 grant is kept in its own record, which alone lets a request in, and in one list
 the editor reads and revokes from; a token the editor does not know reads only
 an empty record of its own.

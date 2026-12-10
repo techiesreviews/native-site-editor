@@ -54,8 +54,8 @@ export function createAgentController<Root extends { remove(): void } = HTMLElem
   environment?: AgentEnvironment;
   /** Whether the browser keeps requests for a workspace; tests inject it. */
   history?: (workspace: AgentWorkspace) => Promise<boolean>;
-  /** Whether the session names this site for the owner's machine grant (TOOLS-587): the menu mounts there, to link
-   * up by itself (its one connections read decides). */
+  /** Whether the session is the owner's, the only account with machine grants (TOOLS-587): the menu mounts on each
+   * site, to link up by itself (its one connections read decides). */
   machine?: (repoId: number) => boolean;
 }) {
   const environment = options.environment ?? { window };

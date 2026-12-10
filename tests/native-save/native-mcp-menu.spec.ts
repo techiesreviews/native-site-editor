@@ -1814,14 +1814,15 @@ test("an agent's row leaves the open menu ten minutes after its last change; the
   } finally { await stylist.client.close().catch(() => undefined); }
 });
 
-// TOOLS-587: the owner's tab with agents off turns its link on by itself for a site its session names for a machine
-// grant, unless a pause another tab recorded for the site still holds (src/components/agent-menu.ts resume()).
+// TOOLS-587: the owner's tab with agents off (its session is marked for machine grants) turns its link on by itself
+// for a site with a machine grant, unless a pause another tab recorded for the site still holds
+// (src/components/agent-menu.ts resume()).
 test("a tab with agents off links up for a machine grant by itself, but not while a recorded pause holds", async ({ page, context, baseURL }) => {
   let sockets = 0;
   await context.routeWebSocket("**/api/agent/relay?*", () => { sockets++; });
   await page.route("**/api/session", async route => {
     const response = await route.fetch();
-    await route.fulfill({ response, json: { ...await response.json(), machineGrantSites: [501] } });
+    await route.fulfill({ response, json: { ...await response.json(), machineGrantOwner: true } });
   });
   await page.route("**/api/agent/connections", route => route.fulfill({ json: {
     grants: [{ id: "f".repeat(64), repo: "native-demo-user/native-demo", repoId: 501, branch: "main", generation: 1, via: "machine", createdAt: Date.now() }],
@@ -1842,6 +1843,8 @@ test("a tab with agents off links up for a machine grant by itself, but not whil
     };
   });
   await open(page, baseURL);
+  // The menu mounts after the page shows, and runs its pause check as it mounts: only then do the zeros mean anything.
+  await expect(page.locator("#agent-menu .agent-menu")).toBeAttached({ timeout: 15_000 });
   expect(await readsBegun(page), "no connections read while the pause holds").toBe(0);
   expect(sockets).toBe(0);
   await page.evaluate(key => localStorage.removeItem(key), recoveryKey);
