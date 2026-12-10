@@ -38,6 +38,7 @@ export function createAgentHost(ports: AgentHostPorts) {
       return { createAgentMenu: (mount: AgentMenuMount) => createAgentMenu({ ...made.menu(), ...mount }) };
     },
     onError: error => ports.notices.errorMessage(error),
+    machine: repoId => ports.info?.machineGrantSites?.includes(repoId) ?? false,
   });
 
   /** The agent's commands as the editor reads them: the path's once it has loaded; before, nothing acts and nothing

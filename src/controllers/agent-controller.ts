@@ -54,6 +54,9 @@ export function createAgentController<Root extends { remove(): void } = HTMLElem
   environment?: AgentEnvironment;
   /** Whether the browser keeps requests for a workspace; tests inject it. */
   history?: (workspace: AgentWorkspace) => Promise<boolean>;
+  /** Whether the session names this site for the owner's machine grant (TOOLS-587): the menu mounts there, to link
+   * up by itself (its one connections read decides). */
+  machine?: (repoId: number) => boolean;
 }) {
   const environment = options.environment ?? { window };
   let menu: AgentMenuPort<Root> | undefined;
@@ -120,6 +123,11 @@ export function createAgentController<Root extends { remove(): void } = HTMLElem
       checked = key;
       currentMenu()?.changed();
       if (currentMenu()) return;
+      // Mounted after this effect, as kept requests mount it: nothing the load reads is tracked here.
+      if (options.machine?.(repository.id)) {
+        void Promise.resolve().then(() => { if (isCurrent(account, host, mount)) return ensure(); }).catch((error: unknown) => options.onError(error));
+        return;
+      }
       void (options.history ?? browserHistory)(workspace).then((kept) => {
         if (kept && isCurrent(account, host, mount)) return ensure();
       }).catch(() => { if (checked === key) checked = ""; });
