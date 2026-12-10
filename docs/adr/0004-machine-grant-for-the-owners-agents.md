@@ -40,6 +40,7 @@ Lex can still end at once, and that reaches only the site's repository.
   then needs a new mint.
 - The owner's `/api/session` marks the owner (no read of the grants). The owner's tab with agents off mounts its
   agent menu and reads the agent connections once per load or site change, to find the grant for its branch, so a
-  grant minted after the tab opened links up on the next load or site change. Another account's session is not
+  grant minted after the tab opened links up on the next load or site change. The cost: every owner tab with agents
+  off loads the agent menu and makes that read, even with no machine grant at all. Another account's session is not
   marked, so its tabs keep making no agent requests at startup.
 - A former owner's grants stay stored but work for no one, and take none of the new owner's 20 places.

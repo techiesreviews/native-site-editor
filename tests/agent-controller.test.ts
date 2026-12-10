@@ -24,7 +24,7 @@ class Events extends EventTarget {
     super.removeEventListener(type, listener);
   }
 }
-function fixture(machine?: (repoId: number) => boolean) {
+function fixture(machine?: () => boolean) {
   const appStore = createAppStore(createDraftStore());
   const windowEvents = new Events();
   const loads: ReturnType<typeof deferred<{ createAgentMenu: typeof createMenu }>>[] = [];
@@ -226,8 +226,8 @@ test("an approval naming the repository in other capitals mounts the menu and re
   f.cleanup();
 });
 
-test("a site the machine check marks (the owner's session) mounts the menu with no kept requests; an unmarked one does not (TOOLS-587)", async () => {
-  const f = fixture(repoId => repoId === 1);
+test("the owner's session mounts the menu with no kept requests, to link up for a machine grant; another account's does not (TOOLS-587)", async () => {
+  const f = fixture(() => true);
   f.controller.start();
   f.show();
   await settle();
@@ -236,7 +236,7 @@ test("a site the machine check marks (the owner's session) mounts the menu with 
   await settle();
   assert.equal(f.menus.length, 1);
   f.cleanup();
-  const other = fixture(repoId => repoId === 2);
+  const other = fixture(() => false);
   other.controller.start();
   other.show();
   await settle();
