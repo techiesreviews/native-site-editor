@@ -200,7 +200,7 @@ export async function mintMachineGrant(request: Request, env: Env, url: URL): Pr
     listed = await operate(env, INDEX_NAME, { action: "add", grant });
   } finally {
     // Not listed (refused, or no answer): its record goes too, so no grant works that the editor cannot revoke.
-    if (!listed?.ok) await operate(env, recordName(id), { action: "remove", login, ids: [id] }).catch(() => undefined);
+    if (!listed?.ok) await operate(env, recordName(id), { action: "remove", login, ids: [id] }).catch(() => undefined); // the mint still fails and its token was never shown, so a leftover record lets no one in
   }
   if (!listed.ok)
     throw new HttpError(409, listed.reason === "full"
