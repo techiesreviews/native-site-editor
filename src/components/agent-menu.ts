@@ -941,7 +941,7 @@ export function createAgentMenu(options: {
       await resumeMachine<HubGrant, HubState>({
         owner: () => options.machine?.() ?? false,
         still: () => !disposed && !remote && !changing && activation === since && sameRepository(options.repository(), repo),
-        read: () => api("connections").catch(() => undefined),
+        read: () => api("connections").catch(() => undefined), // no answer links nothing up; the next load or site change asks again
         matches: grant => sameBranch(grant, branchOf(repo)),
         start: found => { startRemote(); hub = found; return activation; },
         live: at => live(at) && !ownerPaused,

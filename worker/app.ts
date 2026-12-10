@@ -554,7 +554,7 @@ export async function liveAgentAllowed(env: Env, agent: LiveAgent): Promise<bool
 async function endLiveAgent(env: Env, id: string, repoId: number, branch: string) {
   await env.SESSIONS.get(env.SESSIONS.idFromName(await liveRoomObjectName(repoId, branch))).fetch(
     new Request("https://session.internal/live/end-agent", { method: "POST", headers: { [LiveRooms.identityHeader]: JSON.stringify({ agent: { id } }) } }),
-  ).catch(() => undefined);
+  ).catch(() => undefined); // the revoke already holds: the token is refused on its next call either way
 }
 
 /** A machine grant as the editor's agent menu lists a connection: always used by the fleet's own agents, never auto-revoked. */
