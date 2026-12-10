@@ -52,7 +52,8 @@ interface HubGrant {
   repo: string;
   branch: string;
   approval?: string;
-  via: "token" | "oauth";
+  /** "machine": the owner's lasting machine grant (worker/machine-grant.ts); it shows and revokes like a used token. */
+  via: "token" | "oauth" | "machine";
   client?: string;
   createdAt: number;
   usedAt?: number;
@@ -404,7 +405,7 @@ export function createAgentMenu(options: {
     const repo = options.repository();
     return repo ? hub.grants.filter((grant) => sameBranch(grant, branchOf(repo))) : [];
   };
-  const usedGrants = () => liveGrants().filter((grant) => grant.via === "oauth" || grant.usedAt);
+  const usedGrants = () => liveGrants().filter((grant) => grant.via === "oauth" || grant.via === "machine" || grant.usedAt);
   /** A token no agent has used yet: this tab's, or one another tab of this browser just copied. */
   const unused = (grant: HubGrant) => grant.via === "token" && !grant.usedAt;
   const waiting = () => liveGrants().some(unused);

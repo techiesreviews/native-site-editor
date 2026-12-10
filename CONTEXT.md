@@ -160,6 +160,10 @@ An authorized connection through which an external agent reads the site and prop
 The connection's permission lasts until the editor sign-in it was made in ends (a GitHub sign-in lasts at most 8 hours), and never more than 8 hours from when the agent connected, whether or not an editor tab is open. Sign-out or Disconnect ends it at once. While a problem holds (the site owner paused agents, the service cannot be reached, the live connection is lost), the menu offers Connect to MCP, which tries again; Disconnect MCP comes back with the connection, and sign-out ends access at any time. When the last editor tab's live connection to the workspace is detected as ended (a connected background tab still counts; agent requests never do), temporary agent data left by earlier versions (drafts mirror, context and receipts) is removed after a five-minute grace; a tab reconnecting within the grace cancels it. Browser drafts, the permission, GitHub sign-in and the GitHub App setup are never removed by this cleanup.
 A planned local-folder connection stays bound to its approved folder project, with a separate connection required for another folder.
 
+**Machine grant**:
+An agent connection for the site owner's own agents (the fleet), made with the Worker's mint key instead of a sign-in (ADR 0004). It is pinned to one repository and branch like any agent connection, but no sign-in or 8 hours end it: it lasts until the owner revokes it in the editor's agent connections (Disconnect MCP). Only its hash is kept, and its tools still go through the owner's open editor tab.
+_Avoid_: service account, API key
+
 **Shared folder copy**:
 The allowed saved and draft site text last shared for one approved local-folder project. It represents the folder at the time it was shared and may differ from the files currently on disk.
 

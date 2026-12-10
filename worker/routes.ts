@@ -117,6 +117,8 @@ export const ROUTES: readonly Route[] = [
   { path: "/api/agent/rebind", methods: { POST: change(4 * KB, signedOut.agents) } },
   { path: "/api/agent/connections", methods: { GET: read(signedOut.agents) } },
   { path: "/api/agent/revoke", methods: { POST: change(4 * KB, signedOut.agents) } },
+  // A lasting connection the owner's own agents mint with the Worker's mint key (worker/machine-grant.ts).
+  { path: "/api/agent/machine-grant", methods: { POST: { from: "anywhere", signIn: "own", body: 4 * KB } } },
   ...OBSOLETE_AGENT_ROUTES.map((path): Route => ({ path, methods: {} })),
 
   // Live rooms, synced sessions and preview links.
