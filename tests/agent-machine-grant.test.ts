@@ -290,3 +290,18 @@ test("when machine grants cannot be read, the editor still lists and revokes its
     assert.equal((await tab.connections()).grants.some((entry: Listed) => entry.id === token.id), false, "its own connection was ended first");
   } finally { h.env.SESSIONS = sessions; await h.worker.dispose(); }
 });
+
+test("the owner's session names the sites with a machine grant, so the tab mounts its agent menu and links up", async () => {
+  const { h, mint } = await start();
+  const sites = async (cookie: string) =>
+    (await (await h.dispatchFetch(`${origin}/api/session`, { headers: { Cookie: cookie } })).json() as { machineGrantSites?: number[] }).machineGrantSites;
+  try {
+    const { cookie } = await signIn(h.worker);
+    assert.equal(await sites(cookie), undefined, "no grant yet: nothing named");
+    await minted(mint);
+    await minted(mint);
+    assert.deepEqual(await sites(cookie), [repo.id], "each site once");
+    Object.assign(h.env, { OWNER_GITHUB: "someone-else" });
+    assert.equal(await sites(cookie), undefined, "another account's session names none");
+  } finally { await h.worker.dispose(); }
+});

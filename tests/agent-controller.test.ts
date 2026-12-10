@@ -24,7 +24,7 @@ class Events extends EventTarget {
     super.removeEventListener(type, listener);
   }
 }
-function fixture() {
+function fixture(machine?: (repoId: number) => boolean) {
   const appStore = createAppStore(createDraftStore());
   const windowEvents = new Events();
   const loads: ReturnType<typeof deferred<{ createAgentMenu: typeof createMenu }>>[] = [];
@@ -56,6 +56,7 @@ function fixture() {
     load() { const pending = deferred<{ createAgentMenu: typeof createMenu }>(); loads.push(pending); return pending.promise; },
     onError: error => { errors.push(error); },
     environment: { window: windowEvents },
+    machine,
   });
   const consent = (key = "native-site-editor:agent-connected", newValue = JSON.stringify({ at: 1700, repo: "lex/site", branch: "main", approval: "approval-1" })) =>
     windowEvents.dispatchEvent(Object.assign(new Event("storage"), { key, newValue }));
@@ -223,6 +224,24 @@ test("an approval naming the repository in other capitals mounts the menu and re
   await settle();
   assert.deepEqual(f.menus[0].calls, ["consent:1800"]);
   f.cleanup();
+});
+
+test("a site the session names for a machine grant mounts the menu with no kept requests; another site does not (TOOLS-587)", async () => {
+  const f = fixture(repoId => repoId === 1);
+  f.controller.start();
+  f.show();
+  await settle();
+  assert.equal(f.loads.length, 1, "the menu loads, to link up for the grant by itself");
+  f.loads[0].resolve({ createAgentMenu: f.createMenu });
+  await settle();
+  assert.equal(f.menus.length, 1);
+  f.cleanup();
+  const other = fixture(repoId => repoId === 2);
+  other.controller.start();
+  other.show();
+  await settle();
+  assert.equal(other.loads.length, 0, "no grant for this site: startup makes no agent requests");
+  other.cleanup();
 });
 
 test("a mounted menu hears both leaving a workspace and returning to the same workspace", async () => {
