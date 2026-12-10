@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ownerPause, pressSignedOut, resumeAgents, revokeUnused, serialReads, siteFull, turnOnAgents } from "../src/agent-resume.ts";
+import { ownerPause, pressSignedOut, resumeAgents, resumeMachine, revokeUnused, serialReads, siteFull, turnOnAgents, usedGrant } from "../src/agent-resume.ts";
 import { forEachAwait } from "./support/await-race.ts";
 import { startCountedWorker } from "./fakes/counted-agent.ts";
 import { editorTab, repo, signIn } from "./mcp-harness.ts";
@@ -294,6 +294,89 @@ test("revokeUnused: a site switch or turn-off at any await revokes nothing more;
   const none: string[] = [];
   await revokeUnused({ grants, before: Infinity, live: () => false, revoke: async id => { none.push(id); } });
   assert.deepEqual(none, []);
+});
+
+// The agent menu with remote agents not remembered on (src/components/agent-menu.ts resume()): the
+// owner's machine grant (worker/machine-grant.ts) needs this tab's socket, so one read turns them on.
+type MachineRead = "machine" | "other-branch" | "token-only" | "none" | "unanswered";
+function machineMenu(race: Parameters<Parameters<typeof forEachAwait>[0]>[0], read: MachineRead) {
+  let site = "main", activation = 0, remote = false, destroyed = false, sockets = 0, starts = 0;
+  const grant = (via: string, branch = "main") => ({ id: via, repoId: 1, repo: "o/site", branch, via, createdAt: 1 });
+  const answers: Record<MachineRead, { grants: ReturnType<typeof grant>[] } | undefined> = {
+    machine: { grants: [grant("token"), grant("machine")] },
+    "other-branch": { grants: [grant("machine", "feature")] },
+    "token-only": { grants: [grant("token")] },
+    none: { grants: [] },
+    unanswered: undefined,
+  };
+  const live = (at: number) => !destroyed && remote && activation === at && site === "main";
+  const done = resumeMachine({
+    still: () => !destroyed && !remote && site === "main",
+    read: race.port("read", async () => answers[read]),
+    matches: found => found.branch === site,
+    start: () => { remote = true; starts++; return ++activation; },
+    live,
+    open: race.port("open", async () => {
+      const at = activation;
+      await Promise.resolve(); // activateSocket's dynamic import, then its own live check
+      if (live(at)) sockets++;
+    }),
+  });
+  return {
+    done,
+    disturb(how: "switch" | "destroy" | "on") {
+      if (how === "switch") site = "feature";
+      else if (how === "destroy") destroyed = true;
+      // Turned on meanwhile by a press or another path: that activation is not this read's to drive.
+      else { remote = true; activation++; }
+    },
+    state: () => ({ sockets, starts }),
+  };
+}
+
+test("resumeMachine: only a machine grant for the open site and branch turns remote agents on and opens one socket", async () => {
+  const run = async (read: MachineRead) => {
+    const m = machineMenu({ port: (_name, work) => work }, read);
+    await m.done;
+    return m.state();
+  };
+  assert.deepEqual(await run("machine"), { sockets: 1, starts: 1 });
+  for (const read of ["other-branch", "token-only", "none", "unanswered"] as const)
+    assert.deepEqual(await run(read), { sockets: 0, starts: 0 }, read);
+});
+
+for (const how of ["switch", "destroy", "on"] as const) {
+  test(`resumeMachine: a ${how} at any await turns nothing on and opens no socket`, async () => {
+    const points = await forEachAwait(race => machineMenu(race, "machine"), run => run.disturb(how), run => {
+      const { sockets, starts } = run.state();
+      assert.equal(sockets, 0, `no socket after the ${how}`);
+      // A disturbance during the open itself comes after the one start this read made.
+      assert.ok(starts <= 1);
+    });
+    assert.equal(points, 2);
+  });
+}
+
+test("usedGrant: an OAuth grant is used at once; a token or a machine grant only once an agent has called", () => {
+  assert.equal(usedGrant({ via: "oauth" }), true);
+  assert.equal(usedGrant({ via: "token" }), false);
+  assert.equal(usedGrant({ via: "token", usedAt: 5 }), true);
+  assert.equal(usedGrant({ via: "machine" }), false, "a machine grant no agent has used yet is not connected");
+  assert.equal(usedGrant({ via: "machine", usedAt: 5 }), true);
+});
+
+test("revokeUnused: never revokes the owner's machine grant, used or not", async () => {
+  const revoked: string[] = [];
+  await revokeUnused({
+    grants: [
+      { id: "machine", via: "machine", createdAt: 1 },
+      { id: "old-token", via: "token", createdAt: 1 },
+    ],
+    before: 10,
+    live: () => true,
+    revoke: async (id) => { revoked.push(id); },
+  });
+  assert.deepEqual(revoked, ["old-token"]);
 });
 
 test("siteFull: only the Worker's full-site 409 reclaims unused tokens; other refusals and failures do not", () => {

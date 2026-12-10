@@ -12,7 +12,7 @@ import type { AgentReadPorts } from "../agent-tools-read";
 import type { SharedContext } from "../agent-site";
 import type { PinRequest } from "./agent-pins";
 import { agentHistoryKey } from "../controllers/agent-controller";
-import { ownerPause, pressSignedOut, resumeAgents, revokeUnused, serialReads, siteFull, turnOnAgents } from "../agent-resume";
+import { ownerPause, pressSignedOut, resumeAgents, resumeMachine, revokeUnused, serialReads, siteFull, turnOnAgents, usedGrant } from "../agent-resume";
 import { mountFlyout } from "./flyout";
 import { githubScope, same, sameBranch } from "../workspace-session";
 import type { createAgentPresence } from "../agent-presence";
@@ -52,7 +52,8 @@ interface HubGrant {
   repo: string;
   branch: string;
   approval?: string;
-  /** "machine": the owner's lasting machine grant (worker/machine-grant.ts); it shows and revokes like a used token. */
+  /** "machine": the owner's lasting machine grant (worker/machine-grant.ts); it shows and revokes like a token, and
+   * opens the tab's socket without the agents-on mark (`resume`). */
   via: "token" | "oauth" | "machine";
   client?: string;
   createdAt: number;
@@ -405,7 +406,7 @@ export function createAgentMenu(options: {
     const repo = options.repository();
     return repo ? hub.grants.filter((grant) => sameBranch(grant, branchOf(repo))) : [];
   };
-  const usedGrants = () => liveGrants().filter((grant) => grant.via === "oauth" || grant.via === "machine" || grant.usedAt);
+  const usedGrants = () => liveGrants().filter(usedGrant);
   /** A token no agent has used yet: this tab's, or one another tab of this browser just copied. */
   const unused = (grant: HubGrant) => grant.via === "token" && !grant.usedAt;
   const waiting = () => liveGrants().some(unused);
@@ -925,10 +926,26 @@ export function createAgentMenu(options: {
    * and set the connections for the current activation. A read already in flight skips this one,
    * unless `wait`: then this one waits for it and reads for itself (src/agent-resume.ts). */
   function readConnections(wait = false) { return reads.run(wait); }
-  /** Remote agents remembered on for the open site come back on (src/agent-resume.ts). */
+  /** Remote agents remembered on for the open site come back on, and a site with the owner's
+   * machine grant comes on without the mark (src/agent-resume.ts). */
   async function resume() {
     const repo = options.repository();
-    if (remote || disposed || changing || !repo || !agentsOn(site(repo))) return;
+    if (remote || disposed || changing || !repo) return;
+    if (!agentsOn(site(repo))) {
+      // Off tabs still honour a pause recorded by an on tab, as checkConsent does.
+      if (recoveryHolds(localStorage, { account: options.account.toLowerCase(), repoId: repo.id }, Date.now())) return;
+      const since = activation;
+      await resumeMachine<HubGrant, HubState>({
+        still: () => !disposed && !remote && !changing && activation === since && sameRepository(options.repository(), repo),
+        read: () => api("connections").catch(() => undefined),
+        matches: grant => sameBranch(grant, branchOf(repo)),
+        start: found => { startRemote(); hub = found; return activation; },
+        live: at => live(at) && !ownerPaused,
+        open: activateSocket,
+      });
+      paint();
+      return;
+    }
     await resumeAgents({
       start: () => { startRemote(); return activation; },
       live: at => live(at) && !ownerPaused,

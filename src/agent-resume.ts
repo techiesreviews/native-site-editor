@@ -170,6 +170,36 @@ export async function revokeUnused(ports: {
   }
 }
 
+/** A connection the agent menu shows as connected: an OAuth approval at once, a token or the
+ * owner's machine grant only once an agent has called with it. */
+export const usedGrant = (grant: { via: string; usedAt?: number }) => grant.via === "oauth" || Boolean(grant.usedAt);
+
+/**
+ * The owner's machine grant (`worker/machine-grant.ts`) reaches the site through this tab's live
+ * socket, so a site with one comes on without the agents-on mark (a fresh browser, or a mark an
+ * ended sign-in cleared): one connections read; a machine grant for the open site and branch turns
+ * remote agents on and opens the socket. A site switch, a turn-on or a destroy while it reads ends
+ * it with no write.
+ */
+export async function resumeMachine<Grant extends { via: string }, Found extends { grants?: Grant[] }>(ports: {
+  /** Same site shown, remote agents still off, not destroyed. */
+  still(): boolean;
+  read(): Promise<Found | undefined>;
+  /** The grant is for the open site's branch. */
+  matches(grant: Grant): boolean;
+  /** Turns remote agents on with this read as the hub; returns the new activation. */
+  start(found: Found): number;
+  live(activation: number): boolean;
+  open(): Promise<void>;
+}) {
+  const found = await ports.read();
+  if (!ports.still()) return;
+  if (!found?.grants?.some((grant) => grant.via === "machine" && ports.matches(grant))) return;
+  const activation = ports.start(found);
+  if (!ports.live(activation)) return;
+  await ports.open();
+}
+
 /** The Worker's refusal of a new connection because the site's connections are full (five, or
  * their metadata limit; `worker/agent-context.ts`): only this refusal reclaims unused tokens. */
 export function siteFull(status: number | undefined, message: string) {

@@ -151,6 +151,13 @@ function describe(key: string, value: unknown, now: number): RecordSummary {
       for (const at of Object.values(object(record.cleaned)!)) expiry(at);
       summary.eligibility = "preserve";
     }
+  } else if (key === "machine-grants") {
+    // The owner's machine grants (worker/machine-grant.ts): kept until the editor revokes them.
+    summary.kind = "machine-grants";
+    if (record) {
+      summary.count = Object.keys(record).length;
+      summary.eligibility = "preserve";
+    }
   } else if (key === "config") {
     summary.kind = "app-config";
     if (record) summary.eligibility = "preserve";
