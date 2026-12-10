@@ -904,14 +904,18 @@ async function route(
             .filter((grant) => (data.repoId === undefined || grant.repoId === data.repoId) && (data.branch === undefined || grant.branch === data.branch))
             .map((grant) => grant.id)
         : [String(data?.id ?? "")];
+      let found = false;
       for (const id of ids) {
         const grant = await getGrant(env, id).catch(() => undefined);
+        if (grant) found = true;
         if (grant && (grant.sessionId !== sessionId || grant.login !== user.login))
           throw new HttpError(403, "This connection belongs to another editor session.");
         if (grant || /^[a-f0-9]{64}$/.test(id)) await revokeGrant(env, id, sessionId);
         // Its agents leave their live room now; sign-out, rebinding and the 8 hours are caught by the room's own check.
         if (grant) await endLiveAgent(env, id, grant.repoId, grant.branch);
       }
+      // One id the editor's own connections held is not a machine grant: done, without reading the machine grants.
+      if (!data?.all && found) return json({ ok: true, revoked: 1 });
       // Then the owner's machine grants: one by its id, or all for the site and branch (Disconnect MCP). The editor's
       // own connections above are already ended when these cannot be (503: the menu offers to try again).
       const ended = await revokeMachineGrants(env, user.login, data?.all

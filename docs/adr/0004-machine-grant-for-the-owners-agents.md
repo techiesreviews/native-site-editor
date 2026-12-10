@@ -33,9 +33,12 @@ Lex can still end at once, and that reaches only the site's repository.
 
 - The mint key's holder names the repository; nothing checks it with GitHub at mint time. Reach stays limited because
   the relay is named by the workspace and the owner's tab authorized that repository itself.
-- No new screen: the agent menu lists a machine grant as a used connection, so the auto-revoke of unused tokens
-  never touches it.
+- No new screen: the agent menu lists a machine grant with the other connections, shown as connected once an agent
+  has used it. The auto-revoke of unused tokens never touches it, because it only revokes tokens.
 - Pausing agents pauses minting and every machine grant with the rest.
 - Disconnect MCP ends the site's machine grants too, as the card asks of the existing control. Reconnecting the fleet
   then needs a new mint.
-- The owner's tabs with agents off read the agent connections once per load or site change, to find a machine grant.
+- Every editor tab with agents off reads the agent connections once per load or site change, to find a machine
+  grant: the tab does not know who the owner is. For another account the Worker answers from its own connections
+  and reads no machine grant.
+- A former owner's grants stay stored but work for no one, and take none of the new owner's 20 places.
