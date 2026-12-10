@@ -1,12 +1,13 @@
 import { GitHub, HttpError } from "./github";
 import type { AgentCommand } from "../shared/agent";
-import type { EditorContext } from "../shared/types";
+import type { EditorContext, Repository } from "../shared/types";
 import type { Env, StoredSession } from "./app";
 import type { requestSummary } from "../shared/agent-requests";
 import { workspaceKey, type AgentWorkspace } from "../shared/agent-command";
 import { relayObjectName } from "./agent-relay";
 import { AGENT_PERMISSION_LIFETIME } from "./agent-lifecycle";
 import { METADATA_ROUTE, type MetadataOperation, type MetadataResult, type Entry } from "./agent-metadata";
+import { operateMachineGrants, type MachineGrant } from "./machine-grant";
 
 
 /**
@@ -24,7 +25,8 @@ export interface AgentGrant {
   branch: string;
   generation: number;
   expiresAt: number;
-  via?: "token" | "oauth";
+  /** "machine": a machine grant (worker/machine-grant.ts), not stored as an `agent:` record. */
+  via?: "token" | "oauth" | "machine";
   /** The OAuth client's name, as it registered. */
   client?: string;
   approval?: string;
@@ -39,7 +41,7 @@ export interface HubGrant {
   repo: string;
   branch: string;
   generation: number;
-  via: "token" | "oauth";
+  via: "token" | "oauth" | "machine";
   client?: string;
   approval?: string;
   createdAt: number;
@@ -91,15 +93,15 @@ export async function tokenId(token: string) {
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
 }
-function randomHex() {
+export function randomHex() {
   return Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
 }
-export async function getGrant(env: Env, id: string): Promise<AgentGrant> {
+export async function getGrant(env: Env, id: string, read?: Response): Promise<AgentGrant> {
   if (!/^[a-f0-9]{64}$/.test(id))
     throw new HttpError(401, "Connect this agent again in the editor.");
-  const response = await agentRecord(env, id);
+  const response = read ?? await agentRecord(env, id);
   if (!response.ok)
     throw new HttpError(401, "Agent connection expired or was revoked.");
   const grant = (await response.json()) as AgentGrant;
@@ -453,7 +455,10 @@ export async function authenticateAgent(
       "Connect with OAuth, or supply the MCP token from the editor's Connect to MCP prompt.",
     );
   const id = await tokenId(token);
-  const grant = await getGrant(env, id);
+  const record = await agentRecord(env, id);
+  // No agent record: a machine grant (worker/machine-grant.ts), or a revoked or unknown token.
+  if (record.status === 404) return machineConnection(env, id);
+  const grant = await getGrant(env, id, record);
   if (!grant.branch)
     throw new HttpError(401, "This connection was made before connections were tied to one branch; connect the agent again.");
   const response = await durable(env, grant.sessionId).fetch(
@@ -484,7 +489,24 @@ export async function authenticateAgent(
   if (repo.id !== grant.repoId)
     throw new HttpError(403, "Repository access changed. Reconnect the agent.");
   const workspace = { account: grant.login, repoId: grant.repoId, repo: grant.repo, branch: grant.branch };
-  return { grant, github, repo, id, hub, workspace };
+  return { grant, repo: repo as Pick<Repository, "id" | "full_name">, id, hub: hub as AgentHub | undefined, machine: undefined as MachineGrant | undefined, workspace };
+}
+
+/**
+ * A machine grant as an agent connection: no editor session, hub or GitHub token. Its tools reach the owner's
+ * open editor tab for its repository and branch only (the relay is named by that workspace), and that tab
+ * does the GitHub work under its own sign-in. A token it does not know is refused as revoked.
+ */
+async function machineConnection(env: Env, id: string) {
+  const { grant: machine } = await operateMachineGrants(env, { action: "get", id });
+  if (!machine) throw new HttpError(401, "Agent connection expired or was revoked.");
+  const grant: AgentGrant = {
+    kind: "agent", sessionId: `machine:${id}`, login: machine.login, repoId: machine.repoId, repo: machine.repo,
+    branch: machine.branch, generation: 1, expiresAt: Number.MAX_SAFE_INTEGER, via: "machine",
+    createdAt: machine.createdAt, client: machine.client,
+  };
+  const workspace = { account: machine.login, repoId: machine.repoId, repo: machine.repo, branch: machine.branch };
+  return { grant, repo: { id: machine.repoId, full_name: machine.repo }, id, hub: undefined as AgentHub | undefined, machine, workspace };
 }
 
 /** Grants an earlier version's grace had fenced (ledger state "cleaned") but not yet deleted:

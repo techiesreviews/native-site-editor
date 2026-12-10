@@ -1,0 +1,32 @@
+# ADR 0004: The owner's own agents hold a machine grant that only a revoke ends
+
+- Status: accepted 2026-12-10 (TOOLS-587, under TOOLS-583).
+- Decides: how the fleet's agents keep a connection to the editor without Lex signing in every eight hours.
+- Keeps: every agent's tools go through the owner's open editor tab; the Worker holds no GitHub token for an agent (CONTEXT.md, Agent connection).
+
+## Context
+
+An agent connection lasts at most the eight-hour sign-in it was made in. The fleet's agents work unattended, so each
+sign-out or expiry stopped them until Lex reconnected by hand. They need a connection that outlives sign-ins, that
+Lex can still end at once, and that reaches only the site's repository.
+
+## Decision
+
+1. **A machine grant is minted with a Worker secret, `MACHINE_GRANT_MINT_KEY`,** at `POST /api/agent/machine-grant`,
+   compared in constant time. Unset or under 32 characters, the route does not exist (404). The grant belongs to
+   `OWNER_GITHUB`.
+2. **It is pinned to one repository and branch** and stored only as the SHA-256 of its token, in one Durable Object.
+   The token is shown once.
+3. **No sign-in or clock ends it.** It ends when the owner revokes it in the editor's existing agent connections:
+   by its id, or with Disconnect MCP for its site and branch. The next call gets 401 with the plain reason, and its
+   agents leave the live room.
+4. **It carries no GitHub token.** Its tools reach the owner's open tab for that workspace, which does the GitHub work
+   under its own sign-in. Without such a tab, tools answer that the editor isn't open, as for any connection.
+
+## Consequences
+
+- The mint key's holder names the repository; nothing checks it with GitHub at mint time. Reach stays limited because
+  the relay is named by the workspace and the owner's tab authorized that repository itself.
+- No new screen: the agent menu lists a machine grant as a used connection, so the auto-revoke of unused tokens
+  never touches it.
+- Pausing agents pauses minting and every machine grant with the rest.
