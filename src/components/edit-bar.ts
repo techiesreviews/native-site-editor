@@ -553,6 +553,7 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
   const resize = new ResizeObserver(() => {
     const was = docked;
     position();
+    showAsk();
     const height = frame.getBoundingClientRect().height;
     const own = bar.offsetHeight;
     if ((frameHeight && height !== frameHeight || barHeight && own && own !== barHeight) && shownKey) room(shownKey, { was });
@@ -791,6 +792,7 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
     event.preventDefault();
     askInput.focus();
   });
+  askInput.addEventListener("focus", showAsk);
   askInput.addEventListener("input", () => {
     askError.hidden = true;
     fitAsk();
@@ -824,6 +826,17 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
   function dropAsk() {
     asking = undefined;
     clearAsk();
+  }
+  /** Docked, the bar scrolls sideways: while written in, the whole field stays in sight as it grows. */
+  function showAsk() {
+    if (bar.dataset.side !== "docked" || document.activeElement !== askInput) return;
+    const field = ask.getBoundingClientRect();
+    const room = bar.getBoundingClientRect();
+    const inset = parseFloat(getComputedStyle(bar).paddingInlineStart);
+    const before = field.left - room.left - inset;
+    const after = field.right - room.right + inset;
+    if (before < 0) bar.scrollLeft += before;
+    else if (after > 0) bar.scrollLeft += Math.min(after, before);
   }
   function fitAsk() {
     if (askSizesItself) return;

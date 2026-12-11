@@ -487,16 +487,21 @@
 }
 /* The ask field, first in the bar: one short line at rest. Pressed, it widens,
    and grows with what is typed up to 48 characters and five lines. The
-   wrapper wears the field's look, so its star and padding are part of it. */
+   wrapper wears the field's look, so its star and padding are part of it, and
+   holds the widest size: capped on the textarea, a long line would still widen
+   the wrapper. */
 .edit-bar__ask {
   display: grid;
-  grid-template-columns: auto auto;
+  grid-template-columns: auto minmax(0, auto);
   justify-content: start;
   align-items: start;
   column-gap: var(--space-2xs);
   box-sizing: border-box;
   min-inline-size: 0;
-  max-inline-size: 100%;
+  /* 48 characters, the star and the padding, and never wider than a phone's
+     screen. No percentage: the group around it would ignore it and take the
+     unwrapped line's width. */
+  max-inline-size: min(100vw - 2 * var(--space-xs), 48ch + 18px + var(--space-2xs) + 2 * var(--space-xs));
   min-block-size: var(--size-compact);
   align-content: center;
   border-radius: var(--radius);
@@ -518,7 +523,7 @@
   box-sizing: border-box;
   field-sizing: content;
   min-inline-size: 14ch;
-  max-inline-size: min(48ch, 100%);
+  max-inline-size: 100%;
   max-block-size: 5lh;
   margin: 0;
   border: 0;
@@ -552,7 +557,6 @@
 }
 .edit-bar__ask-error {
   grid-column: 1 / -1;
-  max-inline-size: 48ch;
   margin: 0;
   color: var(--warning-fg);
   font-size: var(--type-small);
@@ -778,6 +782,7 @@
 /* Phones: the bar's fields at 16 px, so iOS opens the keyboard without
    zooming the page (a zoom would also read as a pinch, edit-bar.ts). */
 @media (max-width: 650px) {
+  .edit-bar__ask,
   :is(.edit-bar, .edit-bar__popover) :is(input:not([type="checkbox"], [type="file"]), select, textarea) {
     font-size: 16px;
   }

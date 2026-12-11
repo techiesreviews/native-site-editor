@@ -549,9 +549,23 @@ test.describe("on a phone", () => {
       await expect.poll(async () => (await box(ask)).height).toBeGreaterThan(rest.height * 2);
       // It grows upward: the bar's foot stays on the keyboard, the field inside the screen.
       await expect.poll(async () => { const at = await box(bar(page)); return Math.round(at.y + at.height); }).toBe(500);
-      const grown = await box(ask);
-      expect(grown.x).toBeGreaterThanOrEqual(0);
-      expect(grown.x + grown.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+      // One long line wraps inside the screen, its box with it.
+      const field = bar(page).locator(".edit-bar__ask");
+      await ask.fill("Make this shorter and warmer, keep the product name in it, and drop the second sentence because it repeats the intro");
+      await expect.poll(async () => (await box(ask)).height).toBeGreaterThan(rest.height * 2);
+      await expect.poll(async () => {
+        const at = await box(field);
+        return at.x >= 0 && at.x + at.width <= page.viewportSize()!.width;
+      }).toBe(true);
+      // On a wide window the box and its group end where the text does.
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await expect(bar(page)).not.toHaveAttribute("data-side", "docked");
+      await expect.poll(async () => {
+        const group = await box(bar(page).locator(".edit-bar__group", { has: field }));
+        return group.width - (await box(ask)).width;
+      }).toBeLessThan(60);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(bar(page)).toHaveAttribute("data-side", "docked");
       expect(await ask.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
     } finally {
       await client.close();
