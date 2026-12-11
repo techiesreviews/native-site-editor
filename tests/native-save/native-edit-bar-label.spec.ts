@@ -78,14 +78,12 @@ test("a heading's name is a label above its controls, the bar's height includes 
   if (side === "above") expect(box.y + box.height).toBeLessThanOrEqual(heading.y);
   if (side === "below") expect(box.y).toBeGreaterThanOrEqual(heading.y + heading.height);
   await inFrame(page, toolbar);
-  // Ctrl+I still formats with focus in the bar, and arrows rove the controls.
-  const first = toolbar.locator(".edit-bar__group button, .edit-bar__group select").first();
-  await first.focus();
+  // End and Home rove from the first control to the last, and back to the label.
+  await toolbar.getByRole("button", { name: "Connect agent", exact: true }).focus();
   await page.keyboard.press("End");
-  const last = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent);
+  await expect(toolbar.getByRole("button", { name: "Remove", exact: true })).toBeFocused();
   await page.keyboard.press("Home");
-  await expect(first).toBeFocused();
-  expect(last).toBeTruthy();
+  await expect(toolbar.locator(".edit-bar__handle")).toBeFocused();
 });
 
 test("a section's name is its handle: the controls sit under it, it moves the section by keyboard and by drag as one undo step", async ({ page }) => {
@@ -331,14 +329,16 @@ test("roving focus from the grip skips the disabled Move up of the first section
   const toolbar = bar(page);
   await expect(toolbar.getByRole("button", { name: "Move up", exact: true })).toBeDisabled();
   await toolbar.locator(".edit-bar__handle").focus();
-  // Grip, then Label, then Move down: the disabled Move up between them is skipped.
+  // Grip, Connect agent, Label, then Move down: the disabled Move up between them is skipped.
+  await page.keyboard.press("ArrowRight");
+  await expect(toolbar.getByRole("button", { name: "Connect agent", exact: true })).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(toolbar.getByRole("button", { name: "Label", exact: true })).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(toolbar.getByRole("button", { name: "Move down", exact: true })).toBeFocused();
   await page.keyboard.press("ArrowLeft");
   await expect(toolbar.getByRole("button", { name: "Label", exact: true })).toBeFocused();
-  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Home");
   await expect(toolbar.locator(".edit-bar__handle")).toBeFocused();
 });
 
