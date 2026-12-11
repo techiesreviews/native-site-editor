@@ -39,6 +39,7 @@ export function createAgentHost(ports: AgentHostPorts) {
       const [{ createAgentMenu }, made] = await Promise.all([ports.loadAgentMenu(), loadPath()]);
       return { createAgentMenu: (mount: AgentMenuMount) => createAgentMenu({ ...made.menu(), ...mount, machine }) };
     },
+    connect: () => ports.setupController.connectAgent(),
     onError: error => ports.notices.errorMessage(error),
     machine,
   });

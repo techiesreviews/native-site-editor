@@ -31,7 +31,7 @@ export interface AgentMenuPorts {
   runtime: ReturnType<typeof createNativeSiteRuntime>;
   guardedEdits: Pick<GuardedEdits, "stamp">;
   cleanSources: Pick<CleanSourceCache, "get">;
-  setupController: Pick<ReturnType<typeof createSetupHost>["setupController"], "noteAgent">;
+  setupController: Pick<ReturnType<typeof createSetupHost>["setupController"], "noteAgent" | "connectAgent">;
   /** An agent's question shows on its request's element; get_site tells who works on what; the menu lists and stops them. */
   agentPresence: Pick<ReturnType<typeof createAgentPresence>, "questions" | "onPin" | "colour" | "atWork" | "agents" | "stop" | "stopped" | "heard" | "listen">;
   /** Host state, read at call time. */

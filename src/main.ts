@@ -246,7 +246,6 @@ const pageBuilder = createPageBuilderHost({
   get versions() { return versions; }, get linkedStyles() { return linkedStyles; }, get agentController() { return agentController; },
   // Declared further down: read at call time.
   get panels() { return workspace; }, get media() { return media; }, get pagesAndFiles() { return pagesAndFiles; },
-  connectAgent: () => setupController.connectAgent(),
   setupScope: () => setupScope(), nativeHistorySession: (scope, path) => nativeHistorySession(scope, path),
 });
 const { nativeSectionChoices, previewSelection, nativeVariantFiles, nativeCssWorkspace, openNativePageSettings } = pageBuilder;
