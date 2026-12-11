@@ -27,7 +27,7 @@ export interface SelectionRect {
   /** Height the page's own sticky/fixed top bar covers at the frame's top, kept clear by the edit bar. */
   inset?: number;
   /** A pin's or the selection's element (ticket am-45): the top of what stands just above it, too close for a row of
-   * pins between (an eyebrow line over a heading). Its pins and Ask agent's note stand above that while there is room. */
+   * pins between (an eyebrow line over a heading). Its pins stand above that while there is room. */
   clear?: number;
 }
 
@@ -106,11 +106,10 @@ export type EditBarControl =
       onClose?: () => void;
     }
   | {
-      // A button opening a note to write a message about the selection (Ask
-      // agent), over the selected element where its pin will stand: Enter
-      // sends it, Shift+Enter starts a new line, Escape cancels. `onSend`
-      // resolves to an error to show in the note, or to nothing once sent,
-      // and the note closes into its pin.
+      // The ask field: a message about the selection. Enter sends it,
+      // Shift+Enter starts a new line, Escape clears it. `onSend` resolves to
+      // an error to show under it, or to nothing once sent, which empties it
+      // as the request's pin appears.
       kind: "prompt";
       label: string;
       title?: string;
@@ -170,6 +169,8 @@ const iconNames: Record<IconName, PhosphorName> = {
   stop: "stop",
 };
 
+/** What stands first in the bar: the ask field, or Connect agent in its place. */
+const isAsk = (control: EditBarControl) => control.kind === "prompt" || (control.kind === "button" && control.leading === "ask");
 const arrangeIcons = new Set<IconName>(["up", "down", "left", "right", "add", "duplicate", "remove"]);
 function icon(name: IconName) {
   return phosphorIcon(iconNames[name], 16, "edit-bar__icon");
@@ -204,31 +205,14 @@ export type EditBarDrag = (event: PointerEvent, chip: HTMLElement) => { justDrag
 
 /**
  * The pins on the element at a rectangle (src/components/agent-pins.ts):
- * how far from the element's anchor the next one goes (0: none there), and
- * the number it will have.
+ * how far from the element's anchor they reach (0: none there).
  */
-export type PinRow = (rect: SelectionRect) => { offset: number; next: number };
+export type PinRow = (rect: SelectionRect) => { offset: number };
 
-// A sent note shrinking into its pin (edit-bar.css `edit-bar-note-sent`).
-const NOTE_SENT_MS = 180;
-// Six lines of the note's 14 px, where a browser without `field-sizing`
-// sizes it here.
-const NOTE_MAX_HEIGHT = 84;
-const noteSizesItself = typeof CSS !== "undefined" && CSS.supports("field-sizing", "content");
-const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+// Elsewhere the ask field's height is set here (edit-bar.css bounds it).
+const askSizesItself = typeof CSS !== "undefined" && CSS.supports("field-sizing", "content");
 // The editor's phone layout (style.css), where the bar docks.
 const phoneWide = () => matchMedia("(max-width: 650px)").matches;
-
-interface Note {
-  label: string;
-  control: PromptControl;
-  // The Ask agent button, replaced at each render.
-  trigger: HTMLButtonElement;
-  element: HTMLElement;
-  number: HTMLElement;
-  input: HTMLTextAreaElement;
-  error: HTMLElement;
-}
 
 /**
  * `scroll` scrolls the page by dy px: on a phone-wide window, a new selection
@@ -273,15 +257,17 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
   let openAddress: { target: string; meaning: string; onClose?: () => void; label: string; opened: string; input: HTMLInputElement; list: HTMLElement; control: AddressControl } | undefined;
   // The open fields popover (Variants), kept across re-renders while its control persists.
   let openFields: { target: string; label: string } | undefined;
-  // Ask agent's note, kept across re-renders with what is typed in it, and
-  // a sent one shrinking away, which the bar keeps clear of until it is gone.
-  let note: Note | undefined;
-  let leaving: HTMLElement | undefined;
+  // The ask field, one element kept across re-renders with what is typed in
+  // it; `asking` is its control while the bar shows it.
+  let asking: PromptControl | undefined;
+  const ask = node("div", "edit-bar__ask");
+  const askInput = document.createElement("textarea");
+  const askError = node("p", "edit-bar__ask-error");
 
   const controlLabel = (item: HTMLElement) => item.getAttribute("aria-label") ?? item.textContent ?? "";
 
   function focusable() {
-    return [...bar.querySelectorAll<HTMLElement>(":scope > .edit-bar__label > :is(button:not([disabled]), .slot-chip), :scope > .edit-bar__controls > .edit-bar__group > button:not([disabled]), :scope > .edit-bar__controls > .edit-bar__group > select, :scope > .edit-bar__controls > .edit-bar__group > label > :is(select, input)")];
+    return [...bar.querySelectorAll<HTMLElement>(":scope > .edit-bar__label > :is(button:not([disabled]), .slot-chip), :scope > .edit-bar__controls > .edit-bar__group > .edit-bar__ask > textarea, :scope > .edit-bar__controls > .edit-bar__group > button:not([disabled]), :scope > .edit-bar__controls > .edit-bar__group > select, :scope > .edit-bar__controls > .edit-bar__group > label > :is(select, input)")];
   }
 
   function closePopover(restoreFocus: boolean) {
@@ -409,7 +395,7 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
       return;
     }
     const key = event.key.toLowerCase();
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === "b" || key === "i" || key === "k") && onFormat) {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === "b" || key === "i" || key === "k") && onFormat && target !== askInput) {
       event.preventDefault();
       onFormat(key === "b" ? "strong" : key === "i" ? "em" : "link");
       return;
@@ -422,8 +408,8 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
       onMove(event.key === "ArrowUp" ? "up" : "down");
       return;
     }
-    // Roving focus along the bar; a native select keeps its own arrow keys.
-    if (target.tagName === "SELECT") return;
+    // Roving focus along the bar; a native select and the ask field keep their own arrow keys.
+    if (target.tagName === "SELECT" || target === askInput) return;
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     const items = focusable();
     const index = items.indexOf(target);
@@ -444,7 +430,6 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
     const paneRect = pane.getBoundingClientRect();
     const visible = rect.bottom > 0 && rect.top < frameRect.height && rect.right > 0 && rect.left < frameRect.width;
     const dock = phoneWide();
-    if (note) note.element.hidden = !visible;
     const keepControls = !popover.hidden || bar.contains(document.activeElement) || popover.contains(document.activeElement);
     // The docked bar stays while its selection does, scrolled away or not.
     if (!visible && !keepControls && !dock) {
@@ -454,7 +439,7 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
     bar.hidden = false;
     const frameLeft = frameRect.left - paneRect.left;
     const frameTop = frameRect.top - paneRect.top;
-    if (dock) dockBar(rect, frameRect, frameLeft, frameTop);
+    if (dock) dockBar(rect, frameRect);
     else float(rect, frameRect, frameLeft, frameTop, visible);
     pane.dispatchEvent(new Event("edit-bar-layout"));
     if (!popover.hidden && popoverButton) placePopover(popoverButton);
@@ -471,8 +456,8 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
     fitPanel();
     const width = bar.offsetWidth;
     const height = bar.offsetHeight;
-    // Clear of the selection and of the notes on it (its pins, Ask agent's note).
-    const row = placeNote(at, frameRect, frameLeft, frameTop);
+    // Clear of the selection and of its pins.
+    const row = pinsAt(at, frameRect);
     const { top, side } = editBarPlacement({
       selectionTop: Math.min(at.top, row?.top ?? at.top),
       selectionBottom: Math.max(at.bottom, row?.bottom ?? at.bottom),
@@ -488,7 +473,7 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
   // Phones: in its own row under the frame (edit-bar.css), so no page sits
   // under it, raised onto the keyboard with the frame ending above it, so the
   // page's end still scrolls clear of both (or onto a zoomed view's foot).
-  function dockBar(at: SelectionRect, frameRect: DOMRect, frameLeft: number, frameTop: number) {
+  function dockBar(at: SelectionRect, frameRect: DOMRect) {
     bar.dataset.side = "docked";
     bar.style.left = bar.style.top = bar.style.maxWidth = "";
     const panel = bar.querySelector<HTMLElement>(":scope > .edit-bar__controls");
@@ -515,8 +500,7 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
     const visibleBottom = Math.min(frameRect.height, barTop - lift - frameRect.top);
     // A visual viewport panned down (a zoomed view, iOS keeping a caret in sight) starts below the frame's top.
     const visibleTop = view ? Math.max(0, view.offsetTop - frameRect.top) : 0;
-    // Ask agent's note stays by the selection, above the bar.
-    const row = placeNote(at, frameRect, frameLeft, frameTop, visibleBottom - 4);
+    const row = pinsAt(at, frameRect);
     docked = {
       selectionTop: Math.min(at.top, row?.top ?? at.top),
       selectionBottom: Math.max(at.bottom, row?.bottom ?? at.bottom),
@@ -578,6 +562,7 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
   resize.observe(frame);
   resize.observe(pane);
   resize.observe(bar);
+  resize.observe(ask);
   // The keyboard opening or closing resizes the visual viewport (index.html keeps
   // the layout viewport put); a pinch-zoomed view scrolls it.
   const view = window.visualViewport;
@@ -594,24 +579,11 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
   view?.addEventListener("resize", onViewResize);
   view?.addEventListener("scroll", position);
 
-  // The note after the selection's pins, where the next pin will stand,
-  // and that row's extent in frame coordinates.
-  function placeNote(at: SelectionRect, frameRect: DOMRect, frameLeft: number, frameTop: number, floor = Infinity) {
-    const slot = pinRow?.(at);
-    const anchor = noteAnchor(at, frameRect);
-    if (note) {
-      const { element } = note;
-      note.number.textContent = slot ? `${slot.next}.` : "";
-      element.classList.toggle("is-below", anchor.below);
-      element.style.maxWidth = `${Math.max(120, frameRect.width - 8)}px`;
-      const x = Math.max(4, Math.min(anchor.x + (slot?.offset ?? 0), frameRect.width - element.offsetWidth - 4));
-      element.style.left = `${frameLeft + x}px`;
-      element.style.top = `${frameTop + Math.max(2, Math.min(noteTop(anchor, element.offsetHeight), floor - element.offsetHeight))}px`;
-    }
-    const height = Math.max((note?.element ?? leaving)?.offsetHeight ?? 0, slot?.offset ? PIN_HEIGHT : 0);
-    if (!height) return undefined;
-    const top = noteTop(anchor, height);
-    return { top, bottom: top + height };
+  // The row the selection's pins take, in frame coordinates.
+  function pinsAt(at: SelectionRect, frameRect: DOMRect) {
+    if (!pinRow?.(at).offset) return undefined;
+    const top = noteTop(noteAnchor(at, frameRect), PIN_HEIGHT);
+    return { top, bottom: top + PIN_HEIGHT };
   }
 
   // The address field's suggestion list: pages matching the typed text, all
@@ -806,111 +778,81 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
     void uploadInto(address, [...event.dataTransfer.files]);
   });
 
-  // Ask agent's note: one line that grows with what is typed (edit-bar.css),
-  // the number its request will have before it.
-  function openNote(trigger: HTMLButtonElement, control: PromptControl) {
-    closePopover(false);
-    closeNote(false);
-    const element = node("div", "edit-bar__note");
-    element.setAttribute("role", "dialog");
-    element.setAttribute("aria-label", control.label);
-    const number = node("span", "edit-bar__note-number");
-    number.setAttribute("aria-hidden", "true");
-    const input = document.createElement("textarea");
-    input.className = "edit-bar__note-input";
-    input.rows = 1;
-    input.setAttribute("aria-label", control.label);
-    input.placeholder = control.placeholder ?? "";
-    if (control.maxLength) input.maxLength = control.maxLength;
-    const line = node("div", "edit-bar__note-line");
-    line.append(number, input);
-    const error = node("p", "edit-bar__note-error");
-    error.setAttribute("role", "alert");
-    error.hidden = true;
-    element.append(line, error);
-    pane.append(element);
-    const current: Note = { label: control.label, control, trigger, element, number, input, error };
-    note = current;
-    trigger.setAttribute("aria-expanded", "true");
-    input.addEventListener("input", () => fitNote(current));
-    input.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        closeNote(true);
-        return;
-      }
-      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  // The ask field: one line that grows when pressed and with what is typed (edit-bar.css).
+  askInput.className = "edit-bar__ask-input";
+  askInput.rows = 1;
+  askInput.enterKeyHint = "send";
+  askError.setAttribute("role", "alert");
+  askError.hidden = true;
+  ask.append(icon("ask"), askInput, askError);
+  // The whole field is the target, not only its line of text.
+  ask.addEventListener("pointerdown", (event) => {
+    if (event.target === askInput) return;
+    event.preventDefault();
+    askInput.focus();
+  });
+  askInput.addEventListener("input", () => {
+    askError.hidden = true;
+    fitAsk();
+  });
+  askInput.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Escape") {
       event.preventDefault();
-      void sendNote(current);
-    });
-    // An empty note closes as the focus leaves it; one with words in it
-    // waits for Enter or Escape (and follows a newly selected element).
-    element.addEventListener("focusout", (event) => {
-      const to = event.relatedTarget as Node | null;
-      if (to && (element.contains(to) || current.trigger.contains(to))) return;
-      queueMicrotask(() => {
-        if (note === current && !element.contains(document.activeElement) && !input.value.trim()) closeNote(false);
-      });
-    });
-    resize.observe(element);
-    fitNote(current);
-    position();
-    input.focus();
+      event.stopPropagation();
+      if (askInput.readOnly) return;
+      if (askInput.value) clearAsk();
+      else askInput.blur();
+    } else if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void sendAsk();
+    }
+  });
+  function drawAsk(control: PromptControl) {
+    asking = control;
+    askInput.setAttribute("aria-label", control.label);
+    askInput.placeholder = control.placeholder ?? "";
+    if (control.maxLength) askInput.maxLength = control.maxLength;
+    return ask;
   }
-  function fitNote(current: Note) {
-    if (noteSizesItself) return;
-    current.input.style.height = "auto";
-    current.input.style.height = `${Math.min(current.input.scrollHeight, NOTE_MAX_HEIGHT)}px`;
+  function clearAsk() {
+    askInput.value = "";
+    askError.hidden = true;
+    fitAsk();
   }
-  async function sendNote(current: Note) {
-    const text = current.input.value.trim();
-    if (!text || current.input.readOnly) return;
-    current.input.readOnly = true;
-    current.element.classList.add("is-sending");
+  /** The bar shows no ask field any more: what was typed goes with it. */
+  function dropAsk() {
+    asking = undefined;
+    clearAsk();
+  }
+  function fitAsk() {
+    if (askSizesItself) return;
+    askInput.style.height = "auto";
+    if (askInput.value) askInput.style.height = `${askInput.scrollHeight}px`;
+  }
+  async function sendAsk() {
+    const text = askInput.value.trim();
+    if (!text || !asking || askInput.readOnly) return;
+    askInput.readOnly = true;
+    ask.classList.add("is-sending");
     let problem: string | undefined;
     try {
-      problem = await current.control.onSend(text);
+      problem = await asking.onSend(text);
     } catch (caught) {
       problem = (caught as Error).message || "It could not be sent.";
     } finally {
-      current.input.readOnly = false;
-      current.element.classList.remove("is-sending");
+      askInput.readOnly = false;
+      ask.classList.remove("is-sending");
     }
-    if (note !== current) return;
-    if (problem) {
-      current.error.textContent = problem;
-      current.error.hidden = false;
-      current.input.focus();
+    // Dropped meanwhile, with its selection.
+    if (askInput.value.trim() !== text) return;
+    if (!problem) {
+      clearAsk();
       return;
     }
-    closeNote(true, true);
-  }
-  // A sent note shrinks into the spot its pin takes as the pin pops in.
-  function closeNote(restoreFocus: boolean, sent = false) {
-    const current = note;
-    if (!current) return;
-    note = undefined;
-    current.trigger.setAttribute("aria-expanded", "false");
-    resize.unobserve(current.element);
-    if (restoreFocus) current.trigger.focus();
-    const { element } = current;
-    if (sent && !reducedMotion()) {
-      leaving?.remove();
-      leaving = element;
-      element.inert = true;
-      element.setAttribute("aria-hidden", "true");
-      element.classList.add("is-sent");
-      setTimeout(() => {
-        element.remove();
-        if (leaving !== element) return;
-        leaving = undefined;
-        position();
-      }, NOTE_SENT_MS);
-    } else {
-      element.remove();
-    }
-    position();
+    askError.textContent = problem;
+    askError.hidden = false;
+    askInput.focus();
   }
 
   // A select (with its label before it when `caption`) and a checkbox with
@@ -1012,19 +954,17 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
     addressTarget = targetIdentity(model);
     const kept = openAddress && model.controls.find((control): control is AddressControl =>
       control.kind === "address" && openAddress?.target === addressTarget && fieldMeaning(control) === openAddress.meaning);
-    // Ask agent's note stays open the same way, with its text.
-    const keptPrompt = note && model.controls.find((control): control is PromptControl =>
-      control.kind === "prompt" && control.label === note?.label);
     const keptFields = openFields && openFields.target === addressTarget
       ? model.controls.find((control): control is FieldsControl => control.kind === "fields" && control.label === openFields?.label) : undefined;
     if (kept && openAddress) openAddress.control = kept;
     else if (!keptFields) closePopover(false);
-    if (keptPrompt && note) note.control = keptPrompt;
-    else closeNote(false);
+    if (!model.controls.some((control) => control.kind === "prompt")) dropAsk();
     onFormat = model.onFormat;
     onMove = model.onMove;
     // A slot chip being renamed keeps its caret as it moves into the new label.
     const chipCaret = model.chip && keepCaret(model.chip.element);
+    // So does the ask field.
+    const askCaret = document.activeElement === askInput && asking ? [askInput.selectionStart, askInput.selectionEnd] as const : undefined;
     // The label (chip and name) above the panel of controls.
     const label = node("div", "edit-bar__label");
     const panel = node("div", "edit-bar__controls");
@@ -1066,7 +1006,7 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
     }
     // A plain name the first button already stands for (a media spot's Media button) is not repeated
     // above the panel (media slices 109, 119); a block that drags keeps its handle as a grip at the panel's start.
-    const first = model.controls[0];
+    const first = model.controls.find((control) => !isAsk(control));
     label.hidden = !onEdit && !model.context && !model.chip && !model.component && first?.kind === "button" && (first.label === model.kind || Boolean(first.names));
     if (label.hidden && chip) {
       chip.replaceChildren(phosphorIcon("dots-six-vertical", 16, "edit-bar__icon"));
@@ -1081,6 +1021,7 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
     // The grip leads the first group (not a group of its own), so a narrow bar wraps beside it, never under it alone.
     let lead = label.hidden ? chip : undefined;
     const groupOf = (control: EditBarControl) =>
+      isAsk(control) ? "ask" :
       control.kind === "select" || control.kind === "checkbox" || control.kind === "fields" ? "style"
       : control.kind === "menu" || (control.kind === "button" && control.icon && arrangeIcons.has(control.icon)) ? "arrange"
       : "content";
@@ -1143,17 +1084,7 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
         }
         target.append(item);
       } else if (control.kind === "prompt") {
-        const item = button("", () => {
-          if (note?.trigger === item) { closeNote(true); return; }
-          openNote(item, control);
-        }, "edit-bar__button edit-bar__button--icon edit-bar__ask");
-        item.append(icon("ask"));
-        item.setAttribute("aria-label", control.label);
-        item.title = control.title ?? control.label;
-        item.setAttribute("aria-haspopup", "dialog");
-        item.setAttribute("aria-expanded", String(keptPrompt === control));
-        if (keptPrompt === control && note) note.trigger = item;
-        target.append(item);
+        target.append(drawAsk(control));
       } else if (control.kind === "fields") {
         const item = button(control.label, () => {
           if (popoverButton === item) { closePopover(true); return; }
@@ -1173,6 +1104,10 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
     // A selection with no controls shows its label alone.
     if (!panel.childElementCount) panel.remove();
     bar.dataset.model = "1";
+    if (askCaret && asking) {
+      askInput.focus({ preventScroll: true });
+      askInput.setSelectionRange(...askCaret);
+    }
     if ((kept || keptFields) && popoverButton) placePopover(popoverButton);
     return opening;
   }
@@ -1231,7 +1166,7 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
     },
     /** The selection's rectangle in the frame. */
     selection: () => rect,
-    /** The pins moved or changed: the bar and Ask agent's note keep to them. */
+    /** The pins moved or changed: the bar keeps clear of them. */
     refit() {
       position();
     },
@@ -1240,7 +1175,7 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
       chipFocus = active && bar.contains(active) && (active.classList.contains("slot-chip") || active === chipFocus?.standIn) ? {} : undefined;
       pending = undefined;
       closePopover(false);
-      closeNote(false);
+      dropAsk();
       rect = undefined;
       shownKey = "";
       clearTimeout(roomTimer);
@@ -1257,8 +1192,6 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
       view?.removeEventListener("resize", onViewResize);
       view?.removeEventListener("scroll", position);
       document.removeEventListener("pointerdown", onPointerDown, true);
-      closeNote(false);
-      leaving?.remove();
       popover.remove();
       bar.remove();
     },

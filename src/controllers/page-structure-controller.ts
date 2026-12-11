@@ -64,6 +64,8 @@ export interface PageStructurePorts {
   /** The card grid controls for a selection, move arrows already left out (cards controller). */
   cardControls(selection: NativePreviewSelection, source: string): EditBarControl[];
   readonly agentController: Pick<ReturnType<typeof createAgentController>, "captureAsk">;
+  /** Starts connecting an agent: the project menu opens with Connect to MCP lit. */
+  connectAgent(): void;
   /** A refusal: said in #status and shown on screen. */
   readonly refuse: (reason: string) => void;
   readonly locateNativeElementRange: (html: string, path: number[]) => ElementRange | undefined;
@@ -659,12 +661,12 @@ export function createPageStructureController(ports: PageStructurePorts) {
     nativeElementMoveAction = onMove;
     // Edit component, Make component (src/page-builder/components.ts).
     if (ports.componentTools) controls.push(...ports.componentTools.controls(selection));
-    // Ask agent: a request about this element for a connected agent, pinned on it.
+    // Ask agent, first in the bar: a request about this element for a connected agent, pinned on it.
     const menu = ports.agentController.captureAsk();
     if (node && menu?.connected() && ports.runtime.site) {
       const site = ports.runtime.site;
       void loadAgentSite();
-      controls.push({
+      controls.unshift({
         kind: "prompt",
         label: "Ask agent",
         placeholder: "Ask the agent…",
@@ -689,6 +691,8 @@ export function createPageStructureController(ports: PageStructurePorts) {
           return undefined;
         },
       });
+    } else if (node && ports.runtime.site) {
+      controls.unshift({ kind: "button", leading: "ask", label: "Connect agent", className: "edit-bar__connect", onPress: () => ports.connectAgent() });
     }
     const model: EditBarModel = {
       origin: { path, source, stamp: ports.edits.stamp("repository"), revision: `${ports.setupScope()}:${ports.session.currentLoad()}`, node: node?.slice() },

@@ -87,7 +87,7 @@ function fixture(init: { page?: string; open?: string; band?: string; editing?: 
     previewSelection: { textSelection: () => undefined, editableTemplatePath: () => undefined },
     wholeWrapper: () => undefined, nearestLink: () => undefined,
     nativeNamedDescendant: () => false, nativePictureSources: () => false,
-    cardControls: () => [], agentController: { captureAsk: () => undefined },
+    cardControls: () => [], agentController: { captureAsk: () => undefined }, connectAgent: () => {},
     elementPathAt: () => undefined, wrapperAround: () => undefined,
   } satisfies PageStructurePorts;
   const controller = createPageStructureController(ports);
@@ -142,8 +142,39 @@ function drawBar(f: ReturnType<typeof fixture>, node = f.target.node, extra: Par
   Object.assign(f.ports, rendering);
   f.controller.renderEditBar({ path: PAGE, node, tag, link, text: "", reason: "click", selectors: [], paintedSource: f.page(), rect: { top: 0, left: 0, bottom: 1, right: 1, width: 1, height: 1 } });
   const button = (label: string) => model!.controls.find(control => control.label === label)!;
-  return button;
+  return Object.assign(button, { labels: () => model!.controls.map(control => control.label) });
 }
+
+test("the ask field comes first in the bar while an agent is connected", () => {
+  const f = fixture();
+  Object.assign(f.ports.runtime, { site: { routes: { "/": PAGE }, components: {} } });
+  const bar = drawBar(f, f.target.node, { agentController: { captureAsk: () => ({ connected: () => true, ask: async () => {} }) } as unknown as PageStructurePorts["agentController"] });
+  assert.equal(bar.labels()[0], "Ask agent");
+  assert.equal(bar("Ask agent").kind, "prompt");
+  assert.equal(bar("Connect agent"), undefined);
+});
+
+test("with no agent connected, Connect agent stands first instead and starts connecting one", () => {
+  for (const captureAsk of [() => undefined, () => ({ connected: () => false, ask: async () => {} })]) {
+    const f = fixture();
+    let pressed = 0;
+    Object.assign(f.ports.runtime, { site: { routes: { "/": PAGE }, components: {} } });
+    const bar = drawBar(f, f.target.node, { agentController: { captureAsk } as unknown as PageStructurePorts["agentController"], connectAgent: () => { pressed += 1; } });
+    assert.equal(bar.labels()[0], "Connect agent");
+    assert.equal(bar("Ask agent"), undefined);
+    const connect = bar("Connect agent");
+    assert.ok(connect.kind === "button");
+    connect.onPress();
+    assert.equal(pressed, 1);
+  }
+});
+
+test("without an open site the bar offers neither the ask field nor Connect agent", () => {
+  const f = fixture();
+  Object.assign(f.ports.runtime, { site: undefined });
+  const labels = drawBar(f).labels();
+  assert.ok(!labels.includes("Ask agent") && !labels.includes("Connect agent"));
+});
 
 test("the bar's Move buttons are off at the ends, and a detached one refuses once another section is selected", () => {
   const f = fixture();

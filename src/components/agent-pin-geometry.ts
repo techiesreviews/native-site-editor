@@ -2,7 +2,7 @@ import type { SelectionRect } from "./edit-bar";
 
 /** Space between an element's top edge and the notes on it. */
 export const NOTE_GAP = 4;
-/** A pin's height, and Ask agent's note's on one line. */
+/** A pin's height. */
 export const PIN_HEIGHT = 22;
 /**
  * Where the notes on an element start, in frame coordinates: its left edge
