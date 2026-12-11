@@ -101,7 +101,7 @@ test("Connect to MCP → Wait for MCP → Disconnect MCP: the label confirms eac
     const waits = [first.call("wait_for_requests", { waitSeconds: 10 }), second.call("wait_for_requests", { waitSeconds: 10 })];
     await page.keyboard.press("Escape");
     await page.frameLocator(".native-preview-frame").locator(".hero h1").click();
-    await page.getByRole("toolbar", { name: "Edit bar" }).getByRole("button", { name: "Ask agent" }).click();
+    await page.getByRole("toolbar", { name: "Edit bar" }).getByRole("textbox", { name: "Ask agent" }).click();
     await page.keyboard.type("Shared by both agents");
     await page.keyboard.press("Enter");
     const answers = await Promise.all(waits);
@@ -1686,7 +1686,7 @@ test("Stop ends one of three agents: its row, outline and dots go, the focus sta
     const next = subagents.call("wait_for_requests", { waitSeconds: 20, agent: "Header writer" });
     await page.keyboard.press("Escape");
     await preview.locator(".hero h1").click();
-    await page.getByRole("toolbar", { name: "Edit bar" }).getByRole("button", { name: "Ask agent" }).click();
+    await page.getByRole("toolbar", { name: "Edit bar" }).getByRole("textbox", { name: "Ask agent" }).click();
     await page.keyboard.type("After the stop");
     await page.keyboard.press("Enter");
     expect((await next).requests.map((request: { text: string }) => request.text)).toEqual(["After the stop"]);
@@ -1744,7 +1744,7 @@ test("a Stop pressed in another tab ends the agent in the receiving tab: its hel
     // Image finder asks back about a pinned request: its orange chip and its dot show in the receiving tab.
     expect((await finder.call("wait_for_requests", { waitSeconds: 0, agent: "Image finder" })).requests).toEqual([]);
     await preview.locator(".hero h1").click();
-    await page.getByRole("toolbar", { name: "Edit bar" }).getByRole("button", { name: "Ask agent" }).click();
+    await page.getByRole("toolbar", { name: "Edit bar" }).getByRole("textbox", { name: "Ask agent" }).click();
     await page.keyboard.type("A photo here?");
     await page.keyboard.press("Enter");
     await expect(page.locator(".agent-pin")).toHaveCount(1);

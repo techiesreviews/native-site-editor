@@ -525,7 +525,7 @@ test.describe("on a phone", () => {
     expect(await bar(page).evaluate((el) => el.style.marginBlockEnd)).toBe("");
   });
 
-  test("Ask agent's note on a selection at the foot of the frame over the keyboard stays above the lifted bar", async ({ page, baseURL }) => {
+  test("the ask field grows inside the bar lifted above the keyboard, its 16 px text not zoomed into", async ({ page, baseURL }) => {
     await stubView(page);
     await page.reload();
     const client = await connect(page, baseURL);
@@ -541,16 +541,18 @@ test.describe("on a phone", () => {
       await page.waitForTimeout(600); // fixed-wait: the new selection's own check has run
       await setView(page, { height: 500 });
       await expect.poll(async () => { const at = await box(bar(page)); return Math.round(at.y + at.height); }).toBe(500);
-      // The frame ends above the lifted bar; the user scrolls the paragraph down to the frame's foot,
-      // so the note's own place, just above it, would reach past the frame.
-      const frameBox = await box(page.locator(".native-preview-frame"));
-      await paragraph.evaluate((el, at) => window.scrollBy(0, el.getBoundingClientRect().top - at), frameBox.height - 12);
-      await expect.poll(async () => (await box(paragraph)).y).toBeGreaterThan(frameBox.y + frameBox.height - 20);
-      await bar(page).getByRole("button", { name: "Ask agent" }).click();
-      const note = page.locator(".edit-bar__note");
-      await expect(note).toBeVisible();
-      const noted = await box(note);
-      expect(noted.y + noted.height).toBeLessThanOrEqual((await box(bar(page))).y + 0.5);
+      const ask = bar(page).getByRole("textbox", { name: "Ask agent" });
+      const rest = await box(ask);
+      await ask.click();
+      await expect.poll(async () => (await box(ask)).width).toBeGreaterThan(rest.width * 1.3);
+      await ask.fill("One line\nand another\nand a third");
+      await expect.poll(async () => (await box(ask)).height).toBeGreaterThan(rest.height * 2);
+      // It grows upward: the bar's foot stays on the keyboard, the field inside the screen.
+      await expect.poll(async () => { const at = await box(bar(page)); return Math.round(at.y + at.height); }).toBe(500);
+      const grown = await box(ask);
+      expect(grown.x).toBeGreaterThanOrEqual(0);
+      expect(grown.x + grown.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+      expect(await ask.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
     } finally {
       await client.close();
     }

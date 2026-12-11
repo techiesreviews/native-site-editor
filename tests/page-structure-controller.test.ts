@@ -145,10 +145,12 @@ function drawBar(f: ReturnType<typeof fixture>, node = f.target.node, extra: Par
   return Object.assign(button, { labels: () => model!.controls.map(control => control.label) });
 }
 
+const agentWith = (captureAsk: PageStructurePorts["agentController"]["captureAsk"]) => ({ captureAsk }) satisfies Partial<PageStructurePorts["agentController"]> as PageStructurePorts["agentController"];
+
 test("the ask field comes first in the bar while an agent is connected", () => {
   const f = fixture();
   Object.assign(f.ports.runtime, { site: { routes: { "/": PAGE }, components: {} } });
-  const bar = drawBar(f, f.target.node, { agentController: { captureAsk: () => ({ connected: () => true, ask: async () => {} }) } as unknown as PageStructurePorts["agentController"] });
+  const bar = drawBar(f, f.target.node, { agentController: agentWith(() => ({ connected: () => true, ask: async () => {} })) });
   assert.equal(bar.labels()[0], "Ask agent");
   assert.equal(bar("Ask agent").kind, "prompt");
   assert.equal(bar("Connect agent"), undefined);
@@ -159,7 +161,7 @@ test("with no agent connected, Connect agent stands first instead and starts con
     const f = fixture();
     let pressed = 0;
     Object.assign(f.ports.runtime, { site: { routes: { "/": PAGE }, components: {} } });
-    const bar = drawBar(f, f.target.node, { agentController: { captureAsk } as unknown as PageStructurePorts["agentController"], connectAgent: () => { pressed += 1; } });
+    const bar = drawBar(f, f.target.node, { agentController: agentWith(captureAsk), connectAgent: () => { pressed += 1; } });
     assert.equal(bar.labels()[0], "Connect agent");
     assert.equal(bar("Ask agent"), undefined);
     const connect = bar("Connect agent");

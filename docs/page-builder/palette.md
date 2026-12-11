@@ -29,7 +29,7 @@ Results by group:
   (Move up, Duplicate, Remove, Bold, Heading level: H3, Text size: Large, Address, Label…),
   each running the control itself; plus Select parent. Fields (Address, Alt text, Label)
   open in the edit bar.
-- **Agent**: Ask agent… opens the edit bar's note; with an agent connected and something
+- **Agent**: Ask agent… puts the cursor in the edit bar's ask field (with no agent connected, Connect agent starts connecting one); with an agent connected and something
   typed, `Ask agent: “…”` sends what was typed about the selected element.
 - **Actions**: Publish changes, Review changes to publish, Undo, Redo, Hide/Show code,
   Hide/Show page structure, New page, New file or folder, Show pages and files, Show

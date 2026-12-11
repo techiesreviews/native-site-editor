@@ -110,6 +110,7 @@ const BAR_SHORTCUTS: Record<string, Keys[]> = {
   Italic: [["Mod", "I"]],
   Link: [["Mod", "K"]],
 };
+const AGENT_KEYWORDS = ["agent", "ai", "request", "claude", "codex"];
 const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 // The edit bar's button for a control, to open its field.
 function barButton(label: string): HTMLButtonElement | undefined {
@@ -151,10 +152,10 @@ function selectionCommands(deps: EditorPaletteDeps): Command[] {
     () => announceRefusal(deps, "The selection changed. Reopen the command palette and try again."));
   const kind = model.kind;
   const out: Command[] = [];
-  // Fields (Address, Label, Alt text) and Ask agent come after what acts at once.
+  // Fields (Address, Label, Alt text) and the agent's come after what acts at once.
   const later: Command[] = [];
   const add = (control: EditBarControl, title: string, run: () => void, extra: Partial<Command> = {}) => {
-    (control.kind === "address" || control.kind === "prompt" ? later : out).push({
+    (control.kind === "address" || control.kind === "prompt" || control.label === "Connect agent" ? later : out).push({
       id: `selection.${slug(title)}`,
       title,
       hint: kind,
@@ -169,7 +170,7 @@ function selectionCommands(deps: EditorPaletteDeps): Command[] {
   for (const control of model.controls) {
     if (control.kind === "button") {
       if (control.disabled) continue;
-      add(control, control.ariaLabel ?? control.label, control.onPress, control.label === "Remove" ? { keywords: ["delete", "backspace", "remove the selected element", "when not typing", "selection", kind.toLowerCase()] } : {});
+      add(control, control.ariaLabel ?? control.label, control.onPress, control.label === "Connect agent" ? { group: "Agent", keywords: AGENT_KEYWORDS } : control.label === "Remove" ? { keywords: ["delete", "backspace", "remove the selected element", "when not typing", "selection", kind.toLowerCase()] } : {});
     } else if (control.kind === "select") {
       for (const option of control.options) {
         if (option.value === control.value || option.value === "custom") continue;
@@ -180,7 +181,7 @@ function selectionCommands(deps: EditorPaletteDeps): Command[] {
     } else if (control.kind === "address") {
       add(control, control.warning ? `${control.label} (${control.warning.toLowerCase()})` : control.label, () => barButton(control.label)?.click(), { keywords: ["edit", control.label.toLowerCase()] });
     } else if (control.kind === "prompt") {
-      add(control, `${control.label}…`, () => document.querySelector<HTMLElement>(".edit-bar__ask-input")?.focus(), { group: "Agent", icon: "sparkle", keywords: ["agent", "ai", "request", "claude", "codex"] });
+      add(control, `${control.label}…`, () => document.querySelector<HTMLElement>(".edit-bar__ask-input")?.focus(), { group: "Agent", icon: "sparkle", keywords: AGENT_KEYWORDS });
     }
   }
   // Select parent: the element around the selection (not past the page's body).
