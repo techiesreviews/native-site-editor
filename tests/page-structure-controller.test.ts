@@ -87,7 +87,7 @@ function fixture(init: { page?: string; open?: string; band?: string; editing?: 
     previewSelection: { textSelection: () => undefined, editableTemplatePath: () => undefined },
     wholeWrapper: () => undefined, nearestLink: () => undefined,
     nativeNamedDescendant: () => false, nativePictureSources: () => false,
-    cardControls: () => [], agentController: { captureAsk: () => undefined }, connectAgent: () => {},
+    cardControls: () => [], agentController: { captureAsk: () => undefined, connect: () => {} },
     elementPathAt: () => undefined, wrapperAround: () => undefined,
   } satisfies PageStructurePorts;
   const controller = createPageStructureController(ports);
@@ -145,7 +145,7 @@ function drawBar(f: ReturnType<typeof fixture>, node = f.target.node, extra: Par
   return Object.assign(button, { labels: () => model!.controls.map(control => control.label) });
 }
 
-const agentWith = (captureAsk: PageStructurePorts["agentController"]["captureAsk"]) => ({ captureAsk }) satisfies Partial<PageStructurePorts["agentController"]> as PageStructurePorts["agentController"];
+const agentWith = (captureAsk: PageStructurePorts["agentController"]["captureAsk"], connect = () => {}) => ({ captureAsk, connect }) satisfies Partial<PageStructurePorts["agentController"]> as PageStructurePorts["agentController"];
 
 test("the ask field comes first in the bar while an agent is connected", () => {
   const f = fixture();
@@ -161,7 +161,7 @@ test("with no agent connected, Connect agent stands first instead and starts con
     const f = fixture();
     let pressed = 0;
     Object.assign(f.ports.runtime, { site: { routes: { "/": PAGE }, components: {} } });
-    const bar = drawBar(f, f.target.node, { agentController: agentWith(captureAsk), connectAgent: () => { pressed += 1; } });
+    const bar = drawBar(f, f.target.node, { agentController: agentWith(captureAsk, () => { pressed += 1; }) });
     assert.equal(bar.labels()[0], "Connect agent");
     assert.equal(bar("Ask agent"), undefined);
     const connect = bar("Connect agent");

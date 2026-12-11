@@ -63,9 +63,7 @@ export interface PageStructurePorts {
   readonly nativePictureSources: (source: string, node: readonly number[]) => boolean;
   /** The card grid controls for a selection, move arrows already left out (cards controller). */
   cardControls(selection: NativePreviewSelection, source: string): EditBarControl[];
-  readonly agentController: Pick<ReturnType<typeof createAgentController>, "captureAsk">;
-  /** Starts connecting an agent: the project menu opens with Connect to MCP lit. */
-  connectAgent(): void;
+  readonly agentController: Pick<ReturnType<typeof createAgentController>, "captureAsk" | "connect">;
   /** A refusal: said in #status and shown on screen. */
   readonly refuse: (reason: string) => void;
   readonly locateNativeElementRange: (html: string, path: number[]) => ElementRange | undefined;
@@ -692,7 +690,7 @@ export function createPageStructureController(ports: PageStructurePorts) {
         },
       });
     } else if (node && ports.runtime.site) {
-      controls.unshift({ kind: "button", leading: "ask", label: "Connect agent", className: "edit-bar__connect", onPress: () => ports.connectAgent() });
+      controls.unshift({ kind: "button", leading: "ask", label: "Connect agent", className: "edit-bar__connect", onPress: () => ports.agentController.connect() });
     }
     const model: EditBarModel = {
       origin: { path, source, stamp: ports.edits.stamp("repository"), revision: `${ports.setupScope()}:${ports.session.currentLoad()}`, node: node?.slice() },

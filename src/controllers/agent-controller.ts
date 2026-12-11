@@ -50,6 +50,8 @@ export function createAgentController<Root extends { remove(): void } = HTMLElem
   host(): { append(root: Root): void } | undefined;
   appStore: AppStore;
   load(): Promise<{ createAgentMenu: (options: AgentMenuMount) => AgentMenuPort<Root> }>;
+  /** Starts connecting an agent: the project menu opens with Connect to MCP lit (src/controllers/setup-checklist-controller.ts). */
+  connect?(): Promise<void>;
   onError(error: unknown): void;
   environment?: AgentEnvironment;
   /** Whether the browser keeps requests for a workspace; tests inject it. */
@@ -172,6 +174,7 @@ export function createAgentController<Root extends { remove(): void } = HTMLElem
   return {
     ensure, start, destroy,
     captureAsk,
+    connect: () => void options.connect?.().catch(error => options.onError(error)),
     connected: () => currentMenu()?.connected() ?? false,
     changed: () => currentMenu()?.changed(),
     dismiss: (id: string) => currentMenu()?.dismiss(id),
