@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { EditBarModel } from "../../src/components/edit-bar";
 import { forEachAwait } from "../support/await-race";
 
 type Answer = (problem?: string) => void;
@@ -36,10 +37,10 @@ async function mount(page: Page, baseURL: string | undefined, width = 800) {
                 askBar.sent.push(text);
                 return new Promise((resolve) => { askBar.answer = resolve; });
               } }
-              : { kind: "button", label: "Connect agent", text: "Connect agent", onClick: () => askBar.sent.push("connect") },
-            { kind: "button", label: name, text: name, onClick: () => askBar.sent.push("button") },
+              : { kind: "button", label: "Connect agent", leading: "ask", onPress: () => askBar.sent.push("connect") },
+            { kind: "button", label: name, onPress: () => askBar.sent.push("button") },
           ],
-        }, { top: 200, left: 100, width: 100, height: 40, bottom: 240, right: 200 });
+        } satisfies EditBarModel, { top: 200, left: 100, width: 100, height: 40, bottom: 240, right: 200 });
       },
     };
     window.askBar = askBar;
