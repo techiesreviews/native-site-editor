@@ -1,7 +1,7 @@
 /* Pins on the elements of requests to agents, over the native preview
    frame, under the edit bar. A pin stands above its element's top-left
-   corner, its small bottom-left corner the tail pointing at the element (flipped under the element's top edge when
-   `.is-below`). Every pin is light so its number reads over any page, in
+   corner, its small bottom-left corner the tail pointing at the element
+  (flipped under the element's top edge when `.is-below`). Every pin is light so its number reads over any page, in
    light and dark themes alike. Open requests are light blue with the action
    colour's border; one an agent has taken is a light tint of that agent's
    colour (`--agent`, its outline's and dots') with its border and its name
@@ -287,11 +287,10 @@
 }
 
 /* A request opened from its pin or the tray: a small conversation, the
-   user's messages in the action colour (its tail
-   bottom-left), the agents' on the surface (tail bottom-right), the one
-   asking the user in orange with the answer box under it. Done and
-   answered requests are grey. It fades in right above its pin (below it
-   with no room above). */
+   user's messages in the action colour (its tail bottom-left), the agents'
+   on the surface (tail bottom-right), the one asking the user in orange
+   with the answer box under it. Done and answered requests are grey. It
+   fades in right above its pin (below it with no room above). */
 .agent-pin-card {
   position: absolute;
   z-index: 31;

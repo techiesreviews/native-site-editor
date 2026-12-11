@@ -679,6 +679,11 @@ test("Ask agent: a request about an element in the preview reaches the agent wit
   await expect(bar).toBeVisible();
   await expect(bar.getByRole("textbox", { name: "Ask agent" })).toHaveCount(0);
   await expect(bar.locator(".edit-bar__controls button").first()).toHaveText("Connect agent");
+  // It opens the project menu with the agent connection lit and ready to press.
+  await bar.getByRole("button", { name: "Connect agent" }).click();
+  await expect(page.locator(".agent-menu__action")).toHaveClass(/is-spotlit/);
+  await expect(page.locator(".agent-menu__action")).toBeFocused();
+  await page.keyboard.press("Escape");
   const client = await connectAgent(page, baseURL);
   const call = async (name: string, args: Record<string, unknown> = {}) => {
     const response = await client.callTool({ name, arguments: args });
@@ -709,6 +714,13 @@ test("Ask agent: a request about an element in the preview reaches the agent wit
     await ask.fill("Never mind");
     await page.keyboard.press("Escape");
     await expect(ask).toHaveValue("");
+    await expect(ask).toBeFocused();
+    // The command palette's Ask agent leads to the same field.
+    await bar.getByRole("button", { name: "Bold" }).focus();
+    await page.keyboard.press("ControlOrMeta+K");
+    const palette = page.getByRole("dialog", { name: "Command palette" });
+    await palette.getByRole("combobox", { name: "Search commands" }).fill("Ask agent");
+    await palette.getByRole("option", { name: /Ask agent/ }).first().click();
     await expect(ask).toBeFocused();
     await page.keyboard.type("Make this heading friendlier");
     await page.keyboard.press("Shift+Enter");
