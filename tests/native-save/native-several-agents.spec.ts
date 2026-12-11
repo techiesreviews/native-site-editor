@@ -161,7 +161,7 @@ test("several named agents: an outline and chip each in its own colour, row dots
     // (Ask agent shows once an agent has waited for requests.)
     expect((await call("wait_for_requests", { waitSeconds: 0, agent: "Image finder" })).requests).toEqual([]);
     await preview.locator(".filler h2").click();
-    await page.getByRole("toolbar", { name: "Edit bar" }).getByRole("button", { name: "Ask agent" }).click();
+    await page.getByRole("toolbar", { name: "Edit bar" }).getByRole("textbox", { name: "Ask agent" }).click();
     await page.keyboard.type("A photo here?");
     await page.keyboard.press("Enter");
     await expect(page.locator(".agent-pin")).toHaveCount(1);

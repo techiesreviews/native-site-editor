@@ -26,12 +26,7 @@ for (const [width, scheme] of [[1280, "light"], [1280, "dark"], [390, "light"], 
         await waitForConnection(page);
         for (const text of ["Make this heading shorter", "Add a subtitle under it"]) {
           await press(heading);
-          await press(page.getByRole("toolbar", { name: "Edit bar" }).getByRole("button", { name: "Ask agent" }));
-          // Ask agent's note stands where the pin will, clear of the eyebrow line, the first pin too.
-          await expect.poll(async () => {
-            const [line, note] = [await eyebrow.boundingBox(), await page.locator(".edit-bar__note").boundingBox()];
-            return Boolean(line && note && (note.y + note.height <= line.y || note.y >= line.y + line.height));
-          }).toBe(true);
+          await press(page.getByRole("toolbar", { name: "Edit bar" }).getByRole("textbox", { name: "Ask agent" }));
           await page.keyboard.type(text);
           await page.keyboard.press("Enter");
         }

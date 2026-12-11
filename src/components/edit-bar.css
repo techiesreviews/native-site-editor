@@ -493,14 +493,14 @@
   grid-template-columns: auto auto;
   justify-content: start;
   align-items: start;
-  column-gap: 6px;
+  column-gap: var(--space-2xs);
   box-sizing: border-box;
   min-inline-size: 0;
   max-inline-size: 100%;
   min-block-size: var(--size-compact);
   align-content: center;
   border-radius: var(--radius);
-  padding: 5px 8px;
+  padding: 5px var(--space-xs);
   background: var(--surface-input);
   color: var(--muted);
   cursor: text;
@@ -566,18 +566,18 @@
    dark theme). */
 .edit-bar__connect,
 .edit-bar__connect:hover {
-  padding-inline: 10px;
-  background: light-dark(color-mix(in oklch, var(--panel-surface), black 80%), color-mix(in oklch, var(--panel-surface), white 82%));
+  padding-inline: var(--space-xs);
+  background: color-mix(in oklch, var(--panel-surface), var(--text) 84%);
   color: var(--panel-surface);
   font-weight: 600;
 }
 @media (hover: hover) and (pointer: fine) {
   .edit-bar__connect:hover {
-    background: light-dark(color-mix(in oklch, var(--panel-surface), black 68%), color-mix(in oklch, var(--panel-surface), white 94%));
+    background: var(--text);
   }
 }
 .edit-bar__connect:active {
-  background: light-dark(color-mix(in oklch, var(--panel-surface), black 88%), color-mix(in oklch, var(--panel-surface), white 70%));
+  background: color-mix(in oklch, var(--panel-surface), var(--text) 74%);
 }
 
 /* The whole name is one stable edit target; the icon overlays it, with no gutter. */
@@ -757,8 +757,19 @@
   max-inline-size: none;
 }
 .edit-bar[data-side="docked"] .edit-bar__ask {
+  position: relative;
   min-block-size: 36px;
-  margin-block: 4px;
+  margin-block: var(--space-3xs);
+}
+/* The 44 px target around it: a press beside the line lands in the field. */
+.edit-bar[data-side="docked"] .edit-bar__ask::before {
+  content: "";
+  position: absolute;
+  inset-block: calc(-1 * var(--space-3xs));
+  inset-inline: 0;
+}
+.edit-bar[data-side="docked"] .edit-bar__ask-input {
+  position: relative;
 }
 /* Raised onto the keyboard, which covers the home indicator: no room kept for it. */
 .edit-bar[data-side="docked"][data-lifted] {

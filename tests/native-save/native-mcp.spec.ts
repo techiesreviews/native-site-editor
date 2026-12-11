@@ -674,10 +674,11 @@ test("Ask agent: a request about an element in the preview reaches the agent wit
   await open(page, baseURL);
   const bar = page.getByRole("toolbar", { name: "Edit bar" });
   const heading = frame(page).locator(".hero h1");
-  // Without an agent there is no one to ask.
+  // Without an agent there is no one to ask: the bar starts with Connect agent instead.
   await heading.click();
   await expect(bar).toBeVisible();
-  await expect(bar.getByRole("button", { name: "Ask agent" })).toHaveCount(0);
+  await expect(bar.getByRole("textbox", { name: "Ask agent" })).toHaveCount(0);
+  await expect(bar.locator(".edit-bar__controls button").first()).toHaveText("Connect agent");
   const client = await connectAgent(page, baseURL);
   const call = async (name: string, args: Record<string, unknown> = {}) => {
     const response = await client.callTool({ name, arguments: args });
@@ -695,50 +696,38 @@ test("Ask agent: a request about an element in the preview reaches the agent wit
     expect(selected).toMatchObject({ file: indexPath, route: "/", id: "1.0.0", tag: "h1", lines: { start: 17, end: 17 } });
     expect(selected.html).toBe('<h1 data-key="hero-title">A native browser preview</h1>');
 
-    // The button is a sparkle icon, named by its label.
-    const ask = bar.getByRole("button", { name: "Ask agent" });
-    await expect(ask).toHaveText("");
-    await expect(ask).toHaveAttribute("title", "Ask agent");
-    await expect(ask.locator("svg.icon")).toBeVisible();
-
-    // A note over the heading's top-left corner, numbered as its pin will
-    // be, with no hint text. Escape cancels; Shift+Enter is a new line and
-    // Enter sends.
+    // The field comes first in the bar, one short line, and widens when pressed.
+    // Escape clears it; Shift+Enter is a new line and Enter sends.
+    const ask = bar.getByRole("textbox", { name: "Ask agent" });
+    await expect(ask).toHaveAttribute("placeholder", "Ask the agent…");
+    await expect(bar.getByRole("button", { name: "Connect agent" })).toHaveCount(0);
+    const rest = (await ask.boundingBox())!;
+    expect(rest.x).toBeLessThan((await bar.getByRole("button", { name: "Bold" }).boundingBox())!.x);
     await ask.click();
-    const note = page.getByRole("dialog", { name: "Ask agent" });
-    const box = note.getByRole("textbox", { name: "Ask agent" });
-    await expect(box).toBeFocused();
-    await expect(box).toHaveAttribute("placeholder", "Ask the agent…");
-    await expect(note).toHaveText("1.");
-    const noteBox = (await note.boundingBox())!;
-    const headingBox = (await heading.boundingBox())!;
-    expect(noteBox.y + noteBox.height).toBeLessThanOrEqual(headingBox.y);
-    expect(Math.abs(noteBox.x - headingBox.x)).toBeLessThan(2);
-    await box.fill("Never mind");
-    await page.keyboard.press("Escape");
-    await expect(box).toHaveCount(0);
     await expect(ask).toBeFocused();
-    await ask.click();
+    await expect.poll(async () => (await ask.boundingBox())!.width).toBeGreaterThan(rest.width * 1.5);
+    await ask.fill("Never mind");
+    await page.keyboard.press("Escape");
+    await expect(ask).toHaveValue("");
+    await expect(ask).toBeFocused();
     await page.keyboard.type("Make this heading friendlier");
     await page.keyboard.press("Shift+Enter");
     await page.keyboard.type("Keep it short");
+    await expect.poll(async () => (await ask.boundingBox())!.height).toBeGreaterThan(rest.height * 1.5);
     await page.keyboard.press("Enter");
-    // The note closes into its pin, on the same spot; the heading stays
+    // Sent: the field empties and the pin stands on the heading, which stays
     // selected, so another request can follow at once.
-    await expect(note).toHaveCount(0);
+    await expect(ask).toHaveValue("");
     await expect(pins).toHaveCount(1);
     await expect(pins.first().locator(".agent-pin__number")).toHaveText("1");
     await expect(pins.first()).toHaveAttribute("data-state", "open");
-    const pinBox = (await pins.first().boundingBox())!;
-    expect(Math.abs(pinBox.x - noteBox.x)).toBeLessThan(2);
-    expect(Math.abs(pinBox.y + pinBox.height - (noteBox.y + noteBox.height))).toBeLessThan(2);
     await expect(bar).toBeVisible();
     await expect(bar.locator(".edit-bar__kind")).toHaveText("Heading");
     await expect(ask).toBeFocused();
 
     // A second one, about a card's slotted text, before the agent looks.
     await frame(page).locator("project-card").nth(1).locator('p[slot="body"]').click();
-    await bar.getByRole("button", { name: "Ask agent" }).click();
+    await bar.getByRole("textbox", { name: "Ask agent" }).click();
     await page.keyboard.type("Is this sentence true?");
     await page.keyboard.press("Enter");
     await expect(pins).toHaveCount(2);
@@ -897,7 +886,7 @@ test("Ask agent: an agent's question turns its pin orange, the user answers it o
   try {
     await expect.poll(async () => result(await client.callTool({ name: "get_site", arguments: {} })).available ?? true, { timeout: 15_000 }).toBe(true);
     await heading.click();
-    await bar.getByRole("button", { name: "Ask agent" }).click();
+    await bar.getByRole("textbox", { name: "Ask agent" }).click();
     await page.keyboard.type("Make this heading friendlier");
     await page.keyboard.press("Enter");
     await expect(pin).toHaveAttribute("data-state", "open");
@@ -955,16 +944,6 @@ test("Ask agent: an agent's question turns its pin orange, the user answers it o
     await expect(page.getByRole("dialog", { name: "Request 1" }).getByRole("textbox", { name: "Answer the agent" })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog", { name: "Request 1" })).toHaveCount(0);
-    // The next note on the heading goes after the pin, question and all.
-    await heading.click();
-    await bar.getByRole("button", { name: "Ask agent" }).click();
-    const note = page.getByRole("dialog", { name: "Ask agent" });
-    await expect(note).toHaveText("2.");
-    const pinBox = (await pin.boundingBox())!;
-    expect((await note.boundingBox())!.x).toBeGreaterThanOrEqual(pinBox.x + pinBox.width);
-    await page.keyboard.press("Escape");
-    await expect(note).toHaveCount(0);
-
     // Its card is the conversation, the question in orange. Hovered, the
     // answer box waits unfocused; a click holds it open, the box focused.
     const card = page.getByRole("dialog", { name: "Request 1" });
@@ -1126,11 +1105,11 @@ for (const delayedRestore of [false, true]) test(`Ask agent history stays in thi
   try {
     await expect.poll(async () => result(await client.callTool({ name: "get_site", arguments: {} })).available ?? true, { timeout: 15_000 }).toBe(true);
     await heading.click();
-    await bar.getByRole("button", { name: "Ask agent" }).click();
+    await bar.getByRole("textbox", { name: "Ask agent" }).click();
     await page.keyboard.type("Make this heading friendlier");
     await page.keyboard.press("Enter");
     await frame(page).locator("project-card").nth(1).locator('p[slot="body"]').click();
-    await bar.getByRole("button", { name: "Ask agent" }).click();
+    await bar.getByRole("textbox", { name: "Ask agent" }).click();
     await page.keyboard.type("Is this sentence true?");
     await page.keyboard.press("Enter");
     await expect(pins).toHaveCount(2);
