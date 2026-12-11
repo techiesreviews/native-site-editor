@@ -47,12 +47,12 @@ import "./agent-pins.css";
 // listed in the tray too, which counts the questions it holds. Done and
 // answered requests turn grey, pin and card, so they recede.
 //
-// A pin stands above its element's top-left
-// corner, its small bottom-left corner pointing at the element (hanging
-// under the element's top edge when the frame has no room above it), and
-// the pins of one element line up left to right. A new pin pops in, and
-// again when the agent is done, answers or asks; while an agent works on a request its
-// element has a marching outline, drawn solid as it finishes. Focusing a pin
+// A pin stands above its element's top-left corner, its small bottom-left
+// corner pointing at the element (hanging under the element's top edge when
+// the frame has no room above it), and the pins of one element line up left
+// to right. A new pin pops in, and again when the agent is done, answers or
+// asks; while an agent works on a request its element has a marching
+// outline, drawn solid as it finishes. Focusing a pin
 // from the keyboard shows the request's first line (a question's shows the
 // question instead), and so does hovering one while another's card is held
 // open.

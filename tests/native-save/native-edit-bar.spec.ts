@@ -561,7 +561,7 @@ test.describe("on a phone", () => {
       await page.setViewportSize({ width: 1280, height: 800 });
       await expect(bar(page)).not.toHaveAttribute("data-side", "docked");
       await expect.poll(async () => {
-        const group = await box(bar(page).locator(".edit-bar__group", { has: field }));
+        const group = await box(bar(page).locator(".edit-bar__group:has(.edit-bar__ask)"));
         return group.width - (await box(ask)).width;
       }).toBeLessThan(60);
       await page.setViewportSize({ width: 390, height: 844 });

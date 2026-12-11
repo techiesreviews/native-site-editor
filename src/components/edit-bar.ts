@@ -112,7 +112,6 @@ export type EditBarControl =
       // as the request's pin appears.
       kind: "prompt";
       label: string;
-      title?: string;
       placeholder?: string;
       maxLength?: number;
       onSend: (text: string) => Promise<string | undefined>;
@@ -361,9 +360,16 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
     held = undefined;
     window.removeEventListener("pointerup", release, true);
     window.removeEventListener("pointercancel", release, true);
-    const waiting = pending;
+    showPending();
+  }
+  // The ask field's text is being composed (an input method): a render, which
+  // moves the field, would break it off.
+  let composing = false;
+  function showPending() {
+    if (held !== undefined || composing || !pending) return;
+    const { model, at } = pending;
     pending = undefined;
-    if (waiting) show(waiting.model, waiting.at);
+    show(model, at);
   }
   function handle(name: HTMLElement, onEdit?: () => void) {
     let pressed: { justDragged(): boolean } | undefined;
@@ -793,6 +799,10 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
     askInput.focus();
   });
   askInput.addEventListener("focus", showAsk);
+  askInput.addEventListener("compositionstart", () => { composing = true; });
+  askInput.addEventListener("compositionend", () => { composing = false; showPending(); });
+  // The bar itself takes the focus only in place of an ask field that went (render).
+  bar.addEventListener("blur", () => bar.removeAttribute("tabindex"));
   askInput.addEventListener("input", () => {
     askError.hidden = true;
     fitAsk();
@@ -822,11 +832,6 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
     askError.hidden = true;
     fitAsk();
   }
-  /** The bar shows no ask field any more: what was typed goes with it. */
-  function dropAsk() {
-    asking = undefined;
-    clearAsk();
-  }
   /** Docked, the bar scrolls sideways: while written in, the whole field stays in sight as it grows. */
   function showAsk() {
     if (bar.dataset.side !== "docked" || document.activeElement !== askInput) return;
@@ -846,6 +851,7 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
   async function sendAsk() {
     const text = askInput.value.trim();
     if (!text || !asking || askInput.readOnly) return;
+    const about = addressTarget;
     askInput.readOnly = true;
     ask.classList.add("is-sending");
     let problem: string | undefined;
@@ -863,9 +869,10 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
       clearAsk();
       return;
     }
+    // The error is about the element it was sent for, and leaves the focus where the user has it.
+    if (addressTarget !== about) return;
     askError.textContent = problem;
     askError.hidden = false;
-    askInput.focus();
   }
 
   // A select (with its label before it when `caption`) and a checkbox with
@@ -964,20 +971,29 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
     let opening: (() => void) | undefined;
     // Own source changes retain the field, but a new target/session/field
     // must close the old input before its callbacks can move to a new model.
-    addressTarget = targetIdentity(model);
+    const target = targetIdentity(model);
+    const moved = target !== addressTarget;
+    addressTarget = target;
     const kept = openAddress && model.controls.find((control): control is AddressControl =>
       control.kind === "address" && openAddress?.target === addressTarget && fieldMeaning(control) === openAddress.meaning);
     const keptFields = openFields && openFields.target === addressTarget
       ? model.controls.find((control): control is FieldsControl => control.kind === "fields" && control.label === openFields?.label) : undefined;
     if (kept && openAddress) openAddress.control = kept;
     else if (!keptFields) closePopover(false);
-    if (!model.controls.some((control) => control.kind === "prompt")) dropAsk();
+    if (moved) askError.hidden = true;
+    // With the agent gone, what was typed waits for it as long as this element stays selected.
+    if (!model.controls.some((control) => control.kind === "prompt")) {
+      asking = undefined;
+      if (moved) clearAsk();
+    }
     onFormat = model.onFormat;
     onMove = model.onMove;
     // A slot chip being renamed keeps its caret as it moves into the new label.
     const chipCaret = model.chip && keepCaret(model.chip.element);
-    // So does the ask field.
-    const askCaret = document.activeElement === askInput && asking ? [askInput.selectionStart, askInput.selectionEnd] as const : undefined;
+    // So does the ask field. While it is gone the bar itself holds its focus: on a button the next
+    // Space would press it, and on the page Backspace would remove the selected element.
+    const askFocused = document.activeElement === askInput || document.activeElement === bar;
+    const askCaret = askFocused ? [askInput.selectionStart, askInput.selectionEnd] as const : undefined;
     // The label (chip and name) above the panel of controls.
     const label = node("div", "edit-bar__label");
     const panel = node("div", "edit-bar__controls");
@@ -1030,7 +1046,7 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
     // Controls fall into groups (name, style, content, arrange) with a thin
     // rule between neighbours, so the bar reads as a few clusters, not a row.
     let group = "name";
-    let target: HTMLElement = panel;
+    let into: HTMLElement = panel;
     // The grip leads the first group (not a group of its own), so a narrow bar wraps beside it, never under it alone.
     let lead = label.hidden ? chip : undefined;
     const groupOf = (control: EditBarControl) =>
@@ -1043,12 +1059,12 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
       if (next !== group) {
         // Each group wraps as one unit; its rule leads it, so a wrapped
         // group starts its line with the rule and none is left orphaned.
-        target = node("span", "edit-bar__group");
+        into = node("span", "edit-bar__group");
         const rule = node("span", "edit-bar__rule");
         rule.setAttribute("aria-hidden", "true");
-        target.append(rule);
-        if (lead) { target.append(lead); lead = undefined; }
-        panel.append(target);
+        into.append(rule);
+        if (lead) { into.append(lead); lead = undefined; }
+        panel.append(into);
         group = next;
       }
       if (control.kind === "button") {
@@ -1068,7 +1084,7 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
         if (control.pressed !== undefined) item.setAttribute("aria-pressed", String(control.pressed));
         item.disabled = Boolean(control.disabled);
         if (control.waiting) item.setAttribute("aria-disabled", "true");
-        target.append(item);
+        into.append(item);
       } else if (control.kind === "menu") {
         const item = button(control.label, () => {
           if (popoverButton === item) { closePopover(true); return; }
@@ -1085,7 +1101,7 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
         item.setAttribute("aria-haspopup", "menu");
         item.setAttribute("aria-expanded", "false");
         if (control.title) item.title = control.title;
-        target.append(item);
+        into.append(item);
       } else if (control.kind === "address") {
         const item = addressButton(control);
         if (kept === control && openAddress) {
@@ -1095,9 +1111,9 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
         } else if (control.open && !kept) {
           opening = () => openAddressField(item, control);
         }
-        target.append(item);
+        into.append(item);
       } else if (control.kind === "prompt") {
-        target.append(drawAsk(control));
+        into.append(drawAsk(control));
       } else if (control.kind === "fields") {
         const item = button(control.label, () => {
           if (popoverButton === item) { closePopover(true); return; }
@@ -1107,11 +1123,11 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
         item.setAttribute("aria-expanded", "false");
         if (control.title) item.title = control.title;
         if (control === keptFields) refillFields(item, control);
-        target.append(item);
+        into.append(item);
       } else if (control.kind === "checkbox") {
-        target.append(checkboxField(control));
+        into.append(checkboxField(control));
       } else {
-        target.append(selectField(control));
+        into.append(selectField(control));
       }
     }
     // A selection with no controls shows its label alone.
@@ -1120,6 +1136,9 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
     if (askCaret && asking) {
       askInput.focus({ preventScroll: true });
       askInput.setSelectionRange(...askCaret);
+    } else if (askCaret) {
+      bar.tabIndex = -1;
+      bar.focus({ preventScroll: true });
     }
     if ((kept || keptFields) && popoverButton) placePopover(popoverButton);
     return opening;
@@ -1130,7 +1149,7 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
   let chipFocus: { standIn?: HTMLElement } | undefined;
   function show(model: EditBarModel, at: SelectionRect) {
     void loadSuggestionRows();
-    if (held !== undefined) {
+    if (held !== undefined || composing) {
       pending = { model, at };
       return;
     }
@@ -1160,7 +1179,8 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
     }
     // No chip in this render (the part between selections): wait for the next one.
     if (toChip) chipFocus = {};
-    if (focused < 0) return;
+    // The ask field's focus is already placed (render).
+    if (focused < 0 || active === askInput) return;
     // The same control again when it is still there and enabled, else its neighbour.
     const items = focusable();
     (items.find((item) => controlLabel(item) === label) ?? items[Math.min(focused, items.length - 1)])?.focus();
@@ -1187,8 +1207,10 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
       const active = document.activeElement;
       chipFocus = active && bar.contains(active) && (active.classList.contains("slot-chip") || active === chipFocus?.standIn) ? {} : undefined;
       pending = undefined;
+      composing = false;
       closePopover(false);
-      dropAsk();
+      asking = undefined;
+      clearAsk();
       rect = undefined;
       shownKey = "";
       clearTimeout(roomTimer);
