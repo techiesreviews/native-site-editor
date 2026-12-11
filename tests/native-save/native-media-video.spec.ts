@@ -460,7 +460,10 @@ test("Add → Media places a pasted YouTube address with its still and play butt
   await expect(page.locator("#explorer")).toBeHidden();
   // Placed again from the picker: no service call.
   const before = calls.length;
-  await frame(page).locator("#scene p").click();
+  // The video's bar lies over the middle of the paragraph above it: press the paragraph's far end.
+  const words = frame(page).locator("#scene p");
+  const width = await words.evaluate(element => element.clientWidth);
+  await words.click({ position: { x: width - 8, y: 8 } });
   await replaceNewMedia(page);
   await picker.getByRole("button", { name: "Choose YouTube video Stub film", exact: true }).click();
   await expect(picker.locator(".media-library__chosen-name")).toHaveText("Stub film · YouTube");
