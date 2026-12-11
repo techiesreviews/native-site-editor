@@ -192,7 +192,7 @@ test("a selected link takes an address as typed with page suggestions, and the b
   expect(await bar(page).locator("button, select").evaluateAll(controls => controls.map(control => ({
     name: control.getAttribute("aria-label") ?? control.textContent?.trim(), disabled: (control as HTMLButtonElement | HTMLSelectElement).disabled,
   })))).toEqual([
-    { name: "Heading", disabled: false }, { name: "Heading level", disabled: false }, { name: "Text size", disabled: false },
+    { name: "Heading", disabled: false }, { name: "Connect agent", disabled: false }, { name: "Heading level", disabled: false }, { name: "Text size", disabled: false },
     { name: "Bold", disabled: false }, { name: "Italic", disabled: false }, { name: "Remove", disabled: false },
   ]);
   await expect(bar(page).getByRole("button", { name: "Make component", exact: true })).toHaveCount(0);
