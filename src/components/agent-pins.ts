@@ -47,7 +47,7 @@ import "./agent-pins.css";
 // listed in the tray too, which counts the questions it holds. Done and
 // answered requests turn grey, pin and card, so they recede.
 //
-// A pin stands where Ask agent's note stood: above its element's top-left
+// A pin stands above its element's top-left
 // corner, its small bottom-left corner pointing at the element (hanging
 // under the element's top edge when the frame has no room above it), and
 // the pins of one element line up left to right. A new pin pops in, and
@@ -783,7 +783,7 @@ export function createAgentPins(pane: HTMLElement, frame: HTMLElement, handlers:
     },
     /**
      * The pins on the element at `rect` (the selection): how far from its
-     * anchor the next one goes (0: none there), and the number it will have.
+     * anchor they reach (0: none there).
      */
     row(rect: SelectionRect) {
       let offset = 0;
@@ -791,7 +791,7 @@ export function createAgentPins(pane: HTMLElement, frame: HTMLElement, handlers:
         const live = rects.get(id);
         if (live && !pin.hidden && sameRect(live, rect)) offset += restingWidth(pin) + STACK_GAP;
       }
-      return { offset, next: requests.length + 1 };
+      return { offset };
     },
     /**
      * Show a request (from the project selector's list of what agents wait

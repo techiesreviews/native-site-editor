@@ -87,6 +87,7 @@ export interface PageBuilderHostPorts {
   readonly versions: ReturnType<typeof createVersionView>;
   readonly linkedStyles: ReturnType<typeof createLinkedStylesController>;
   readonly agentController: ReturnType<typeof createAgentController>;
+  connectAgent: () => Promise<void>;
 }
 
 export function createPageBuilderHost(ports: PageBuilderHostPorts) {
@@ -562,6 +563,7 @@ export function createPageBuilderHost(ports: PageBuilderHostPorts) {
     // cards is declared later in this module: read it at call time.
     cardControls: (selection, source) => cards.controls(selection, source),
     get agentController() { return ports.agentController; },
+    connectAgent: () => void ports.connectAgent().catch(errorMessage),
     refuse,
     locateNativeElementRange,
     elementPathAt,

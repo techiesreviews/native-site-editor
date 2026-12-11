@@ -1,5 +1,5 @@
 /* Contextual edit bar over the native preview, anchored to the selection.
-   A pressed toggle (Bold, Italic, an open address, Ask agent) is solid
+   A pressed toggle (Bold, Italic, an open address) is solid
    (--pressed); the current item or chosen option in its menus is the
    tint every list uses (--current). */
 /* The bar is two stacked pieces: the selection's label (its name, and the
@@ -439,7 +439,7 @@
   color: var(--warning-fg);
   font-weight: 600;
 }
-.edit-bar__warning::before {
+:is(.edit-bar__warning, .edit-bar__ask-error)::before {
   content: "";
   display: inline-block;
   width: 1em;
@@ -485,137 +485,99 @@
 .edit-bar__popover.is-uploading {
   cursor: progress;
 }
-/* Ask agent: the star button, and the note it opens over the selected
-   element's top-left corner, where the request's pin will stand (under
-   the element's top edge when the frame has no room above, `.is-below`).
-   The note is in the action colour, its small bottom-left corner the tail
-   pointing at the element; it grows with its text, from one line and
-   about 180 px up to six lines and 320 px. It comes in rising 2 px, and
-   once sent shrinks into its spot as the pin pops in. */
-.edit-bar__ask[aria-expanded="true"] {
-  background: var(--pressed);
-  color: var(--on-pressed);
-}
-.edit-bar__note {
-  position: absolute;
-  z-index: 31;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+/* The ask field, first in the bar: one short line at rest. Pressed, it widens,
+   and grows with what is typed up to 48 characters and five lines. The
+   wrapper wears the field's look, so its star and padding are part of it. */
+.edit-bar__ask {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: start;
+  align-items: start;
+  column-gap: 6px;
   box-sizing: border-box;
-  border-radius: 8px 8px 8px 2px;
-  padding: 3.5px 8px 4.5px;
-  background: var(--primary);
-  color: var(--on-primary);
-  font: var(--type-small)/14px var(--font-mono);
-  box-shadow: var(--shadow-small);
-  transform-origin: left bottom;
-  animation: edit-bar-note-in 140ms ease-out;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: var(--size-compact);
+  align-content: center;
+  border-radius: var(--radius);
+  padding: 5px 8px;
+  background: var(--surface-input);
+  color: var(--muted);
+  cursor: text;
 }
-.edit-bar__note.is-below {
-  border-radius: 2px 8px 8px 8px;
-  transform-origin: left top;
+.edit-bar__ask > .edit-bar__icon {
+  block-size: 18px;
 }
-.edit-bar__note[hidden] {
-  display: none;
+.edit-bar__ask:focus-within {
+  color: var(--text);
+  outline: var(--focus-ring);
+  outline-offset: -2px;
 }
-/* Focused: a soft halo in its own colour (it waits unfocused with words in it). */
-.edit-bar__note:focus-within {
-  box-shadow:
-    0 0 0 3px color-mix(in oklch, var(--primary) 28%, transparent),
-    var(--shadow-small);
-}
-.edit-bar__note-line {
-  display: flex;
-  align-items: flex-start;
-}
-.edit-bar__note-number {
-  flex: none;
-  white-space: pre;
-  font-weight: 700;
-}
-.edit-bar__note-number:not(:empty)::after {
-  content: " ";
-}
-.edit-bar__note-input {
+.edit-bar__ask-input {
   display: block;
-  width: 240px;
-  min-width: 0;
-  max-width: 100%;
-  max-height: 84px;
+  box-sizing: border-box;
+  field-sizing: content;
+  min-inline-size: 14ch;
+  max-inline-size: min(48ch, 100%);
+  max-block-size: 5lh;
   margin: 0;
   border: 0;
   padding: 0;
-  background: transparent;
-  color: inherit;
-  caret-color: currentColor;
+  background: none;
+  color: var(--text);
   font: inherit;
+  line-height: 18px;
   resize: none;
   overflow-y: auto;
+  /* The wrapper shows the focus. */
+  outline-color: transparent;
 }
-@supports (field-sizing: content) {
-  .edit-bar__note-input {
-    field-sizing: content;
-    width: auto;
-    min-width: 150px;
-    max-width: min(290px, 100%);
+.edit-bar__ask-input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.edit-bar__ask-input:is(:focus, :not(:placeholder-shown)) {
+  min-inline-size: 28ch;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .edit-bar__ask-input {
+    transition: min-inline-size var(--dur-menu) var(--ease-out);
   }
 }
-.edit-bar__note-input::placeholder {
-  color: inherit;
-  opacity: 0.65;
-}
-.edit-bar__note-input:focus,
-.edit-bar__note-input:focus-visible {
-  outline: none;
-}
-.edit-bar__note-error {
-  max-width: 290px;
-  margin: 0;
-  font-size: var(--type-small);
-  font-weight: 600;
-  line-height: 14px;
-}
-.edit-bar__note-error::before {
-  content: "";
-  display: inline-block;
-  width: 1em;
-  height: 1em;
-  margin-right: 0.3em;
-  vertical-align: -0.15em;
-  background: currentColor;
-  mask: var(--icon-warning) center / contain no-repeat;
-}
-.edit-bar__note-error[hidden] {
-  display: none;
-}
-.edit-bar__note.is-sending {
+.edit-bar__ask.is-sending {
   cursor: progress;
 }
-.edit-bar__note.is-sending .edit-bar__note-input {
+.edit-bar__ask.is-sending .edit-bar__ask-input {
   opacity: 0.6;
 }
-.edit-bar__note.is-sent {
-  pointer-events: none;
-  animation: edit-bar-note-sent 180ms ease-in forwards;
+.edit-bar__ask-error {
+  grid-column: 1 / -1;
+  max-inline-size: 48ch;
+  margin: 0;
+  color: var(--warning-fg);
+  font-size: var(--type-small);
+  font-weight: 600;
 }
-@keyframes edit-bar-note-in {
-  from {
-    opacity: 0;
-    transform: translateY(2px);
+.edit-bar__ask-error[hidden] {
+  display: none;
+}
+/* Connect agent, in the ask field's place until an agent is connected: the
+   bar's one call to action, its own colour turned far darker (lighter in the
+   dark theme). */
+.edit-bar__connect,
+.edit-bar__connect:hover {
+  padding-inline: 10px;
+  background: light-dark(color-mix(in oklch, var(--panel-surface), black 80%), color-mix(in oklch, var(--panel-surface), white 82%));
+  color: var(--panel-surface);
+  font-weight: 600;
+}
+@media (hover: hover) and (pointer: fine) {
+  .edit-bar__connect:hover {
+    background: light-dark(color-mix(in oklch, var(--panel-surface), black 68%), color-mix(in oklch, var(--panel-surface), white 94%));
   }
 }
-@keyframes edit-bar-note-sent {
-  to {
-    opacity: 0;
-    transform: scale(0.3);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .edit-bar__note,
-  .edit-bar__note.is-sent {
-    animation: none;
-  }
+.edit-bar__connect:active {
+  background: light-dark(color-mix(in oklch, var(--panel-surface), black 88%), color-mix(in oklch, var(--panel-surface), white 70%));
 }
 
 /* The whole name is one stable edit target; the icon overlays it, with no gutter. */
@@ -794,6 +756,10 @@
   flex-wrap: nowrap;
   max-inline-size: none;
 }
+.edit-bar[data-side="docked"] .edit-bar__ask {
+  min-block-size: 36px;
+  margin-block: 4px;
+}
 /* Raised onto the keyboard, which covers the home indicator: no room kept for it. */
 .edit-bar[data-side="docked"][data-lifted] {
   padding-block-end: 0;
@@ -801,11 +767,10 @@
 /* Phones: the bar's fields at 16 px, so iOS opens the keyboard without
    zooming the page (a zoom would also read as a pinch, edit-bar.ts). */
 @media (max-width: 650px) {
-  :is(.edit-bar, .edit-bar__popover, .edit-bar__note) :is(input:not([type="checkbox"], [type="file"]), select, textarea) {
+  :is(.edit-bar, .edit-bar__popover) :is(input:not([type="checkbox"], [type="file"]), select, textarea) {
     font-size: 16px;
   }
-  .edit-bar__note-input {
-    line-height: 20px;
-    max-block-size: 120px;
+  .edit-bar__ask-input {
+    min-inline-size: 18ch;
   }
 }

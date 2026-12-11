@@ -93,7 +93,14 @@ The list in the media manager of descriptions and subtitles an agent wrote, each
 A whole page section or section component that can be inserted, moved, duplicated, or removed as one unit.
 
 **Edit bar**:
-The contextual editing controls anchored to the selected element in the preview.
+The contextual editing controls anchored to the selected element in the preview. The label on top names the selection and is its drag handle. Under it the ask field comes first, then the element's own buttons.
+
+**Ask field**:
+The field at the start of the edit bar for an agent request about the selected element. Small at rest; it grows when pressed and with what is typed, up to a set width and a few lines, and shrinks back when left empty. Sending empties it, and the element's pin shows the agent working. With no agent connected, the Connect agent button stands in its place. Guests in a synced session see neither.
+_Avoid_: AI input, prompt box, Ask agent note
+
+**Connect agent button**:
+The edit bar's first button while no agent is connected: the primary call to action, in a lighter or darker shade of the bar's own colour, that starts connecting an agent.
 
 **Edit component mode**:
 Editing a component in place on a page: one of its instances is framed where it stands, and its template is edited for every page that uses it. The slot chip changes which parts are slots, the component is renamed from the bar, a nested component opens in place behind a breadcrumb, and Done leaves. It ends when its template is no longer the file open, or its page is no longer the one shown.
