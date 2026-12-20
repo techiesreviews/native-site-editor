@@ -58,13 +58,9 @@ Feature list: no change (agent-side only).
 
 Also in this change: two shaky tests that stopped landings. `tests/preview-room-converge.test.ts` keeps delivering until the visitor is answered, and the two reload tests in `tests/native-preview/native-preview.spec.ts` wait for the stored draft before they reload.
 
-### Follow-ups
+### Follow-ups (done 2026-12-20)
 
-- Validation gaps (gap): R1-6 still open: no test sets `AGENT_WATCH: "off"` and checks that a turned-away `wait_for_requests` answers at once. `tests/agent-long-job.test.ts:259` and `tests/agent-controls.test.ts:134` cover the paused answer, but not that no hold happens. They don't measure the time, and the first is a task job.
-- Validation gaps (gap): R1-5 still open: nothing tests the abort path of `held` (`worker/mcp.ts:135`).
-- Validation gaps (gap): R1-4 still open: no test calls `wait_for_requests` twice in a row with `waitSeconds: 99` on one Worker. `tests/agent-long-job.test.ts:171` only makes one such call, so it does not show that the cached schema refuses the second one.
-- Validation gaps (gap): R1-3 still open: no test covers a `tools/call` for a name that is no tool, which still registers all tools and gets the SDK's own refusal (`worker/mcp.ts:1197`). The change since the last review added no test for it.
-- Previous findings (P3): R1-2 still open: `worker/mcp.ts:904` and `:909` still tell the agent "Wait about a minute" and "Wait about 30 seconds". The agent has by then already waited the time it asked for (25 s by default), so the hint now asks for a second pause on top of the hold. This is wording only, and a longer pause does not break the…
-- Validation gaps (gap): The elapsed-time counting added in this round is not tested. `tests/agent-watch.test.ts:541` and `:549` only check that the hold is at least 990 ms. Nothing shows that the refusal's own time is subtracted, so the old "full wait after the refusal" behaviour would still pass. Test to add: in the same test, make the relay's refusal take about 300 ms, then call with `waitSeconds: 1` and assert the whole call takes between 990 and about 1,250 ms.
-- Validation gaps (gap): R1-3 to R1-6 above are the same open gaps. The concrete tests are: R1-3: a `tools/call` for an unknown name, in `tests/agent-tool-table.test.ts`. R1-4: two `waitSeconds: 99` calls on one Worker, both refused by the schema. R1-5: abort the request signal about 100 ms into a turned-away wait of 25 s, then assert it returns within 1 s. R1-6: a turned-away wait with `AGENT_WATCH: "off"` returns in under 900 ms, as `tests/agent-watch.test.ts:556` does for `waitSeconds: 0`.
-
+- The pause hint now asks only for what is left of the minute or the 30 seconds after the wait was held, so the agent doesn't wait twice. `tests/agent-watch.test.ts` checks the hints after a wait of 1 second and of 0 seconds.
+- `tests/agent-long-job.test.ts`, "a wait turned away lasts as long as it was asked to…": a 25-second wait is held for 25 seconds, ends at once when its client leaves, isn't held while `AGENT_WATCH` is off, and counts the time the relay took to turn it away.
+- The same file: a `waitSeconds` the tool refuses is refused twice in a row on one Worker, and a tool name that doesn't exist gets the SDK's own refusal.
+- Feature list: no change (agent-side only).
