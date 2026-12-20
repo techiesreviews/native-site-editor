@@ -168,9 +168,15 @@ test("a cancelled job says so, an unknown task is refused, and arguments the too
       const refused = await h.modern(method, { taskId: "task-of-another-server" }, true);
       assert.equal(refused.error?.code, -32602, method);
     }
-    const invalid = await h.modern("tools/call", { name: "wait_for_requests", arguments: { waitSeconds: 99 } }, true);
-    assert.equal(invalid.result?.resultType, "complete");
-    assert.equal(invalid.result?.isError, true);
+    // Twice on one Worker: the checked arguments are kept between requests, and refuse the same way again.
+    for (const time of ["first", "second"]) {
+      const invalid = await h.modern("tools/call", { name: "wait_for_requests", arguments: { waitSeconds: 99 } }, true);
+      assert.equal(invalid.result?.resultType, "complete", time);
+      assert.equal(invalid.result?.isError, true, time);
+    }
+    const unknown = await h.modern("tools/call", { name: "no_such_tool", arguments: {} }, true);
+    assert.equal(unknown.error?.code, -32602);
+    assert.match(unknown.error.message, /no_such_tool/);
     assert.equal(h.commands.length, 0);
   } finally { await h.worker.dispose(); }
 });
@@ -189,6 +195,45 @@ test("a client without the tasks extension keeps the 25-second wait", async () =
     const empty = payload((await h.modern("tools/call", { name: "wait_for_requests", arguments: {} }, false)).result);
     assert.deepEqual(empty.requests, []);
     assert.match(empty.hint, /Call wait_for_requests again now/);
+  } finally { await h.worker.dispose(); }
+});
+
+test("a wait turned away lasts as long as it was asked to, ends when its client leaves, and answers at once while waiting is paused (ticket am-57)", async () => {
+  const h = await connected({ editor: false });
+  const wait = (waitSeconds: number) => h.modern("tools/call", { name: "wait_for_requests", arguments: { waitSeconds } }, false);
+  try {
+    h.clock.install();
+    h.counters.reset();
+    assert.match(payload((await wait(25)).result).hint, /Wait about 35 seconds, then call wait_for_requests again\./);
+    assert.equal(h.counters.waitedMs, 25_000);
+
+    // The client leaves 5 s in: nothing is held for it after that.
+    const client = new AbortController();
+    h.counters.reset();
+    setTimeout(() => client.abort(), 5_000);
+    const left = await h.dispatchFetch(origin + "/mcp", modernRequest(h.token, "tools/call", { name: "wait_for_requests", arguments: {} }, false, 2, client.signal));
+    await left.text();
+    assert.equal(h.counters.waitedMs, 5_000);
+
+    // Waiting is paused by the site owner: nothing to hold, and the hint asks for the whole pause.
+    h.env.AGENT_WATCH = "off";
+    h.counters.reset();
+    assert.match(payload((await wait(25)).result).hint, /Wait about 60 seconds, then call wait_for_requests again\./);
+    assert.equal(h.counters.waitedMs, 0);
+    h.env.AGENT_WATCH = "on";
+
+    // A relay that takes 300 ms to turn the wait away: that time counts.
+    const get = h.namespace.get;
+    h.namespace.get = (...id: Parameters<typeof get>) => {
+      const stub = get(...id);
+      return { ...stub, fetch: async (...args: Parameters<typeof stub.fetch>) => {
+        if (args[0] instanceof Request && args[0].url.endsWith("/relay/dispatch")) await new Promise(resolve => setTimeout(resolve, 300));
+        return stub.fetch(...args);
+      } };
+    };
+    h.counters.reset();
+    await wait(1);
+    assert.equal(h.counters.waitedMs, 1_000);
   } finally { await h.worker.dispose(); }
 });
 

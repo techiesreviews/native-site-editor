@@ -541,7 +541,7 @@ test("wait_for_requests hints drive the watchdog: too many waits wait 30 s, a lo
     const { result: over, took: overTook } = await timed(1);
     assert.ok(overTook >= 990, `held ${overTook} ms`);
     assert.deepEqual(over.requests, []);
-    assert.match(over.hint, /at most 3 at a time\)\. Wait about 30 seconds, then call wait_for_requests again\./);
+    assert.match(over.hint, /at most 3 at a time\)\. Wait about 29 seconds, then call wait_for_requests again\./, "the second it was held counts");
     // The tab goes: each held wait is lost, and the watchdog waits a little before the next.
     await h.close(name, editor);
     for (const pending of held) assert.match(payload(await pending).hint, /Wait about 10 seconds, then call wait_for_requests again\./);
@@ -549,10 +549,11 @@ test("wait_for_requests hints drive the watchdog: too many waits wait 30 s, a lo
     const { result: closed, took: closedTook } = await timed(1);
     assert.ok(closedTook >= 990, `held ${closedTook} ms`);
     assert.match(closed.hint, /The editor isn't open/);
-    assert.match(closed.hint, /Wait about a minute, then call wait_for_requests again\./);
+    assert.match(closed.hint, /Wait about 59 seconds, then call wait_for_requests again\./);
     // Asked not to wait, it answers at once.
     const { result: quick, took: quickTook } = await timed(0);
     assert.match(quick.hint, /The editor isn't open/);
+    assert.match(quick.hint, /Wait about 60 seconds, then call wait_for_requests again\./);
     assert.ok(quickTook < 900, `took ${quickTook} ms`);
   } finally { await h.worker.dispose(); }
 });
