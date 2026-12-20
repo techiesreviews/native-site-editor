@@ -297,6 +297,65 @@ test("a tab on another version of the file joins the room's copy: its own words 
   anna.stop(); lex.stop();
 });
 
+test("Yjs that does not load while someone else is here is asked for once, and the tab keeps its own draft (am-59)", async () => {
+  const time = fakeTimers(), room = fakeRoom();
+  const anna = tab(room), lex = tab(room, `${base}<p>Lex's line.</p>\n`, { clock: time.clock, loadYjs: () => Promise.reject(new Error("chunk")) });
+  await until(() => lex.yjsLoads > 0, "Lex's page asking for Yjs");
+  await quiet();
+  time.advance(LIVE_TEXT_CATCH_UP_MS * 4);
+  await quiet();
+  assert.equal(lex.yjsLoads, 1, "asked for once, not again and again");
+  assert.equal(lex.text, `${base}<p>Lex's line.</p>\n`, "his own draft");
+  lex.type(0, "!");
+  await quiet();
+  assert.equal(lex.text, `!${base}<p>Lex's line.</p>\n`, "he types on");
+  assert.equal(anna.text, base, "Anna's page as it was");
+  anna.stop(); lex.stop();
+});
+
+for (const [unread, port] of [
+  ["its history fails", { newest: async () => ({ sha: "2".repeat(40), text: `${base}<p>Closed Mondays.</p>\n` }), before: async function* () { throw new Error("rate limit"); } }],
+  ["neither its newest version nor its history can be read", { newest: () => Promise.reject(new Error("rate limit")), before: async function* () { throw new Error("rate limit"); } }],
+] as [string, { newest(): Promise<LiveVersion>; before(of: string): AsyncGenerator<LiveVersion> }][]) test(`a commit whose place on GitHub is unknown is not folded when ${unread}: the branch loads again, drafts and copies stay (am-59)`, async () => {
+  const github: LiveTextPorts["github"] = () => ({ sha, text: base, ...port });
+  const room = fakeRoom(), key = draftKey(scope, path);
+  const anna = tab(room, base, { github }), lex = tab(room, base, { github });
+  await until(() => anna.yjsLoads + lex.yjsLoads === 2, "the copy");
+  await quiet();
+  lex.type(base.length, "<p>Lex's line.</p>\n");
+  await until(() => anna.text.includes("Lex's line"), "Lex's line shared");
+  const before = JSON.stringify(liveState(lex.store, key).versions);
+  assert.equal(await liveFold(anna.store, key, { sha: "2".repeat(40), text: `${base}<p>Closed Mondays.</p>\n` }), false, "not taken: the branch loads again");
+  await quiet();
+  for (const each of [anna, lex]) {
+    assert.equal(each.text, `${base}<p>Lex's line.</p>\n`, "the draft as it was");
+    assert.equal(each.store.get(scope, path)?.baseSha, sha, "over the version it was over");
+  }
+  assert.equal(JSON.stringify(liveState(lex.store, key).versions), before, "Lex's copy as it was");
+  anna.stop(); lex.stop();
+});
+
+test("a fresh joiner on a newer commit whose GitHub history cannot be read keeps its own draft, apart from the room's older copy (am-59)", async () => {
+  const two = { sha: "2".repeat(40), text: `${base}<p>Closed Mondays.</p>\n` };
+  const room = fakeRoom(), key = draftKey(scope, path);
+  const anna = tab(room, base, { github: () => ({ sha, text: base, newest: async () => ({ sha, text: base }), before: async function* () { /* the file's first version */ } }) });
+  await quiet();
+  anna.type(base.length, "<p>Anna's line.</p>\n");
+  const lex = tab(room, `${two.text}<p>Lex's line.</p>\n`, { base: two.text, baseSha: two.sha,
+    github: () => ({ ...two, newest: async () => two, before: async function* () { throw new Error("rate limit"); } }) });
+  await until(() => lex.yjsLoads === 1, "Lex's page asking to join");
+  await quiet();
+  assert.equal(lex.text, `${two.text}<p>Lex's line.</p>\n`, "the newer commit's words and his own stay");
+  assert.equal(lex.store.get(scope, path)?.baseSha, two.sha, "over the newer commit");
+  lex.type(0, "!");
+  await quiet();
+  assert.equal(anna.text, `${base}<p>Anna's line.</p>\n`, "nothing of his is written over the older version");
+  // Either copy can be the room's (the two meet, one stays): it holds the one version it began with.
+  const [first, ...more] = liveState(anna.store, key).versions;
+  assert.deepEqual([first.from, more], ["", []], "the commit is not placed by guess");
+  anna.stop(); lex.stop();
+});
+
 test("commit 3 heard before commit 2: each enters the room's copy on top of the one before it, once, in GitHub's order (am-59)", async () => {
   // GitHub's history of the file: the base, then commit 2 adds a line, then commit 3 rewrites that line.
   const two = `${base}<p>Closed Mondays.</p>\n`, three = `${base}<p>Closed Sundays.</p>\n`;
