@@ -184,6 +184,10 @@ The numbered marker on the element of an agent request in the preview, showing w
 The place in the top bar, behind one icon, that collects what needs the user: site improvements (a picture without a description, a page without a title), agent questions and finished asks, and the setup checklist. A dot shows something waits; items go away by themselves once fixed. Built today: a picture without a description (with Decorative), a page without a title, a link with no name or with words that say nothing, a skipped heading level (with the one-press fix) and a video without subtitles (with No speech), on every page and in shared parts (a shared part's item says how many pages a fix changes). Fix with AI asks the connected agent for a suggestion that the user changes or accepts, one row at a time or all at once (Fix all with AI, Accept all); agent questions and the setup checklist join later (site quality map, slices 43 and 44).
 _Avoid_: notifications, to-do list, alerts
 
+**Helper**:
+A small program on the user's own computer, the npm package `@techiesreviews/editor-helper`, that starts their own coding agent for each pin, so pins are picked up while no chat is open. It waits for pins as "Pin helper", works on the Connect to MCP connection and stops when that ends, at most eight hours. The agents it starts get only the editor's tools, so what they change is an unsaved draft; only Claude Code can be held to that yet, so only it takes pins. (Ticket am-16; `helper/README.md`.)
+_Avoid_: daemon, agent (the Helper starts agents; it isn't one)
+
 **Synced session**:
 A live editing session Lex opens from a project with Share live: anyone with its link joins by typing a name, with no account, and edits the pages in it with him. It lasts while his tab is open and ends when he closes the tab or stops sharing. Guests' changes become his unsaved changes; only he saves, publishes and uses agents. Started with Share to edit in the project menu; guests edit the text of the page he shows, which their page follows (ticket am-30).
 _Avoid_: guest account, invite
