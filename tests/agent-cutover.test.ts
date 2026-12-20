@@ -171,7 +171,7 @@ test("matching legacy content never enables a fallback for any MCP tool family",
       context: await siteContext(), requests: [{ id: "req-legacy", state: "open", branch: "main", repoId: repo.id }] });
     for (const [name, args] of [
       ["get_site", {}], ["read_file", { path: "index.html" }], ["write_file", { path: "new.txt", content: "new" }],
-      ["adding_settings", {}], ["get_command_status", { requestId: "legacy" }], ["wait_for_requests", {}],
+      ["adding_settings", {}], ["get_command_status", { requestId: "legacy" }], ["wait_for_requests", { waitSeconds: 0 }],
       ["get_selection", { request: "req-legacy" }], ["reply_to_request", { request: "req-legacy", status: "done", message: "Done." }],
     ] as const) {
       h.counters.reset();
