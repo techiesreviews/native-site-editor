@@ -173,7 +173,7 @@ test("Publish right after a reload goes out when the room never answers: the wai
     const before = await head(lex.page, baseURL);
     // Keeps what the save sends: the browser doesn't show a gzipped body to the test.
     await lex.page.evaluate(() => {
-      const send = window.fetch;
+      const send = window.fetch.bind(window);
       window.fetch = async (input, init) => {
         if (String(input).includes("/api/publish?")) {
           const body = new Response(init!.body).body!.pipeThrough(new DecompressionStream("gzip"));
