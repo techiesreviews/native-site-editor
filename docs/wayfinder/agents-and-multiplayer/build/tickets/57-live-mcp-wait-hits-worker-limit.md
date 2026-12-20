@@ -33,14 +33,14 @@ To find: `/mcp` handler in the Worker, the `wait_for_requests` tool, the helper 
 
 ## Cause
 
-Every `/mcp` request builds a new MCP server, and each time `worker/mcp.ts` rebuilt the argument schemas of all 38 tools, also for one idle wait. In a profile of the Worker code in Node that was the largest share: about 43% of the CPU time, plus the garbage it left. One wait cost about 5.9 ms in a warm process and more in a new one. The free Workers plan allows 10 ms per request. Which plan the live Worker runs on was not checked.
+Most likely cause, not confirmed on Cloudflare. Every `/mcp` request builds a new MCP server, and each time `worker/mcp.ts` rebuilt the argument schemas of all 38 tools, also for one idle wait. In a profile of the Worker code in Node that was the largest share: about 43% of the CPU time, plus the garbage it left. One wait cost about 5.9 ms in a warm process and more in a new one. The free Workers plan allows 10 ms per request. Two things stay open. A warm wait was already under that limit, so the errors probably came from a new isolate's first request, which this change did not make faster. And which plan the live Worker runs on was not checked.
 
 The busy loop: with the tab closed, or three waits already held, `wait_for_requests` answered at once, and only a hint asked the agent to pause.
 
 ## What changed
 
 - The schemas are built once per isolate, on first use. A `tools/call` registers only the tool it names; the whole tool table is still checked on every request. Any other method, and a name that is no tool, gets all tools as before.
-- A wait that is turned away now answers after the time it asked for (25 seconds by default). `waitSeconds: 0` still answers at once, and so does a wait while agent waiting is switched off.
+- A wait that is turned away now answers once the time it asked for has passed, counted from the call (25 seconds by default). `waitSeconds: 0` still answers at once, and so does a wait while agent waiting is switched off.
 
 Measured the same way after the change: an idle wait 5.9 → 1.7 ms, `tools/list` 12 → 7.3 ms, a ping 3.1 → 0.9 ms. The first request of a new process did not get faster (74 and 89 ms, with the module start in it).
 
@@ -48,6 +48,6 @@ Feature list: no change (agent-side only).
 
 ## Done so far
 
-- Done when 1: met. See Cause.
+- Done when 1: open. Cause names the most likely one; the preview run and its Worker log must confirm it.
 - Done when 2: open. Run after this is on the preview; this ticket closes with that result.
 - Done when 3: met. `tests/agent-watch.test.ts`: a wait without a tab and a fourth wait last as long as asked.

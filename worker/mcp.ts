@@ -928,10 +928,11 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     },
     async ({ all, waitSeconds: wait }, call) => {
       const waitMs = (wait ?? 25) * 1000;
+      const from = Date.now();
       const once = await waitOnce(call, Boolean(all), waitMs);
       // A wait turned away at once (no editor tab, all waits taken) still lasts as long as it was asked to: an
       // agent that calls again without the pause the hint asks for would loop hundreds of times a minute (ticket am-57).
-      if (once.refused && waitMs && agentControls(env).watch) await held(waitMs, exchange.signal);
+      if (once.refused && waitMs && agentControls(env).watch) await held(Math.max(0, waitMs - (Date.now() - from)), exchange.signal);
       return once.result;
     },
   );
