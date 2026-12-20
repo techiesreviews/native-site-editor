@@ -1077,7 +1077,7 @@ its number unused.
 
 ### F-publish-01 Publish menu
 - Try: Open Publish in the top bar.
-- Good: The changes to publish by count, a side-by-side comparison of each, and Publish as one commit (L10).
+- Good: The changes to publish by count, a side-by-side comparison of each, and Publish as one commit (L10). While a save is on its way, the file choices and Discard are locked, and open again when it finishes.
 - Files: `src/components/publish-menu.ts`, `src/components/publish-menu.css`, `src/controllers/save-publish-controller.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-save.spec.ts`
