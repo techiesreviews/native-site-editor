@@ -1,7 +1,7 @@
 ---
 title: "The live editor's agent wait call sometimes fails with Cloudflare error 1102 (worker over its CPU or memory limit)"
 type: bug (AFK)
-status: open
+status: closed
 assignee:
 builder: claude
 blocked_by: []
@@ -33,7 +33,9 @@ To find: `/mcp` handler in the Worker, the `wait_for_requests` tool, the helper 
 
 ## Cause
 
-Most likely cause, not confirmed on Cloudflare. Every `/mcp` request builds a new MCP server, and each time `worker/mcp.ts` rebuilt the argument schemas of all 38 tools, also for one idle wait. In a profile of the Worker code in Node that was the largest share: about 43% of the CPU time, plus the garbage it left. One wait cost about 5.9 ms in a warm process and more in a new one. The free Workers plan allows 10 ms per request. Two things stay open. A warm wait was already under that limit, so the errors probably came from a new isolate's first request, which this change did not make faster. And which plan the live Worker runs on was not checked.
+The CPU limit. Cloudflare's own request log for 31 October shows the live Worker's failed calls as `exceededResources`, each stopped at 10.0 ms of CPU time. It shows no such failure after that day, up to 20 December.
+
+Where the time went: every `/mcp` request builds a new MCP server, and each time `worker/mcp.ts` rebuilt the argument schemas of all 38 tools, also for one idle wait. In a profile of the Worker code in Node that was the largest share: about 43% of the CPU time, plus the garbage it left. One wait cost about 5.9 ms in a warm process and more in a new one. The free Workers plan allows 10 ms per request. A warm wait on a development machine was under 10 ms, but on Cloudflare the typical preview request in the test hour took 13.1 ms.
 
 The busy loop: with the tab closed, or three waits already held, `wait_for_requests` answered at once, and only a hint asked the agent to pause.
 
@@ -46,15 +48,15 @@ Measured the same way after the change: an idle wait 5.9 → 1.7 ms, `tools/list
 
 Feature list: no change (agent-side only).
 
-## Done so far
+## Done (2026-12-20)
 
-- Done when 1: open. Cause names the most likely one; the preview run and its Worker log must confirm it.
-- Done when 2: open. Run after this is on the preview; this ticket closes with that result.
-- Done when 3: met. `tests/agent-watch.test.ts`: a wait without a tab and a fourth wait last as long as asked.
+- Done when 1: met — Cloudflare's request log names the CPU limit (10.0 ms, `exceededResources`, 31 October); see Cause.
+- Done when 2: met — 100 idle waits of one second on the preview (commit f0f9281, 2026-12-20): 100 answered, no 1102, no 503. Three waits of 25 seconds were answered too.
+  The same run before the change also had no errors, so it doesn't show the fix by itself. The CPU time does: the typical preview request went from 13.1 ms in the hour of the first run to 8.0 ms in the hour of the second.
+  Still slow: the slowest 1% took about 200 ms before and 240 ms after, most likely the first request of a new isolate. Cloudflare didn't stop them. The account's plan could not be read, so a stop on such a request stays possible.
+- Done when 3: met — `tests/agent-watch.test.ts`: a wait without a tab and a fourth wait last as long as asked.
 
 Also in this change: two shaky tests that stopped landings. `tests/preview-room-converge.test.ts` keeps delivering until the visitor is answered, and the two reload tests in `tests/native-preview/native-preview.spec.ts` wait for the stored draft before they reload.
-
-## Done (2026-12-20)
 
 ### Follow-ups
 
