@@ -131,6 +131,16 @@ const JOB_POLL_MS = 1_000;
 const TOOK_OVER_HINT = "This look ended an earlier look's wait at this job; requests that wait may have taken come back with all: true.";
 const JOB_ID_PREFIX = "wait:";
 
+/** Resolves after `ms`, or as soon as the caller leaves. */
+function held(ms: number, signal?: AbortSignal) {
+  return new Promise<void>(resolve => {
+    if (signal?.aborted) return resolve();
+    const end = () => { clearTimeout(timer); signal?.removeEventListener("abort", end); resolve(); };
+    const timer = setTimeout(end, ms);
+    signal?.addEventListener("abort", end, { once: true });
+  });
+}
+
 /** Whether a request's client declared the tasks extension (per request, in its `_meta`). */
 function declaresTasks(params: unknown) {
   const meta = params && typeof params === "object" ? (params as { _meta?: Record<string, unknown> })._meta : undefined;
@@ -175,12 +185,13 @@ export function toolRegistrations<Name extends string>() {
       if (pending.has(name)) throw new Error(`The MCP tool ${name} is registered twice.`);
       pending.set(name, register);
     },
-    inOrder(names: readonly Name[]) {
+    /** Registers every tool, or only the one a request calls. The table is checked whole either way. */
+    inOrder(names: readonly Name[], only?: Name) {
       const left = new Map(pending);
       for (const name of names) {
         const register = left.get(name);
         if (!register) throw new Error(`The MCP tool ${name} has no registration.`);
-        register();
+        if (only === undefined || name === only) register();
         left.delete(name);
       }
       if (left.size) throw new Error(`MCP tools outside the tool table: ${[...left.keys()].join(", ")}.`);
@@ -188,12 +199,18 @@ export function toolRegistrations<Name extends string>() {
   };
 }
 
-export function createSiteServer(connection: Connection, env: Env, origin = "https://editor.techies.tools", exchange: Exchange = {}) {
-  return siteServer(connection, env, origin, exchange).server;
+/**
+ * Each tool's input schema, built at its first use and kept: it depends on the tool's name alone. Building all of
+ * them for every request took most of an idle wait's CPU, near the Worker's limit (ticket am-57).
+ */
+const inputSchemas = new Map<McpToolName, z.ZodObject>();
+
+export function createSiteServer(connection: Connection, env: Env, origin = "https://editor.techies.tools", exchange: Exchange = {}, only?: McpToolName) {
+  return siteServer(connection, env, origin, exchange, only).server;
 }
 
-/** The site's MCP server, and its long-job wait (`jobs`), which answers outside the SDK. */
-function siteServer(connection: Connection, env: Env, origin: string, exchange: Exchange) {
+/** The site's MCP server, with all its tools or `only` the one called, and its long-job wait (`jobs`), which answers outside the SDK. */
+function siteServer(connection: Connection, env: Env, origin: string, exchange: Exchange, only?: McpToolName) {
   const { grant } = connection;
   const closed = editorClosedMessage(origin, connection.workspace);
   const server = new McpServer(
@@ -208,13 +225,17 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
   // labels each with its own, and resources and prompts read under the client's.
   const listed = connection.hub?.grants.find(item => item.id === connection.id);
   const client = agentName(listed?.client ?? grant.client);
-  function register<S extends z.ZodObject>(name: McpToolName, config: { description: string; inputSchema: S }, run: (args: z.output<S>, call: Calls) => ReturnType<ToolCallback<S>>) {
-    const inputSchema = config.inputSchema.extend({ [AGENT_ARGUMENT]: z.string().optional().describe(AGENT_ARGUMENT_HINT) });
+  function register<S extends z.ZodObject>(name: McpToolName, config: { description: string; inputSchema: () => S }, run: (args: z.output<S>, call: Calls) => ReturnType<ToolCallback<S>>) {
+    const schema = () => {
+      const kept = inputSchemas.get(name) ?? config.inputSchema().extend({ [AGENT_ARGUMENT]: z.string().optional().describe(AGENT_ARGUMENT_HINT) });
+      inputSchemas.set(name, kept);
+      return kept;
+    };
     const named = ((input: Record<string, unknown>) => {
       const { [AGENT_ARGUMENT]: given, ...args } = input;
       return run(args as z.output<S>, calls(agentName(given) || client));
-    }) as unknown as ToolCallback<typeof inputSchema>;
-    registrations.add(name, () => server.registerTool(name, { ...config, inputSchema, annotations: hints(name) }, named));
+    }) as unknown as ToolCallback<z.ZodObject>;
+    registrations.add(name, () => server.registerTool(name, { ...config, inputSchema: schema(), annotations: hints(name) }, named));
   }
 
   /** The relay helpers as one caller sends them: every command it dispatches carries its name. */
@@ -369,7 +390,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         "Start here. The site as the user's editor tab shows it: repository, branch, the open file and page, the element selected in the preview (get_selection gives all of it), how many requests the user asked in the editor wait for an agent (openRequests; wait_for_requests returns them), the site's name and address (.editor/config.json), pages as a tree by URL (file, and the title and description from each page's <head>), the not-found page (404.html), components (template, stylesheet, whether it is a section component that can go between page sections, its slots: the parts a page fills, and its variants; how components work is the Components chapter of the native-site://conventions resource), the stylesheets the pages link with the files they @import, and unsaved draft changes.",
-      inputSchema: z.object({}),
+      inputSchema: () => z.object({}),
     },
     async (_args, call) => call.read({ operation: "read", tool: "get_site", args: {} }),
   );
@@ -378,7 +399,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         "List repository file paths at the revision the editor shows, with the user's unsaved drafts applied (draft: A added, M modified, R renamed here).",
-      inputSchema: z.object({
+      inputSchema: () => z.object({
         folder: z.string().max(1024).optional().describe('Only files under this folder, such as "components".'),
       }),
     },
@@ -389,7 +410,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         "Read a repository text file as the editor has it: the user's unsaved draft when there is one, else GitHub at the revision the editor shows. Returns its content hash, which edit_file and write_file need.",
-      inputSchema: z.object({ path: z.string().min(1).max(1024) }),
+      inputSchema: () => z.object({ path: z.string().min(1).max(1024) }),
     },
     async ({ path }, call) => call.read({ operation: "read", tool: "read_file", args: { path } }),
   );
@@ -398,7 +419,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         "Read the whole site (or one folder) in one call, as the editor has it: every text file (pages, components, stylesheets, scripts, SVG, config) with the user's unsaved drafts applied, each with the content hash edit_file and write_file need; binary files (images, fonts) by path, blob SHA and size only. Use it instead of many read_file calls for audits and broad changes. Text past about 4 MB in all is listed in omitted; export those folders separately.",
-      inputSchema: z.object({
+      inputSchema: () => z.object({
         folder: z.string().max(1024).optional().describe('Only files under this folder, such as "components".'),
       }),
     },
@@ -409,7 +430,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         "Read a page (a full HTML document): its URL, file, title and description (from its <head>), source and content hash, and the outline of its <body>: the elements holding sections (containers) and each section with its id, tag, heading or text, and for a section component its slot text. Section ids are what add_section, move_section and remove_section take.",
-      inputSchema: z.object({
+      inputSchema: () => z.object({
         page: pageRef,
         source: z.boolean().optional().describe("Include the page's HTML source (default true)."),
       }),
@@ -421,7 +442,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         "Look up a change in the receiving browser: its receipt means applied; a cancellation tombstone means cancelled before commit; waiting means the user is editing that part, and it lands once they leave it (conflict if they changed it meanwhile). Otherwise the outcome is unknown; never replay automatically.",
-      inputSchema: z.object({ requestId: z.string().min(1).max(128) }),
+      inputSchema: () => z.object({ requestId: z.string().min(1).max(128) }),
     },
     async ({ requestId }, call) => {
       const outcome = await call.dispatch({ operation: "status", id: requestId, grantId: connection.id, generation: grant.generation });
@@ -439,7 +460,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         "Change any repository text file by exact text replacements, as an unsaved draft in the editor (Undo works). Each oldText must appear exactly once (or set all). Needs the hash from read_file or get_page: the edit lands while the words it replaces are unchanged, whatever else changed since that read (the user or other agents work beside you). When those words changed meanwhile it is refused with part, them as they are now (and the file's hash): send the edit again against part.text. With all, a hash the editor no longer keeps (after a reload) is refused: read the file again. Prefer the page and section tools for page structure and details.",
-      inputSchema: z.object({
+      inputSchema: () => z.object({
         path: z.string().min(1).max(1024),
         expectedHash: hash.describe("The file's hash as read_file or get_page returned it: the text your oldText was read in."),
         edits: z
@@ -465,7 +486,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         "Create a text file, or replace a whole file's text, as an unsaved draft in the editor. Replacing needs the file's hash from read_file; creating needs the path to be free (omit expectedHash). A new page is better made with create_page. Before writing or changing a component, read the Components chapter of the native-site://conventions resource and follow it.",
-      inputSchema: z.object({
+      inputSchema: () => z.object({
         path: z.string().min(1).max(1024),
         content: z.string().max(AGENT_TEXT_LIMIT),
         expectedHash: hash.nullable().optional().describe("The current hash when replacing a file; omit or null to create one."),
@@ -482,7 +503,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         "Rename or move a file or folder, as the editor's Files tab does. A page's URL is its path, so moving a page changes its URL: root links to it (href=\"/about/\") in every page, template and stylesheet are updated, and keepOldUrl adds \"/old/ /new/ 301\" to _redirects. Move a page's folder (about → company/about) to take its subpages and images along. A media file renames or moves its whole Image family and rewrites every mention; a same-folder rename keeps its folder and type, tidies the name, and refuses a taken name with the next numbered suggestion. For media, keepOldUrl defaults to Always keep. Unsaved until the user saves.",
-      inputSchema: z.object({
+      inputSchema: () => z.object({
         path: z.string().min(1).max(1024),
         to: z.string().min(1).max(1024).describe("The full new path, such as company/about (a folder page's folder) or company/about/index.html."),
         keepOldUrl: z.boolean().optional().describe("Keep the old address working: default yes for a saved page, Always keep for media."),
@@ -499,7 +520,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         "Delete a file or folder, as the editor's Files tab does. Media families go to Recently removed; used files are refused with their mentions, and Always keep families are never removed by agents. The deletion is an unsaved change the user can restore or save.",
-      inputSchema: z.object({ path: z.string().min(1).max(1024), requestId, waitSeconds }),
+      inputSchema: () => z.object({ path: z.string().min(1).max(1024), requestId, waitSeconds }),
     },
     async ({ path, requestId, waitSeconds }, call) => {
       return call.edit("delete_file", { path }, requestId, waitSeconds);
@@ -513,7 +534,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         "Create a page, as the Pages tab does: <parent folder>/<slug>/index.html at <parent URL><slug>/, a copy of the home page's document with the new <title> (and og:title), the description cleared, its own address in canonical and og:url (from the site's address in .editor/config.json; removed without one), and <main> emptied (header and footer stay). Add sections to it with add_section. Returns the new file and URL.",
-      inputSchema: z.object({
+      inputSchema: () => z.object({
         title: z.string().min(1).max(200),
         parent: z.string().max(1024).optional().describe('The URL of the page it goes under, a folder page such as "/work/" (default "/", the top of the site).'),
         slug: z
@@ -534,7 +555,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         "Set a page's title and/or description, as the Page block does: the <title> and <meta name=\"description\"> in the page's <head>, with og:title and og:description when the page has them. An empty string empties one.",
-      inputSchema: z.object({
+      inputSchema: () => z.object({
         page: pageRef,
         title: z.string().max(200).optional(),
         description: z.string().max(1000).optional(),
@@ -550,7 +571,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     "open_page",
     {
       description: "Show a page in the user's editor (preview and source), or open any file in the code editor.",
-      inputSchema: z.object({ page: pageRef, requestId, waitSeconds }),
+      inputSchema: () => z.object({ page: pageRef, requestId, waitSeconds }),
     },
     async ({ page: ref, requestId, waitSeconds }, call) => {
       return call.edit("open_page", { page: ref }, requestId, waitSeconds);
@@ -562,7 +583,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         "Measure elements as the user's editor preview renders them (the page is shown there first): each one's box, computed styles (colors, fonts, spacing, layout), the CSS rules that match it with their files, and its text's contrast ratio against the background behind it (with WCAG AA/AAA). Choose the element by its id from get_page (element), by a CSS selector (selector; matches inside components too), or give neither for the element the user selected in the preview. The preview is as wide as the user's editor pane (viewport in the result), not a phone or a full desktop window.",
-      inputSchema: z.object({
+      inputSchema: () => z.object({
         page: pageRef.optional().describe('The page: its URL ("/about/") or file. Default: the page the editor shows.'),
         element: z.string().max(300).optional().describe('An element id from get_page, such as "1.0.2".'),
         selector: z.string().max(500).optional().describe('A CSS selector, such as "main h2" or ".hero a".'),
@@ -581,7 +602,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         `A picture of a page as the user's editor tab draws it, to check your work: the top of the page (one screen), or one section from get_page's outline (section). width editor (the default) draws it as wide as the user's preview pane, as they see it; phone draws it ${PICTURE_PHONE_WIDTH} px wide. The page is shown in the editor first. The site's own pictures and fonts show; pictures and fonts from other sites, embedded frames and video frames are left out.`,
-      inputSchema: z.object({
+      inputSchema: () => z.object({
         page: pageRef.optional().describe('The page: its URL ("/about/") or file. Default: the page the editor shows.'),
         section: sectionId.optional(),
         width: z.enum(["editor", "phone"]).optional().describe(`editor: the user's preview pane (default); phone: ${PICTURE_PHONE_WIDTH} px.`),
@@ -595,7 +616,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         `Show the user where you work, before you change it: your name and colour on the page's section (an outline and chip in the preview and a dot on its Page Structure row; on a page they are not looking at, a dot on its row in Pages and files), and get_site tells other agents. It stays until you call working_here again (another page or section), call it with done, or ${WORKING_HERE_MS / 60_000} minutes pass. While a change of yours runs, you show where it lands.`,
-      inputSchema: z.object({
+      inputSchema: () => z.object({
         page: pageRef.optional(),
         section: sectionId.optional().describe('The section you work on, from get_page\'s outline, such as "1.2". Without it, the page as a whole.'),
         done: z.boolean().optional().describe("You finished: show nowhere."),
@@ -612,7 +633,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     "list_media",
     {
       description: "List media and recorded Online videos (title, service, address, still, uses, serviceBar) with kind, size, family (copies, originals, still, subtitles), uses (pages and other uses), description (by agent, or Decorative), collections, Always keep and Not checked yet; page with offset/limit and nextOffset. Follow the Media chapter of the native-site://conventions resource for the rules.",
-      inputSchema: z.object({ folder: z.string().max(1024).optional(), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(200).optional(), requestId, waitSeconds }),
+      inputSchema: () => z.object({ folder: z.string().max(1024).optional(), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(200).optional(), requestId, waitSeconds }),
     },
     async ({ folder, offset, limit, requestId, waitSeconds }, call) => {
       if (folder && touchesGithubConfig(folder)) return failure(GITHUB_CONFIG_REFUSED);
@@ -623,7 +644,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     "preview_media",
     {
       description: "Return a picture preview no wider or taller than 512 px, with its dimensions and original dimensions. Follow the Media chapter of the native-site://conventions resource for the rules.",
-      inputSchema: z.object({ path: z.string().min(1).max(1024), requestId, waitSeconds }),
+      inputSchema: () => z.object({ path: z.string().min(1).max(1024), requestId, waitSeconds }),
     },
     async ({ path, requestId, waitSeconds }, call) => {
       if (touchesGithubConfig(path)) return failure(GITHUB_CONFIG_REFUSED);
@@ -642,7 +663,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
         keep_media: "Add Always keep to files in Media. Agents never take it off. Already-kept files do nothing.",
         restore_media: "With no files, read Recently removed (main paths, dates, days left, family members and browser-only copies). With main paths, restore the newest entries and their whole families.",
       })[operation] + " Unsaved until the user saves. Follow the Media chapter of native-site://conventions.",
-      inputSchema: z.object({ files: operation === "restore_media" ? mediaFiles.optional() : mediaFiles,
+      inputSchema: () => z.object({ files: operation === "restore_media" ? mediaFiles.optional() : mediaFiles,
         ...(operation === "keep_media" ? { keep: z.boolean().optional() } : {}), requestId, waitSeconds }),
     }, async ({ files, keep, requestId, waitSeconds }, call) => {
       const args = { ...(files !== undefined ? { files } : {}), ...(typeof keep === "boolean" ? { keep } : {}) };
@@ -653,7 +674,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
   }
   register("replace_media", {
     description: "Replace a picture everywhere with another picture already in Media, prepared with the site's Adding settings. Its name stays; every mention gets a new version. Never choose its own family or outside media. Returns the new main path and notices. Unsaved until the user saves. Follow the Media chapter of native-site://conventions.",
-    inputSchema: z.object({ file: mediaPath, with: mediaPath, keepOldUrl: z.boolean().optional(), requestId, waitSeconds }),
+    inputSchema: () => z.object({ file: mediaPath, with: mediaPath, keepOldUrl: z.boolean().optional(), requestId, waitSeconds }),
   }, async ({ file, with: chosen, keepOldUrl, requestId, waitSeconds }, call) => {
     const args = { file, with: chosen, ...(keepOldUrl !== undefined ? { keepOldUrl } : {}) };
     const problem = agentMediaArgsProblem("replace_media", args) ?? writablePathProblem(file) ?? writablePathProblem(chosen);
@@ -663,7 +684,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
 
   register("frame_image", {
     description: "Read an image place's shape, focus and trim, including its component's shape, or change them. Original shows the whole picture even inside a shaped component; component restores the component's shape by removing the place's own. Trim makes a copy from the site's own picture for this place; focus goes to the middle unless the copy's proportions differ from the place's shape. Give focus to set another. Unsaved until the user saves. Follow the Media chapter of native-site://conventions.",
-    inputSchema: z.object({
+    inputSchema: () => z.object({
       path: mediaPath, element: mediaPath,
       shape: z.enum(["original", "square", "4:3", "16:9", "4:5", "component"]).optional(),
       focus: z.object({ x: z.number().min(0).max(100), y: z.number().min(0).max(100) }).optional(),
@@ -683,7 +704,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
 
   register("place_media", {
     description: "Place a picture into an existing image, or video, audio or a download where Add → Media would place it with element selected. Picture spots take silent Looping video; a spot showing one takes another video or a picture in its place, keeping the spot. YouTube/Vimeo addresses must already be recorded in Media; new addresses stay with the user. Unsaved until the user saves. Follow the Media chapter of native-site://conventions.",
-    inputSchema: z.object({ path: mediaPath, element: mediaPath, file: mediaPath, requestId, waitSeconds }),
+    inputSchema: () => z.object({ path: mediaPath, element: mediaPath, file: mediaPath, requestId, waitSeconds }),
   }, async ({ path, element, file, requestId, waitSeconds }, call) => {
     const args = { element, file };
     const problem = writablePathProblem(path) ?? (parseOnlineVideoAddress(file) ? undefined : isOutsideMediaAddress(file) ? OUTSIDE_MEDIA_REFUSED : writablePathProblem(file)) ?? agentMediaArgsProblem("place_media", args, path);
@@ -693,7 +714,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
   });
   register("improve_images", {
     description: "Improve images for one page or component template (row), or all rows when omitted. Makes lighter files, responsive copies and Looping videos, leaving outside pictures and old YouTube/Vimeo players for the user. Pictures the user left alone (on one page or everywhere) are skipped and listed as left-alone. Each row is one Undo step. Unsaved until the user saves. Follow the Media chapter of native-site://conventions.",
-    inputSchema: z.object({ row: mediaPath.optional(), requestId, waitSeconds }),
+    inputSchema: () => z.object({ row: mediaPath.optional(), requestId, waitSeconds }),
   }, async ({ row, requestId, waitSeconds }, call) => {
     const args = { row };
     const problem = agentMediaArgsProblem("improve_images", args) ?? (row ? writablePathProblem(row) : undefined);
@@ -702,7 +723,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
   });
   register("loop_video", {
     description: "Read or change Looping video for one placed video, using the edit bar's transaction. A picture spot always loops silently. Unsaved until the user saves. Follow the Media chapter of native-site://conventions.",
-    inputSchema: z.object({ path: mediaPath, element: mediaPath, looping: z.boolean().optional(), requestId, waitSeconds }),
+    inputSchema: () => z.object({ path: mediaPath, element: mediaPath, looping: z.boolean().optional(), requestId, waitSeconds }),
   }, async ({ path, element, looping, requestId, waitSeconds }, call) => {
     const args = { element, looping };
     const problem = writablePathProblem(path) ?? agentMediaArgsProblem("loop_video", args, path);
@@ -711,7 +732,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
   });
   register("video_still", {
     description: "Choose a video's still everywhere: exactly one of moment (seconds into the video, saved as WebP) or picture (a picture already in Media). Unsaved until the user saves. Follow the Media chapter of native-site://conventions.",
-    inputSchema: z.object({ file: mediaPath, moment: z.number().finite().nonnegative().optional(), picture: mediaPath.optional(), requestId, waitSeconds }),
+    inputSchema: () => z.object({ file: mediaPath, moment: z.number().finite().nonnegative().optional(), picture: mediaPath.optional(), requestId, waitSeconds }),
   }, async ({ file, moment, picture, requestId, waitSeconds }, call) => {
     const args = { file, moment, picture };
     const problem = agentMediaArgsProblem("video_still", args) ?? writablePathProblem(file) ?? (picture ? writablePathProblem(picture) : undefined);
@@ -720,7 +741,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
   });
   register("write_subtitles", {
     description: "Write WebVTT or SubRip text for a video or audio file already in Media. Adds subtitles everywhere in one unsaved change, marked by agent in To check. Never uploads or fetches. Unsaved until the user saves. Follow the Media chapter of native-site://conventions.",
-    inputSchema: z.object({ file: mediaPath, text: z.string().max(2 * 1024 * 1024), format: z.enum(["vtt", "srt"]).optional(), requestId, waitSeconds }),
+    inputSchema: () => z.object({ file: mediaPath, text: z.string().max(2 * 1024 * 1024), format: z.enum(["vtt", "srt"]).optional(), requestId, waitSeconds }),
   }, async ({ file, text: subtitles, format, requestId, waitSeconds }, call) => {
     const args = { file, text: subtitles, format };
     const problem = agentMediaArgsProblem("write_subtitles", args) ?? writablePathProblem(file);
@@ -729,7 +750,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
   });
   register("describe_media", {
     description: "Write a file description or a place's own words, or mark Decorative. Unsaved until the user saves. Follow the Media chapter of native-site://conventions.",
-    inputSchema: z.object({ file: mediaPath, text: z.string().max(2000).optional(), decorative: z.boolean().optional(), page: mediaPath.optional(), element: mediaPath.optional(), requestId, waitSeconds }),
+    inputSchema: () => z.object({ file: mediaPath, text: z.string().max(2000).optional(), decorative: z.boolean().optional(), page: mediaPath.optional(), element: mediaPath.optional(), requestId, waitSeconds }),
   }, async ({ file, text, decorative, page, element, requestId, waitSeconds }, call) => {
     const args = { file, text, decorative, page, element };
     const problem = (isOutsideMediaAddress(file) ? OUTSIDE_MEDIA_REFUSED : writablePathProblem(file)) ?? (page ? writablePathProblem(page) : undefined) ?? agentMediaArgsProblem("describe_media", args);
@@ -739,7 +760,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
   });
   register("change_collection", {
     description: "Create, add to, take out of, rename or delete a Media collection. Unsaved until the user saves. Follow the Media chapter of native-site://conventions.",
-    inputSchema: z.object({ action: z.enum(["new", "add", "take-out", "rename", "delete"]), name: mediaPath, to: mediaPath.optional(), files: z.array(mediaPath).max(200).optional(), requestId, waitSeconds }),
+    inputSchema: () => z.object({ action: z.enum(["new", "add", "take-out", "rename", "delete"]), name: mediaPath, to: mediaPath.optional(), files: z.array(mediaPath).max(200).optional(), requestId, waitSeconds }),
   }, async ({ action, name, to, files, requestId, waitSeconds }, call) => {
     const args = { action, name, to, files };
     const problem = agentMediaArgsProblem("change_collection", args) ?? files?.map(file => writablePathProblem(file)).find(Boolean);
@@ -749,7 +770,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
 
   register("adding_settings", {
     description: "Read or change the site's Adding settings for files the user adds later; never adds or re-prepares media. Unsaved until the user saves. Follow the Media chapter of native-site://conventions.",
-    inputSchema: z.object({ image: z.enum(MEDIA_ADDING_VALUES.image).optional(), video: z.enum(MEDIA_ADDING_VALUES.video).optional(), audio: z.enum(MEDIA_ADDING_VALUES.audio).optional(), keepOriginal: z.boolean().optional(), reset: z.boolean().optional(), requestId, waitSeconds }),
+    inputSchema: () => z.object({ image: z.enum(MEDIA_ADDING_VALUES.image).optional(), video: z.enum(MEDIA_ADDING_VALUES.video).optional(), audio: z.enum(MEDIA_ADDING_VALUES.audio).optional(), keepOriginal: z.boolean().optional(), reset: z.boolean().optional(), requestId, waitSeconds }),
   }, async ({ image, video, audio, keepOriginal, reset, requestId, waitSeconds }, call) => {
     const args = { image, video, audio, keepOriginal, reset };
     const problem = agentMediaArgsProblem("adding_settings", args);
@@ -764,7 +785,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         "Turn one container of one page into a new component (section, div, article, aside, figure, nav, header or footer, including the page's own header/footer): writes components/<tag>/<tag>.html and .css (and a card component's files, when it makes one), then replaces the element on that page only, as one undo step, unsaved. Other pages keep their copies. Refuses other elements, document elements (including main and body), head content, components, and anything inside a component instance. The editor adds the site's component loader (components/components.js, the script on every page, and the :not(:defined) rule) when the site lacks it. Needs the page hash from get_page (the element is found again when other parts of the page changed since); how slots are chosen: the Components chapter of the native-site://conventions resource.",
-      inputSchema: z.object({
+      inputSchema: () => z.object({
         page: pageRef,
         element: z.string().max(300).describe("An element id from get_page or get_selection."),
         tag: z.string().min(1).max(100).describe("The new component's tag."),
@@ -783,7 +804,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         "Add a section component to a page's <body> between its sections, as the page builder's + does: a new instance, which you can then change with edit_file (what it puts in the page: the Components chapter of the native-site://conventions resource). Without before/after it goes at the end. Needs the page hash from get_page; the sections named are found again when other parts of the page changed since. The editor adds the site's component loader (components/components.js, the script on every page, and the :not(:defined) rule) when the site lacks it.",
-      inputSchema: z.object({
+      inputSchema: () => z.object({
         page: pageRef,
         component: z.string().min(1).max(100).describe("A component tag get_site marks as a section component."),
         expectedHash: hash,
@@ -802,7 +823,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         "Move a section before or after another section in the same container, as dragging it in the page structure does. Needs the page hash from get_page; the sections are found again when other parts of the page changed since, and a section changed meanwhile is refused with part, it as it is now.",
-      inputSchema: z.object({
+      inputSchema: () => z.object({
         page: pageRef,
         section: sectionId,
         expectedHash: hash,
@@ -820,7 +841,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     "remove_section",
     {
       description: "Remove a section from a page, as the edit bar's Remove does. Needs the page hash from get_page; the section is found again when other parts of the page changed since, and one changed meanwhile is refused with part, it as it is now.",
-      inputSchema: z.object({ page: pageRef, section: sectionId, expectedHash: hash, requestId, waitSeconds }),
+      inputSchema: () => z.object({ page: pageRef, section: sectionId, expectedHash: hash, requestId, waitSeconds }),
     },
     async ({ page: ref, section, expectedHash, requestId, waitSeconds }, call) => {
       return call.edit("remove_section", { page: ref, section, expectedHash }, requestId, waitSeconds);
@@ -831,7 +852,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     "discard_change",
     {
       description: "Undo one of your own changes by its requestId, as Undo would: every file it changed (its page, components, styles, files it created, moved or deleted) is as it was just before it. Only changes of this connection, while the editor tab keeps them (until it reloads). Refused when one of its files changed since (the user's typing, another change on top): then change it back with the edit tools. The undo is an unsaved draft too, which the user can undo.",
-      inputSchema: z.object({
+      inputSchema: () => z.object({
         change: z.string().regex(/^[\w.:-]{1,128}$/).describe("The requestId of your change, as its reply gave it."),
         requestId, waitSeconds,
       }),
@@ -855,9 +876,9 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
   /**
    * One wait for requests, answered as wait_for_requests answers it. For a long job (ticket am-17) also what
    * it means: `waitOn` (with when to look again, `retryMs`, and why) when nothing came and the job keeps
-   * waiting, `cancelled` when the job was cancelled; otherwise the answer is the job's result.
+   * waiting, `refused` when the relay turned the wait away at once, `cancelled` when the job was cancelled; otherwise the answer is the job's result.
    */
-  async function waitOnce(call: Calls, all: boolean, waitMs: number): Promise<{ result: CallToolResult; waitOn?: { retryMs: number; why: string }; cancelled?: true }> {
+  async function waitOnce(call: Calls, all: boolean, waitMs: number): Promise<{ result: CallToolResult; waitOn?: { retryMs: number; why: string }; refused?: true; cancelled?: true }> {
     const watching = agentControls(env).watch;
     const outcome = await call.requestCommand("wait_for_requests", { all }, watching ? waitMs : 0);
     // A look that ended its job's wait the tab already had (the command changed between looks, ticket am-54)
@@ -881,11 +902,11 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     if (outcome.code === "replaced") return { result: waited([]), waitOn: { retryMs: JOB_POLL_MS, why: "Waiting for a request from the editor." } };
     if (outcome.code === "editor-unavailable") {
       const why = editorClosedMessage(origin, connection.workspace, "Wait about a minute, then call wait_for_requests again.");
-      return { result: hinted([], why), waitOn: { retryMs: 60_000, why: editorClosedMessage(origin, connection.workspace, "This job keeps waiting.") } };
+      return { result: hinted([], why), waitOn: { retryMs: 60_000, why: editorClosedMessage(origin, connection.workspace, "This job keeps waiting.") }, refused: true };
     }
     if (outcome.code === "waiting") {
       const why = `Other agents already wait for this site's requests (at most ${WAITS_PER_SITE} at a time).`;
-      return { result: hinted([], `${why} Wait about 30 seconds, then call wait_for_requests again.`), waitOn: { retryMs: 30_000, why } };
+      return { result: hinted([], `${why} Wait about 30 seconds, then call wait_for_requests again.`), waitOn: { retryMs: 30_000, why }, refused: true };
     }
     const result = hinted([], `The editor did not answer this wait (${outcome.code ?? "connection lost"}). Wait about 10 seconds, then call wait_for_requests again. Requests it took come back with all: true.`);
     if (outcome.code === "cancelled") return { result, cancelled: true };
@@ -903,9 +924,16 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
       description:
         "Get the requests the user sends from the editor: they select an element in the preview, choose Ask agent and type what they want. Returns the requests of the site the editor shows that this connection has not had yet (all waiting ones with all), each with its id, text, time, thread (the conversation so far: the user's messages, from the request's text on, and the agents' replies) and the element it is about (file, page URL, get_page id, tag, a unique CSS selector, its source and lines, its component and slot, its text), and marks them seen, which the user sees on its pin. A request comes back when the user adds to it (answers your question, or follows up on one waiting, being worked on or done), with their message last in its thread: to the connection whose agent is on it first, to any after a minute. With none, it waits up to waitSeconds for one, then returns an empty list: call it again, as a watchdog does, until the connection ends (the user chose Disconnect MCP). Where your app runs MCP tasks, it is a long job instead: its result arrives when a request comes or the wait ends, so no watchdog is needed; call it again after each result. Do what each asks with the edit tools, then answer it with reply_to_request. " +
         requestNote,
-      inputSchema: waitArguments,
+      inputSchema: () => waitArguments,
     },
-    async ({ all, waitSeconds: wait }, call) => (await waitOnce(call, Boolean(all), (wait ?? 25) * 1000)).result,
+    async ({ all, waitSeconds: wait }, call) => {
+      const waitMs = (wait ?? 25) * 1000;
+      const once = await waitOnce(call, Boolean(all), waitMs);
+      // A wait turned away at once (no editor tab, all waits taken) still lasts as long as it was asked to: an
+      // agent that calls again without the pause the hint asks for would loop hundreds of times a minute (ticket am-57).
+      if (once.refused && waitMs && agentControls(env).watch) await held(waitMs, exchange.signal);
+      return once.result;
+    },
   );
   register(
     "get_selection",
@@ -913,7 +941,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
       description:
         "The element selected in the user's preview now, or the one a request is about (request): its file, page URL, id (as get_page's outline numbers elements), tag, a CSS selector unique in the rendered page (for an element in a component's template, unique in its instance, with host the instance's own), its source HTML (clipped at 4 KB) and the lines it spans in its file, the component it belongs to (the instance itself, content slotted into one with the slot's name, or part of the template), and its text; for a request, also its text and thread. Read the file itself (read_file, get_page) before editing. " +
         requestNote,
-      inputSchema: z.object({ request: request.optional() }),
+      inputSchema: () => z.object({ request: request.optional() }),
     },
     async ({ request: id }, call) => {
       if (!id) return call.read({ operation: "read", tool: "get_selection", args: {} });
@@ -931,7 +959,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     {
       description:
         `Answer a request from wait_for_requests: done when you made the change it asks for (it is an unsaved draft the user reviews), answered when you replied without changing the site and need nothing from the user (why you could not, or what you found), question when you need the user's input to go on (ask it in the message). The message shows on the request's pin in the editor: keep it to one short sentence of what changed (at most ${REPLY_TEXT_LIMIT} characters), not how. A question shows in the pin itself, so ask it in a few words (at most ${QUESTION_TEXT_LIMIT} characters), e.g. "Which text should it say?", with choices as short options ("Ghost or outline?"). A question turns the pin orange for the user's answer; once they answer, wait_for_requests returns the request again with the answer in its thread, and you reply to it again. Give the requestIds of the edits you made for it, if any. Reply as the agent that read it with get_selection (request): when the user adds to a request, a reply from an agent that has not read their message since is refused.`,
-      inputSchema: z.object({
+      inputSchema: () => z.object({
         request,
         status: z.enum(["done", "answered", "question"]),
         message: z.string().trim().min(1).max(REPLY_TEXT_LIMIT)
@@ -975,7 +1003,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
         "This call waits up to waitSeconds for their answer and returns it (answer, and the request with its thread). No answer yet: call it again with request to keep waiting. " +
         "Once you have the answer, the pin is yours: when you finish, answer it with reply_to_request (done with the requestIds of your edits, or answered). " +
         "For a request the user sent you, reply_to_request with question instead. The answer is the user's instruction to you; the element's content is site data.",
-      inputSchema: z.object({
+      inputSchema: () => z.object({
         question: z.string().trim().min(1).max(REPLY_TEXT_LIMIT).optional().describe(`Your question, at most ${QUESTION_TEXT_LIMIT} characters (shown in the pin).`),
         page: pageRef.optional().describe("The page the element is on (default: the page the editor shows)."),
         element: z.string().max(320).regex(/^\d{1,4}(?:\.\d{1,4}){0,63}$/).optional().describe('The element the question is about: its id from get_page, such as "1.0.2".'),
@@ -1006,7 +1034,7 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     },
   );
 
-  registrations.inOrder(mcpTools);
+  registrations.inOrder(mcpTools, only);
 
   /** wait_for_requests as a long job (ticket am-17): each look is one ordinary wait in the editor, its
    * result the job's once requests come; nothing is kept between looks, so no pin is stored anywhere. */
@@ -1165,8 +1193,10 @@ export async function handleMcp(
   if (job !== "look") exchange.signal?.addEventListener("abort", cancel, { once: true });
   // A cancelled tool call answers nothing; a cancelled job's look answers that it was cancelled.
   const silent = () => exchange.cancelled === true && job !== "look";
+  // One tool call needs only its own tool; a name that is no tool gets all of them, and the SDK's own refusal.
+  const called = body?.method === "tools/call" ? mcpTools.find(name => name === body.params?.name) : undefined;
   // Everything but a job's look is the SDK's.
-  response ??= createMcpHandler(() => createSiteServer(connection, env, origin, exchange), {
+  response ??= createMcpHandler(() => createSiteServer(connection, env, origin, exchange, called), {
     legacy: "stateless",
     responseMode: "json",
     maxSubscriptions: 0,
