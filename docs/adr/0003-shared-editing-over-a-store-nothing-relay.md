@@ -1,6 +1,6 @@
 # ADR 0003: Shared editing merges text in the browsers, over a relay that stores nothing
 
-- Status: proposed 2026-10-24 with Lex's decisions; accepted when the [agents and multiplayer map](../wayfinder/agents-and-multiplayer/map.md) hands off its build.
+- Status: accepted 2026-12-20. Proposed 2026-10-24 with Lex's decisions; the [agents and multiplayer map](../wayfinder/agents-and-multiplayer/map.md) has handed off its build, and it is built on `dev`.
 - Decides: how Lex, agents, GitHub collaborators and synced-session guests type in the same page at once, and how outside changes and hot preview links reach open tabs.
 - Keeps: drafts, context, commands and conversations are never stored in Durable Objects (CONTEXT.md, Agent connection; the Durable Object reduction map).
 
