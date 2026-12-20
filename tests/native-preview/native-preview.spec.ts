@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { storedDraft } from "../native-save/drafts";
 
 const fixture = "fixtures/native-starter";
 const indexPath = "index.html";
@@ -230,6 +231,8 @@ test("Undo and Redo drive the preview, and saved drafts survive reload", { tag: 
   await page.keyboard.press("ControlOrMeta+Y");
   await expect(frame.getByRole("heading", { name: "Draft heading" })).toBeVisible();
 
+  // Drafts are stored a moment after the edit; reloading sooner can lose it.
+  await expect.poll(async () => (await storedDraft(page, indexPath))?.content).toContain("Draft heading");
   // A real reload of the app; the scoped browser draft re-applies to the preview.
   await page.reload();
   await expect(page.locator(".native-preview-frame")).toBeVisible({ timeout: 30_000 });
@@ -288,6 +291,7 @@ test("a stylesheet a shared sheet imports applies in its layer and lists its rul
   await page.keyboard.press("ControlOrMeta+V");
   await expect.poll(() => filler.evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe("9px");
 
+  await expect.poll(async () => (await storedDraft(page, sectionsPath))?.content).toContain("9px");
   // On a fresh load the imported file is read before the first render.
   await page.reload();
   await expect(page.locator(".native-preview-frame")).toBeVisible({ timeout: 30_000 });
