@@ -51,3 +51,5 @@ Feature list: no change (agent-side only).
 - Done when 1: open. Cause names the most likely one; the preview run and its Worker log must confirm it.
 - Done when 2: open. Run after this is on the preview; this ticket closes with that result.
 - Done when 3: met. `tests/agent-watch.test.ts`: a wait without a tab and a fourth wait last as long as asked.
+
+Also in this change: two shaky tests that stopped landings. `tests/preview-room-converge.test.ts` keeps delivering until the visitor is answered, and the two reload tests in `tests/native-preview/native-preview.spec.ts` wait for the stored draft before they reload.
