@@ -62,7 +62,7 @@ Agent Kit is required (`scripts/agents/kit`; [runner.md](../../../../agents/runn
 - Done when 2: met — `src/outside-merge.ts` writes the commit into the room's copy; it loads the branch again only when the copy cannot take the commit.
 - Feature list: F-repo-13 and F-publish-01 updated.
 
-- Commits (how each title starts): "Live text leftovers: Yjs that fails to load is asked once, and the publish menu is locked while a save is on its way", "Ticket 59: say the commit titles are shortened", "docs: 59-outside-changes-into-a-live-room commits by subject", "Feature list: the publish menu is locked during a save" and this commit.
+- Commits (how each title starts): "Live text leftovers: Yjs that fails to load is asked once, and the publish menu is locked while a save is on its way", "Ticket 59: say the commit titles are shortened", "docs: 59-outside-changes-into-a-live-room commits by subject", "Feature list: the publish menu is locked during a save", "docs: 59-outside-changes-into-a-live-room commits by subject", "Ticket 59: name the evidence for each Done when item, and bind fetch in the live room test" and this commit.
 
 ### Settle matrix
 
