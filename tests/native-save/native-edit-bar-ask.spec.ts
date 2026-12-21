@@ -73,6 +73,13 @@ test("a half-written ask waits while the agent is gone, and keys typed then pres
     askBar.show(1);
   });
   await expect(ask).toHaveValue("");
+  // With the agent connected too: Enter after the move sends nothing about the new element.
+  await page.evaluate(() => window.askBar.show(0));
+  await ask.fill("Make this longer");
+  await page.evaluate(() => window.askBar.show(1));
+  await expect(ask).toHaveValue("");
+  await ask.press("Enter");
+  expect(await page.evaluate(() => window.askBar.sent)).toEqual([]);
 });
 
 test("a failed ask keeps its words and says why until the user types or selects something else", async ({ page, baseURL }) => {
@@ -115,6 +122,7 @@ test("an ask that fails after the user moved on leaves the new element and the f
     },
     async () => {
       await expect(ask).toHaveJSProperty("readOnly", false);
+      await expect(ask).toHaveValue("");
       await expect(bar.locator(".edit-bar__ask-error")).toBeHidden();
       await expect(bar.getByRole("button", { name: "Remove" })).toBeFocused();
     },

@@ -980,12 +980,11 @@ export function createEditBar(pane: HTMLElement, frame: HTMLElement, drag?: Edit
       ? model.controls.find((control): control is FieldsControl => control.kind === "fields" && control.label === openFields?.label) : undefined;
     if (kept && openAddress) openAddress.control = kept;
     else if (!keptFields) closePopover(false);
-    if (moved) askError.hidden = true;
-    // With the agent gone, what was typed waits for it as long as this element stays selected.
-    if (!model.controls.some((control) => control.kind === "prompt")) {
-      asking = undefined;
-      if (moved) clearAsk();
-    }
+    // What was typed is about the element it was typed for: another selection starts empty,
+    // even while a send for the old one is in flight. With the agent gone, the words wait
+    // for it as long as this element stays selected.
+    if (moved) clearAsk();
+    if (!model.controls.some((control) => control.kind === "prompt")) asking = undefined;
     onFormat = model.onFormat;
     onMove = model.onMove;
     // A slot chip being renamed keeps its caret as it moves into the new label.
