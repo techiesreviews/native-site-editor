@@ -192,7 +192,7 @@ test("a selected link takes an address as typed with page suggestions, and the b
   expect(await bar(page).locator("button, select").evaluateAll(controls => controls.map(control => ({
     name: control.getAttribute("aria-label") ?? control.textContent?.trim(), disabled: (control as HTMLButtonElement | HTMLSelectElement).disabled,
   })))).toEqual([
-    { name: "Heading", disabled: false }, { name: "Heading level", disabled: false }, { name: "Text size", disabled: false },
+    { name: "Heading", disabled: false }, { name: "Connect agent", disabled: false }, { name: "Heading level", disabled: false }, { name: "Text size", disabled: false },
     { name: "Bold", disabled: false }, { name: "Italic", disabled: false }, { name: "Remove", disabled: false },
   ]);
   await expect(bar(page).getByRole("button", { name: "Make component", exact: true })).toHaveCount(0);
@@ -525,7 +525,7 @@ test.describe("on a phone", () => {
     expect(await bar(page).evaluate((el) => el.style.marginBlockEnd)).toBe("");
   });
 
-  test("Ask agent's note on a selection at the foot of the frame over the keyboard stays above the lifted bar", async ({ page, baseURL }) => {
+  test("the ask field grows inside the bar lifted above the keyboard, its 16 px text not zoomed into", async ({ page, baseURL }) => {
     await stubView(page);
     await page.reload();
     const client = await connect(page, baseURL);
@@ -541,16 +541,32 @@ test.describe("on a phone", () => {
       await page.waitForTimeout(600); // fixed-wait: the new selection's own check has run
       await setView(page, { height: 500 });
       await expect.poll(async () => { const at = await box(bar(page)); return Math.round(at.y + at.height); }).toBe(500);
-      // The frame ends above the lifted bar; the user scrolls the paragraph down to the frame's foot,
-      // so the note's own place, just above it, would reach past the frame.
-      const frameBox = await box(page.locator(".native-preview-frame"));
-      await paragraph.evaluate((el, at) => window.scrollBy(0, el.getBoundingClientRect().top - at), frameBox.height - 12);
-      await expect.poll(async () => (await box(paragraph)).y).toBeGreaterThan(frameBox.y + frameBox.height - 20);
-      await bar(page).getByRole("button", { name: "Ask agent" }).click();
-      const note = page.locator(".edit-bar__note");
-      await expect(note).toBeVisible();
-      const noted = await box(note);
-      expect(noted.y + noted.height).toBeLessThanOrEqual((await box(bar(page))).y + 0.5);
+      const ask = bar(page).getByRole("textbox", { name: "Ask agent" });
+      const rest = await box(ask);
+      await ask.click();
+      await expect.poll(async () => (await box(ask)).width).toBeGreaterThan(rest.width * 1.3);
+      await ask.fill("One line\nand another\nand a third");
+      await expect.poll(async () => (await box(ask)).height).toBeGreaterThan(rest.height * 2);
+      // It grows upward: the bar's foot stays on the keyboard, the field inside the screen.
+      await expect.poll(async () => { const at = await box(bar(page)); return Math.round(at.y + at.height); }).toBe(500);
+      // One long line wraps inside the screen, its box with it.
+      const field = bar(page).locator(".edit-bar__ask");
+      await ask.fill("Make this shorter and warmer, keep the product name in it, and drop the second sentence because it repeats the intro");
+      await expect.poll(async () => (await box(ask)).height).toBeGreaterThan(rest.height * 2);
+      await expect.poll(async () => {
+        const at = await box(field);
+        return at.x >= 0 && at.x + at.width <= page.viewportSize()!.width;
+      }).toBe(true);
+      // On a wide window the box and its group end where the text does.
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await expect(bar(page)).not.toHaveAttribute("data-side", "docked");
+      await expect.poll(async () => {
+        const group = await box(bar(page).locator(".edit-bar__group:has(.edit-bar__ask)"));
+        return group.width - (await box(ask)).width;
+      }).toBeLessThan(60);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(bar(page)).toHaveAttribute("data-side", "docked");
+      expect(await ask.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
     } finally {
       await client.close();
     }

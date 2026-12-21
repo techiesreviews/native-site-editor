@@ -33,3 +33,10 @@ Expected (confirm while designing): `CONTEXT.md`, `docs/agents/code-map.md`, `do
 Agent Kit is required (`scripts/agents/kit`; [runner.md](../../../../agents/runner.md)). `kit bg slice-am-36 -- scripts/agents/kit slice --ticket <this ticket> --builder claude-opus-5-5`; `kit wait job slice-am-36 --timeout 2h`.
 
 - `kit unit --affected`, `kit specs --affected` and `npm run check` green, with `RESULT:` lines quoted in Done.
+
+## Done so far (2026-12-20)
+
+- `CONTEXT.md` has Helper beside Live room and Preview link. `docs/agents/code-map.md` and `docs/mcp.md` were read against the build and needed no change.
+- ADR 0003 is accepted.
+- `tests/code-map.test.ts` passes (3 of 3).
+- Open, and waiting for Lex: his webhook checklist with a test push, his go-ahead to delete `am-typing-together-poc` (nothing is deleted yet), and the stage-3 end check.

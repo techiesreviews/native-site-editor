@@ -150,7 +150,7 @@ export function createPublishMenu(options: {
     showState();
   }
   function showState() {
-    if (pending) return;
+    if (pending) return lock();
     trigger.disabled = records.length === 0;
     if (discard) discard.disabled = records.length === 0;
     // Nothing to publish, discard or read: the caret fades with Publish.
@@ -311,13 +311,18 @@ export function createPublishMenu(options: {
     dialog.showModal();
     dialogBody.scrollTop = 0;
   }
+  /** While a save is on its way, what it takes can't be changed; `refresh` opens it again. */
+  function lock() {
+    pending = trigger.disabled = true;
+    panel.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, .publish-menu__discard").forEach(control => control.disabled = true);
+  }
   async function send() {
     if (pending) return;
     // A page just opened again catches up with its live room first (at most about 5 s; Lex's choice A, ticket am-59), so
     // the room's copy notes the save; the button says so meanwhile. The drafts are read after: catching up can change them.
     const wait = liveSaves.ready?.(options.scope, listChanges(drafts()).filter(selected).flatMap(change => change.drafts).map(draft => draft.path));
     if (wait) {
-      pending = trigger.disabled = true;
+      lock();
       showProgress("Catching up…");
       await wait;
       pending = false;
@@ -325,10 +330,8 @@ export function createPublishMenu(options: {
     }
     const chosen = listChanges(drafts()).filter(selected);
     const submitted: SavedDraft[] = chosen.flatMap(change => change.drafts);
-    if (!submitted.length) { message.textContent = "Nothing selected to publish."; showState(); return; }
-    pending = true; trigger.disabled = true;
-    if (discard) discard.disabled = true;
-    list.querySelectorAll("input").forEach(input => input.disabled = true);
+    if (!submitted.length) { refresh(false); message.textContent = "Nothing selected to publish."; return; }
+    lock();
     message.textContent = pendingText;
     showingDeploy = false;
     showProgress("Publishing…");

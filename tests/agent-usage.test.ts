@@ -66,7 +66,7 @@ test("an edit without a receiving tab refuses immediately: 3 auth + 1 dispatch, 
   } finally { await h.worker.dispose(); }
 });
 
-test("an empty wait without a receiver answers quietly at once without a legacy take", async () => {
+test("an empty wait without a receiver answers quietly without a legacy take", async () => {
   const h = await connected();
   const client = new Client({ name: "usage-client", version: "1" });
   // After `initialized` the SDK opens its standby GET without awaiting it; on a busy machine its
@@ -93,7 +93,7 @@ test("an empty wait without a receiver answers quietly at once without a legacy 
     // One standby request only: a second would race the reset again.
     assert.equal(gets, 1);
     h.counters.reset();
-    const result = await client.callTool({ name: "wait_for_requests", arguments: {} });
+    const result = await client.callTool({ name: "wait_for_requests", arguments: { waitSeconds: 0 } });
     assert.equal(result.isError, undefined);
     assert.deepEqual(payload(result).requests, []);
     assert.match(payload(result).hint, /The editor isn't open/);

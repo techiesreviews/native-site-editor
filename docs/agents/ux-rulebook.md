@@ -67,6 +67,8 @@ machine (searched 2026-10-25); the parts carried over live in the build tickets 
   Its name goes in the tooltip and the accessible label, not beside it.
   Why: Lex, 2026-10-25, on the asking-agents mock-up: "remove the text with ask agent, just show the
   icon"; the MCP menu's explainers before it (2026-10-23) ([learning 2026-10-26](../work/learning/2026-10-26.md), item 1).
+  Ask agent itself is a field at the start of the edit bar since 2026-12-11 (Lex: "in the AI workflow we ask AI things
+  first"); the rule still holds for other actions.
   Check: `eye`, at mock-up review (kitchen station 3) and UX review.
 
 ## Looks

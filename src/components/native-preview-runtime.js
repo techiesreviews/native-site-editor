@@ -1892,7 +1892,7 @@ import { emptyParts, isContent } from "../page-builder/rules/empty-parts.ts";
     return false;
   }
   // The selected element's rectangle, with the top inset the bar keeps clear of, and (as a pin's) the top of
-  // what stands just above it, which Ask agent's note stands clear of as its pins do.
+  // what stands just above it, which its pins stand clear of.
   function selectionRectOf(el) {
     var rect = rectOf(el);
     rect.inset = topInset(el);

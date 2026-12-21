@@ -50,10 +50,15 @@ export function createAgentController<Root extends { remove(): void } = HTMLElem
   host(): { append(root: Root): void } | undefined;
   appStore: AppStore;
   load(): Promise<{ createAgentMenu: (options: AgentMenuMount) => AgentMenuPort<Root> }>;
+  /** Starts connecting an agent: the project menu opens with Connect to MCP lit (src/controllers/setup-checklist-controller.ts). */
+  connect?(): Promise<void>;
   onError(error: unknown): void;
   environment?: AgentEnvironment;
   /** Whether the browser keeps requests for a workspace; tests inject it. */
   history?: (workspace: AgentWorkspace) => Promise<boolean>;
+  /** Whether the session is the owner's, the only account with machine grants (TOOLS-587): the menu mounts on each
+   * site, to link up by itself (its one connections read decides). */
+  machine?: () => boolean;
 }) {
   const environment = options.environment ?? { window };
   let menu: AgentMenuPort<Root> | undefined;
@@ -120,6 +125,11 @@ export function createAgentController<Root extends { remove(): void } = HTMLElem
       checked = key;
       currentMenu()?.changed();
       if (currentMenu()) return;
+      // Mounted after this effect, as kept requests mount it: nothing the load reads is tracked here.
+      if (options.machine?.()) {
+        void Promise.resolve().then(() => { if (isCurrent(account, host, mount)) return ensure(); }).catch((error: unknown) => options.onError(error));
+        return;
+      }
       void (options.history ?? browserHistory)(workspace).then((kept) => {
         if (kept && isCurrent(account, host, mount)) return ensure();
       }).catch(() => { if (checked === key) checked = ""; });
@@ -164,6 +174,7 @@ export function createAgentController<Root extends { remove(): void } = HTMLElem
   return {
     ensure, start, destroy,
     captureAsk,
+    connect: () => void options.connect?.().catch(error => options.onError(error)),
     connected: () => currentMenu()?.connected() ?? false,
     changed: () => currentMenu()?.changed(),
     dismiss: (id: string) => currentMenu()?.dismiss(id),

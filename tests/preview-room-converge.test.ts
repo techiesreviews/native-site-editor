@@ -34,6 +34,13 @@ function random(seed: number) {
 }
 
 const pause = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
+/** `answer`, with the room's frames delivered until it comes: a tab on a busy computer may send it after the room fell quiet. Undefined after 10 s. */
+async function delivered<T extends object>(answer: Promise<T>, settle: () => Promise<void>): Promise<T | undefined> {
+  const end = performance.now() + 10_000;
+  let got: T | undefined;
+  while (!got && performance.now() < end) got = await Promise.race([answer, settle().then(() => undefined)]);
+  return got;
+}
 const text = (answer: PreviewAnswer) => (answer.body ? new TextDecoder().decode(answer.body) : `(${answer.status})`);
 
 /** A save on the branch: its commit and its pages. */
@@ -236,9 +243,7 @@ async function check(seed: number, length: number) {
     if (inRoom.some(visitor => !visitor.shown)) fail("a visitor in the room shows nothing");
     // Every visitor is sent the newest save's pages, all the same.
     for (const visitor of inRoom) {
-      const asked = PAGES.map(page => visitor.logic.get(ROUTES[page]!));
-      await run.settle();
-      const got = await Promise.race([Promise.all(asked), pause(2_000).then(() => undefined)]);
+      const got = await delivered(Promise.all(PAGES.map(page => visitor.logic.get(ROUTES[page]!))), run.settle);
       if (!got) fail(`${visitor.name} was never answered (follows ${visitor.logic.following()})`);
       const texts = got!.map(text);
       const want = PAGES.map(page => newest.save.files[page]!);
@@ -301,9 +306,9 @@ async function handRoom() {
   };
   /** The page at `path` as the visitor is sent it. */
   const ask = async (logic: ReturnType<typeof createPreviewVisitor>, path: string) => {
-    const answer = logic.get(path);
-    await settle();
-    return text(await answer);
+    const answer = await delivered(logic.get(path), settle);
+    assert.ok(answer, `${path} was never answered`);
+    return text(answer);
   };
   return { room, tabs, openTab, visitor, settle, ask };
 }

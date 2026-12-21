@@ -31,7 +31,7 @@ export interface AgentMenuPorts {
   runtime: ReturnType<typeof createNativeSiteRuntime>;
   guardedEdits: Pick<GuardedEdits, "stamp">;
   cleanSources: Pick<CleanSourceCache, "get">;
-  setupController: Pick<ReturnType<typeof createSetupHost>["setupController"], "noteAgent">;
+  setupController: Pick<ReturnType<typeof createSetupHost>["setupController"], "noteAgent" | "connectAgent">;
   /** An agent's question shows on its request's element; get_site tells who works on what; the menu lists and stops them. */
   agentPresence: Pick<ReturnType<typeof createAgentPresence>, "questions" | "onPin" | "colour" | "atWork" | "agents" | "stop" | "stopped" | "heard" | "listen">;
   /** Host state, read at call time. */
@@ -119,7 +119,7 @@ export function agentMenuOptions(ports: AgentMenuPorts, agentCommands: Pick<Retu
     onCommand: command => agentCommands.apply(command),
     agents: agentPresence,
     reload: snapshot => agentCommands.reload(snapshot),
-    // Ask agent shows in the edit bar while an agent is connected.
+    // The edit bar starts with the ask field while an agent is connected, with Connect agent otherwise.
     onConnection: (connected) => {
       setupController.noteAgent(connected);
       if (appStore.selection.value) pageStructureController.renderEditBar(appStore.selection.value);

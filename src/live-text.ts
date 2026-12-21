@@ -378,6 +378,7 @@ function shareFile(ports: LiveTextPorts, scope: DraftScope, path: string, ended:
   /** Loads Yjs and makes the copy; `keptOnly`: only to resume a copy kept from before (alone in the room). */
   async function load(keptOnly = false) {
     loading = true;
+    let failed = false;
     try {
       // Alone, the kept copy is read first: without one, Yjs is not loaded (unless an agent wrote meanwhile: `unplaced`).
       const first = keptOnly ? await keeper.read(start.key) : undefined;
@@ -405,12 +406,13 @@ function shareFile(ports: LiveTextPorts, scope: DraftScope, path: string, ended:
       copied();
       // With others here, it asks first: a copy of the room catches it up, or (none having one yet) one tab starts it (`receive`).
       if (!editors) await copy.startOwn(); else copy.hello();
-    } catch { /* Yjs did not load, or starting the copy failed: this tab keeps its own draft, as before, until the room changes again. */ }
+    } catch { failed = true; /* Yjs did not load, or starting the copy failed: this tab keeps its own draft, as before, until the room changes again. */ }
     finally {
       loading = false;
       // Others came meanwhile: they are joined now. An agent that wrote while this read only for a kept copy (and found
       // none) has its copy made now, so its caret is drawn. Commits that waited for this copy fold now (or into the draft).
-      if (!copy && !stopped && !discarded && (editors || (keptOnly && unplaced.size))) void load();
+      // Not after a failure: asked again at once, it would fail again at once, without end.
+      if (!failed && !copy && !stopped && !discarded && (editors || (keptOnly && unplaced.size))) void load();
       foldsReady();
     }
   }

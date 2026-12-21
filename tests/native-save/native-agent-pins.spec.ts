@@ -70,12 +70,12 @@ test("a pin is a conversation: two pins on one element, the agent's colour on pi
   const [first, second] = [pins.nth(0), pins.nth(1)];
   const ask = async (text: string) => {
     await heading.click();
-    await bar.getByRole("button", { name: "Ask agent" }).click();
+    await bar.getByRole("textbox", { name: "Ask agent" }).click();
     await page.keyboard.type(text);
     await page.keyboard.press("Enter");
   };
   try {
-    // Ask agent shows once the agent is connected (its first call).
+    // The ask field shows once the agent is connected (its first call).
     await expect.poll(async () => (await call("get_site", { agent: "Copy editor" })).available ?? true, { timeout: 15_000 }).toBe(true);
     await waitForConnection(page);
     // Two requests on the heading: two pins, side by side above it, both waiting.
@@ -221,7 +221,7 @@ test.describe("on a phone", () => {
       await expect.poll(async () => (await call("get_site", { agent: "Copy editor" })).available ?? true, { timeout: 15_000 }).toBe(true);
       await waitForConnection(page);
       await page.frameLocator(".native-preview-frame").locator(".hero h1").tap();
-      await page.getByRole("toolbar", { name: "Edit bar" }).getByRole("button", { name: "Ask agent" }).tap();
+      await page.getByRole("toolbar", { name: "Edit bar" }).getByRole("textbox", { name: "Ask agent" }).tap();
       await page.keyboard.type("Make this heading shorter");
       await page.keyboard.press("Enter");
       await expect(pin).toHaveCount(1);

@@ -39,8 +39,9 @@ function response(body: unknown, status = 200) {
   return Response.json(body, { status, headers: { "Cache-Control": "no-store", ...(status === 405 ? { Allow: "POST" } : {}) } });
 }
 
-/** Both maintenance routes authenticate before parsing or touching the namespace. */
-async function authorize(request: Request, token: string | undefined) {
+/** The maintenance routes and the machine grant mint (worker/machine-grant.ts) authenticate before parsing or
+ * touching the namespace: 404 while `token` is unset or short, 401 for any other key, compared in constant time. */
+export async function authorize(request: Request, token: string | undefined) {
   if (!token || token.length < 32) return response({ error: "Not found" }, 404);
   const supplied = request.headers.get("Authorization")?.match(/^Bearer (.+)$/)?.[1] ?? "";
   const digests = await Promise.all([token, supplied].map(async (value) =>
@@ -148,6 +149,13 @@ function describe(key: string, value: unknown, now: number): RecordSummary {
         (record.disconnectDeadline === undefined || expiry(record.disconnectDeadline))) {
       summary.generation = record.generation;
       for (const at of Object.values(object(record.cleaned)!)) expiry(at);
+      summary.eligibility = "preserve";
+    }
+  } else if (key === "machine-grants") {
+    // The owner's machine grants (worker/machine-grant.ts): kept until the editor revokes them.
+    summary.kind = "machine-grants";
+    if (record) {
+      summary.count = Object.keys(record).length;
       summary.eligibility = "preserve";
     }
   } else if (key === "config") {

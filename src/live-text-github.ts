@@ -8,7 +8,7 @@ import { applyChanges } from "./draft-store";
 import { rebaseHistory } from "./shared-undo";
 import { mergeText, runChanges } from "./text-merge";
 import { clashes, edgeClient, edgeTo as edgeFor, edgeUpdate, edges, headOf, metaOf, newestOf, occurrenceAfter, occurrenceOn, shaOf,
-  superseded, type Edge, textAt, tipOf, versionsOf, wordsOf } from "./live-versions";
+  superseded, takeNote, type Edge, textAt, tipOf, versionsOf, wordsOf } from "./live-versions";
 import type { LiveCommit, LiveVersion } from "./live-text";
 import { hex, namesCopy, recordOf } from "./live-text-kept";
 import { changesBetween, META, OUTSIDE, type CopyContext, type Doc } from "./live-text-shared";
@@ -173,7 +173,7 @@ export function makeGithub(c: CopyContext) {
     if (s.stopped) return undefined;
     const node = at();
     if (versionsOf(versions(into)).has(node)) return node;
-    if (noted) { into.transact(() => { metaOf(into).set(`g:${node}`, noted); }, META); return node; }
+    if (noted) { into.transact(() => { takeNote(metaOf(into), node, noted); }, META); return node; }
     // A save of this copy that names items this copy lacks (read apart: its other tabs typed after this one left; or a tab
     // of this copy on another page, whose note never reaches the room): the record says which of the copy's items the
     // save holds; the rest of the saved text, words this copy never had, enters over them as the outside participant.

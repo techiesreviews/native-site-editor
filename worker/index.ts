@@ -6,6 +6,7 @@ import { DurableObject } from "cloudflare:workers";
 import { handle, liveAgentAllowed, type Env, type StoredValue } from "./app";
 import { admitRegistration, finalizeRegistration, isBudgetKey, pruneRegistration, releaseRegistration, REGISTRATION_ROUTE } from "./oauth-registration";
 import { accountPending, PENDING_KEY, PENDING_ROUTE, type PendingAction } from "./oauth-pending";
+import { machineGrants, MACHINE_GRANT_ROUTE, type MachineAction } from "./machine-grant";
 import type { RepositoryCache } from "./github";
 import type { GitHubAppConfig } from "./owner-setup";
 import { AgentRelay, LiveRooms, readRelayBody, type LiveAgent } from "./agent-relay";
@@ -258,6 +259,15 @@ export class SessionStore extends DurableObject {
       const action = await request.json() as PendingAction;
       return this.ctx.blockConcurrencyWhile(() => storage.transaction(async (transaction) => {
         const result = await accountPending(transaction, action, Date.now());
+        return Response.json(result, { status: result.reason === "invalid" ? 400 : 200 });
+      }));
+    }
+    // Internal only: the machine grants, on one fixed-name instance (worker/machine-grant.ts).
+    if (url.pathname === MACHINE_GRANT_ROUTE) {
+      if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
+      const action = await request.json() as MachineAction;
+      return this.ctx.blockConcurrencyWhile(() => storage.transaction(async (transaction) => {
+        const result = await machineGrants(transaction, action);
         return Response.json(result, { status: result.reason === "invalid" ? 400 : 200 });
       }));
     }

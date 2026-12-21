@@ -71,8 +71,8 @@ test("the canvas audio shows its real length, and Play then Stop keeps it", asyn
 test("the video's edit bar leads with Media; its file, still and title live in the Media popup", async ({ page }) => {
   await choose(page, /^Video/);
   await expect(bar(page).locator(".edit-bar__media")).toHaveText("Media");
-  // Media leads the controls: nothing but the drag grip stands before it.
-  expect(await bar(page).locator(".edit-bar__button:not(.edit-bar__handle)").first().textContent()).toBe("Media");
+  // Media leads the controls: only the drag grip and Connect agent stand before it.
+  expect(await bar(page).locator(".edit-bar__button:not(.edit-bar__handle, .edit-bar__connect)").first().textContent()).toBe("Media");
   for (const name of ["Video file", "Still picture", "Title", "Video URL", "Poster URL"]) await expect(bar(page).getByRole("button", { name, exact: true })).toHaveCount(0);
 });
 

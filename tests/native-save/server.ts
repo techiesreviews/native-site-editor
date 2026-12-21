@@ -173,6 +173,7 @@ import { liveAccess } from "../../shared/live-room.ts";
 import { PREVIEW_TURNED_OFF } from "../../shared/preview-link.ts";
 import { previewHost } from "../../worker/preview-host.ts";
 import { accountPending, PENDING_KEY, PENDING_ROUTE, type PendingAction } from "../../worker/oauth-pending.ts";
+import { machineGrants, MACHINE_GRANT_ROUTE, type MachineAction } from "../../worker/machine-grant.ts";
 import type { AgentHub } from "../../worker/agent-context.ts";
 import { tarball } from "../tar-helper.ts";
 import { NATIVE_STARTER_VERSION } from "../../worker/starter.ts";
@@ -1079,6 +1080,19 @@ function env(connect?: RelayConnect, relaySession = "anonymous", live?: LiveConn
                 put: async (key, value) => storage.put({ [key]: value }),
                 delete: async (key) => { await storage.delete([key]); return true; },
               }, action, Date.now());
+              return Response.json(result, { status: result.reason === "invalid" ? 400 : 200 });
+            });
+          }
+          // The machine grants (TOOLS-587), serialized per object as worker/index.ts runs them: an agent token with no
+          // record (a revoked or reclaimed one) is looked up here before it is refused.
+          if (url.pathname === MACHINE_GRANT_ROUTE) {
+            if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
+            const action = await request.json() as MachineAction;
+            return serializeObject(id, async () => {
+              const result = await machineGrants({
+                get: (key) => storage.get(key),
+                put: async (key, value) => storage.put({ [key]: value }),
+              }, action);
               return Response.json(result, { status: result.reason === "invalid" ? 400 : 200 });
             });
           }

@@ -28,3 +28,11 @@ blocked_by: []
 ## Kit commands and evidence
 
 `kit doctor`, `kit slice --ticket <this> --builder claude-opus-5-5`, `kit specs`, `kit review`, `kit pr`; report the cause and the run counts.
+
+## Tried so far (2026-12-20)
+
+The failure did not come back, so its cause is still unknown and no app code changed for it.
+
+- About 100 runs on `dev` and 41 on the commit where it was first seen: no failures.
+- The guess that a warm start lets the rename read a stale answer was tested by delaying each group of reads in turn (8 groups). None made it fail.
+- Next time it fails, keep the trace from that run before anything else.

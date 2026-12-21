@@ -240,7 +240,7 @@ test("live: watching is automatic: a wait is held until Ask agent, an empty one 
     await page.keyboard.press("Escape");
     await page.frameLocator(".native-preview-frame").locator(".hero h1").click();
     const bar = page.getByRole("toolbar", { name: "Edit bar" });
-    await bar.getByRole("button", { name: "Ask agent" }).click();
+    await bar.getByRole("textbox", { name: "Ask agent" }).click();
     await page.keyboard.type("Make this heading friendlier");
     await page.keyboard.press("Enter");
     const woken = await held;
@@ -293,7 +293,7 @@ test("live: another tab of this browser shows the agent's progress on a request 
     await expect(page.locator(".agent-menu__action")).toHaveText("Disconnect MCP");
     await page.keyboard.press("Escape");
     await page.frameLocator(".native-preview-frame").locator(".hero h1").click();
-    await page.getByRole("toolbar", { name: "Edit bar" }).getByRole("button", { name: "Ask agent" }).click();
+    await page.getByRole("toolbar", { name: "Edit bar" }).getByRole("textbox", { name: "Ask agent" }).click();
     await page.keyboard.type("Seen from the other tab");
     await page.keyboard.press("Enter");
     await expect(page.locator(".agent-pin")).toHaveCount(1);

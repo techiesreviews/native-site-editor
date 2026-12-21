@@ -101,7 +101,7 @@ test("Connect to MCP → Wait for MCP → Disconnect MCP: the label confirms eac
     const waits = [first.call("wait_for_requests", { waitSeconds: 10 }), second.call("wait_for_requests", { waitSeconds: 10 })];
     await page.keyboard.press("Escape");
     await page.frameLocator(".native-preview-frame").locator(".hero h1").click();
-    await page.getByRole("toolbar", { name: "Edit bar" }).getByRole("button", { name: "Ask agent" }).click();
+    await page.getByRole("toolbar", { name: "Edit bar" }).getByRole("textbox", { name: "Ask agent" }).click();
     await page.keyboard.type("Shared by both agents");
     await page.keyboard.press("Enter");
     const answers = await Promise.all(waits);
@@ -1686,7 +1686,7 @@ test("Stop ends one of three agents: its row, outline and dots go, the focus sta
     const next = subagents.call("wait_for_requests", { waitSeconds: 20, agent: "Header writer" });
     await page.keyboard.press("Escape");
     await preview.locator(".hero h1").click();
-    await page.getByRole("toolbar", { name: "Edit bar" }).getByRole("button", { name: "Ask agent" }).click();
+    await page.getByRole("toolbar", { name: "Edit bar" }).getByRole("textbox", { name: "Ask agent" }).click();
     await page.keyboard.type("After the stop");
     await page.keyboard.press("Enter");
     expect((await next).requests.map((request: { text: string }) => request.text)).toEqual(["After the stop"]);
@@ -1744,7 +1744,7 @@ test("a Stop pressed in another tab ends the agent in the receiving tab: its hel
     // Image finder asks back about a pinned request: its orange chip and its dot show in the receiving tab.
     expect((await finder.call("wait_for_requests", { waitSeconds: 0, agent: "Image finder" })).requests).toEqual([]);
     await preview.locator(".hero h1").click();
-    await page.getByRole("toolbar", { name: "Edit bar" }).getByRole("button", { name: "Ask agent" }).click();
+    await page.getByRole("toolbar", { name: "Edit bar" }).getByRole("textbox", { name: "Ask agent" }).click();
     await page.keyboard.type("A photo here?");
     await page.keyboard.press("Enter");
     await expect(page.locator(".agent-pin")).toHaveCount(1);
@@ -1812,4 +1812,45 @@ test("an agent's row leaves the open menu ten minutes after its last change; the
     await expect(page.locator(".agent-menu__agents")).toBeHidden();
     await expect(action).toHaveText("Disconnect MCP");
   } finally { await stylist.client.close().catch(() => undefined); }
+});
+
+// TOOLS-587: the owner's tab with agents off (its session is marked for machine grants) turns its link on by itself
+// for a site with a machine grant, unless a pause another tab recorded for the site still holds
+// (src/components/agent-menu.ts resume()).
+test("a tab with agents off links up for a machine grant by itself, but not while a recorded pause holds", async ({ page, context, baseURL }) => {
+  let sockets = 0;
+  await context.routeWebSocket("**/api/agent/relay?*", () => { sockets++; });
+  await page.route("**/api/session", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), machineGrantOwner: true } });
+  });
+  await page.route("**/api/agent/connections", route => route.fulfill({ json: {
+    grants: [{ id: "f".repeat(64), repo: "native-demo-user/native-demo", repoId: 501, branch: "main", generation: 1, via: "machine", createdAt: Date.now() }],
+    controls: { watch: true },
+  } }));
+  await page.addInitScript(key => {
+    if (sessionStorage.getItem("seeded")) return;
+    sessionStorage.setItem("seeded", "1");
+    localStorage.setItem(key, JSON.stringify({ attempts: [], retryAt: Date.now() + 60 * 60_000 }));
+  }, recoveryKey);
+  // Counts the connections reads each load begins, from its first script on (as `countReads` does once loaded).
+  await page.addInitScript(() => {
+    window.connectionReads = 0;
+    const fetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (new URL(String(input instanceof Request ? input.url : input), location.href).pathname === "/api/agent/connections") window.connectionReads = (window.connectionReads ?? 0) + 1;
+      return fetch(input, init);
+    };
+  });
+  await open(page, baseURL);
+  // The menu mounts after the page shows, and runs its pause check as it mounts: only then do the zeros mean anything.
+  await expect(page.locator("#agent-menu .agent-menu")).toBeAttached({ timeout: 15_000 });
+  expect(await readsBegun(page), "no connections read while the pause holds").toBe(0);
+  expect(sockets).toBe(0);
+  await page.evaluate(key => localStorage.removeItem(key), recoveryKey);
+  // A new load (going to the same address only moves within the page).
+  await page.reload();
+  await expect(page.locator("#status")).toContainText("Up to date with main", { timeout: 30_000 });
+  await expect.poll(() => readsBegun(page), { timeout: 15_000, message: "the pause gone: the tab reads its connections" }).toBeGreaterThan(0);
+  await expect.poll(() => sockets, { timeout: 15_000, message: "and opens its link for the machine grant" }).toBeGreaterThan(0);
 });

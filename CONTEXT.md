@@ -93,7 +93,14 @@ The list in the media manager of descriptions and subtitles an agent wrote, each
 A whole page section or section component that can be inserted, moved, duplicated, or removed as one unit.
 
 **Edit bar**:
-The contextual editing controls anchored to the selected element in the preview.
+The contextual editing controls anchored to the selected element in the preview. The label on top names the selection and is its drag handle. Under it the ask field comes first, then the element's own buttons.
+
+**Ask field**:
+The field at the start of the edit bar for an agent request about the selected element. Small at rest; it grows when pressed and with what is typed, up to a set width and a few lines, and shrinks back when left empty. Sending empties it, and the element's pin shows the agent working. With no agent connected, the Connect agent button stands in its place. Guests in a synced session see neither.
+_Avoid_: AI input, prompt box, Ask agent note
+
+**Connect agent button**:
+The edit bar's first button while no agent is connected: the primary call to action, in a lighter or darker shade of the bar's own colour, that starts connecting an agent.
 
 **Edit component mode**:
 Editing a component in place on a page: one of its instances is framed where it stands, and its template is edited for every page that uses it. The slot chip changes which parts are slots, the component is renamed from the bar, a nested component opens in place behind a breadcrumb, and Done leaves. It ends when its template is no longer the file open, or its page is no longer the one shown.
@@ -157,8 +164,12 @@ The site's name and public address used by the editor when creating and updating
 
 **Agent connection**:
 An authorized connection through which an external agent reads the site and proposes changes as drafts. It is pinned to one workspace (account, repository and branch) when it is made; changing what a tab shows never moves it. Remote agents work only after the user turns them on (explicit opt-in); the choice is remembered per site (account, repository and branch) in the browser until the user turns them off or the site's connections are gone (disconnected elsewhere, sign-in ended, 8 hours passed), so a reload, a new tab or switching a tab to that site comes back with agents on. One tab per workspace is the receiving tab: commands arrive there over its live relay socket, and the user reviews and saves the changes. When it closes, another open tab on that site with agents on takes over by itself (the most recently focused first), so the agent never waits while such a tab is open. While connected, agents watch for the user's requests (a watchdog subagent waiting on them) until the user chooses Disconnect MCP, which ends every agent on the connection; several agents may share one connection and its prompt. Turning agents off in one tab turns them off in the site's other tabs. Without a receiving tab, tools answer at once that the editor isn't open for the site (a waiting result, not an error about access); nothing waits in a server mailbox, and once a tab opens with agents on the agent continues on the same connection. Drafts, context, commands and conversations are never mirrored in Durable Objects.
-The connection's permission lasts until the editor sign-in it was made in ends (a GitHub sign-in lasts at most 8 hours), and never more than 8 hours from when the agent connected, whether or not an editor tab is open. Sign-out or Disconnect ends it at once. While a problem holds (the site owner paused agents, the service cannot be reached, the live connection is lost), the menu offers Connect to MCP, which tries again; Disconnect MCP comes back with the connection, and sign-out ends access at any time. When the last editor tab's live connection to the workspace is detected as ended (a connected background tab still counts; agent requests never do), temporary agent data left by earlier versions (drafts mirror, context and receipts) is removed after a five-minute grace; a tab reconnecting within the grace cancels it. Browser drafts, the permission, GitHub sign-in and the GitHub App setup are never removed by this cleanup.
+Except for a machine grant, the connection's permission lasts until the editor sign-in it was made in ends (a GitHub sign-in lasts at most 8 hours), and never more than 8 hours from when the agent connected, whether or not an editor tab is open. Sign-out or Disconnect ends it at once. While a problem holds (the site owner paused agents, the service cannot be reached, the live connection is lost), the menu offers Connect to MCP, which tries again; Disconnect MCP comes back with the connection, and sign-out ends access at any time. When the last editor tab's live connection to the workspace is detected as ended (a connected background tab still counts; agent requests never do), temporary agent data left by earlier versions (drafts mirror, context and receipts) is removed after a five-minute grace; a tab reconnecting within the grace cancels it. Browser drafts, the permission, GitHub sign-in and the GitHub App setup are never removed by this cleanup.
 A planned local-folder connection stays bound to its approved folder project, with a separate connection required for another folder.
+
+**Machine grant**:
+An agent connection for the site owner's own agents (the fleet), made with the Worker's mint key instead of a sign-in (ADR 0004). It is pinned to one repository and branch like any agent connection, but no sign-in or 8 hours end it: it lasts until the owner revokes it in the editor's agent connections (Disconnect MCP). Only its hash is kept, and its tools still go through the owner's open editor tab, which turns its agent link on by itself for a site and branch with a machine grant. It works only while its account is the site owner.
+_Avoid_: service account, API key
 
 **Shared folder copy**:
 The allowed saved and draft site text last shared for one approved local-folder project. It represents the folder at the time it was shared and may differ from the files currently on disk.
@@ -172,6 +183,10 @@ The numbered marker on the element of an agent request in the preview, showing w
 **Inbox**:
 The place in the top bar, behind one icon, that collects what needs the user: site improvements (a picture without a description, a page without a title), agent questions and finished asks, and the setup checklist. A dot shows something waits; items go away by themselves once fixed. Built today: a picture without a description (with Decorative), a page without a title, a link with no name or with words that say nothing, a skipped heading level (with the one-press fix) and a video without subtitles (with No speech), on every page and in shared parts (a shared part's item says how many pages a fix changes). Fix with AI asks the connected agent for a suggestion that the user changes or accepts, one row at a time or all at once (Fix all with AI, Accept all); agent questions and the setup checklist join later (site quality map, slices 43 and 44).
 _Avoid_: notifications, to-do list, alerts
+
+**Helper**:
+A small program on the user's own computer, the npm package `@techiesreviews/editor-helper`, that starts their own coding agent for each pin, so pins are picked up while no chat is open. It waits for pins as "Pin helper", works on the Connect to MCP connection and stops when that ends, at most eight hours. The agents it starts get only the editor's tools, so what they change is an unsaved draft; only Claude Code can be held to that yet, so only it takes pins. (Ticket am-16; `helper/README.md`.)
+_Avoid_: daemon, agent (the Helper starts agents; it isn't one)
 
 **Synced session**:
 A live editing session Lex opens from a project with Share live: anyone with its link joins by typing a name, with no account, and edits the pages in it with him. It lasts while his tab is open and ends when he closes the tab or stops sharing. Guests' changes become his unsaved changes; only he saves, publishes and uses agents. Started with Share to edit in the project menu; guests edit the text of the page he shows, which their page follows (ticket am-30).

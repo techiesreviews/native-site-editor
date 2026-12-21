@@ -505,7 +505,7 @@ its number unused.
 
 ### F-bar-01 Edit bar on the selection
 - Try: Select a heading, a section and a component part.
-- Good: The bar sits by the element with its name as a label and never covers the text being edited; groups wrap whole on narrow frames (L4, U5). On a phone it is docked at the foot of the canvas instead, one row that scrolls sideways with the name chip first: no page content sits under it, it rides on top of the on-screen keyboard, and a selection it (or the keyboard) would hide scrolls into view above it. Nothing pops up over it after an action: a heading just added, a section moved or a field changed shows on the page, and the top bar's Undo takes it back.
+- Good: The bar sits by the element with its name as a label, starts with the ask field (Connect agent with none connected) and then the element's own buttons, and never covers the text being edited; groups wrap whole on narrow frames (L4, U5). On a phone it is docked at the foot of the canvas instead, one row that scrolls sideways with the name chip first: no page content sits under it, it rides on top of the on-screen keyboard, and a selection it (or the keyboard) would hide scrolls into view above it. Nothing pops up over it after an action: a heading just added, a section moved or a field changed shows on the page, and the top bar's Undo takes it back.
 - Files: `src/components/edit-bar.ts`, `src/components/edit-bar.css`, `src/components/edit-bar-placement.ts`, `src/controllers/page-structure-controller.ts`, `src/announce.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-edit-bar.spec.ts`
@@ -1077,7 +1077,7 @@ its number unused.
 
 ### F-publish-01 Publish menu
 - Try: Open Publish in the top bar.
-- Good: The changes to publish by count, a side-by-side comparison of each, and Publish as one commit (L10).
+- Good: The changes to publish by count, a side-by-side comparison of each, and Publish as one commit (L10). While a save is on its way, the file choices and Discard are locked, and open again when it finishes.
 - Files: `src/components/publish-menu.ts`, `src/components/publish-menu.css`, `src/controllers/save-publish-controller.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-save.spec.ts`
@@ -1135,15 +1135,15 @@ its number unused.
 
 ### F-agent-01 Connect to MCP
 - Try: Open the project menu and press Connect to MCP, then paste the prompt into an agent.
-- Good: Three actions only (Connect to MCP, Wait for MCP, Disconnect MCP), beside the agents working now while agents are on (F-agent-11); the label confirms the copy and the dot shows the state, with no toast or explainer (S1, S4). Connect to MCP copies a prompt even when an agent already uses the site's connection, then offers Disconnect MCP. Whatever the clipboard does (an Electron webview that never answers included), the button ends in Copied or the problem dot within a few seconds. After time away (the laptop asleep, the connection's retries used up, a permission past its 8 hours, the sign-in ended), coming back or opening the menu shows the real state, and a press still copies a working prompt or shows the problem dot (am-51). After a failed attempt to make this tab the one that receives agent changes, the press tries that again, then copies (am-53).
-- Files: `src/components/agent-menu.ts`, `src/components/agent-menu.css`, `src/agent-resume.ts`, `src/agent-menu-host.ts`, `src/agent-host.ts`, `src/agent-path.ts`, `src/controllers/agent-controller.ts`
+- Good: Three actions only (Connect to MCP, Wait for MCP, Disconnect MCP), beside the agents working now while agents are on (F-agent-11); the label confirms the copy and the dot shows the state, with no toast or explainer (S1, S4). Connect to MCP copies a prompt even when an agent already uses the site's connection, then offers Disconnect MCP. Whatever the clipboard does (an Electron webview that never answers included), the button ends in Copied or the problem dot within a few seconds. After time away (the laptop asleep, the connection's retries used up, a permission past its 8 hours, the sign-in ended), coming back or opening the menu shows the real state, and a press still copies a working prompt or shows the problem dot (am-51). After a failed attempt to make this tab the one that receives agent changes, the press tries that again, then copies (am-53). The editor's owner can also give the fleet's agents a lasting machine grant for one site (TOOLS-587): it keeps working after the sign-in ends, shows in the menu like any other connection, and the owner's tab links up to it by itself on load or when the site or branch changes, with no new screen or toast; other accounts see and ask for nothing.
+- Files: `src/components/agent-menu.ts`, `src/components/agent-menu.css`, `src/agent-resume.ts`, `worker/machine-grant.ts`, `src/agent-menu-host.ts`, `src/agent-host.ts`, `src/agent-path.ts`, `src/controllers/agent-controller.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-mcp-menu.spec.ts`
 - Steps: `scripts/agents/shots/features/F-agent-01.json`
 
 ### F-agent-02 Wait for MCP and Disconnect MCP
 - Try: With an agent connected, open the project menu and press Wait for MCP; later Disconnect MCP.
-- Good: The agent waits for requests; Disconnect ends every agent on the connection at once. A copy icon sits beside Wait for MCP (not beside Copied, Connect to MCP or Disconnect MCP).
+- Good: The agent waits for requests; Disconnect ends every agent on the connection at once, a machine grant for the site included: its next call is refused with a plain reason (TOOLS-587). A copy icon sits beside Wait for MCP (not beside Copied, Connect to MCP or Disconnect MCP).
 - Files: `src/components/agent-menu.ts`, `src/agent-watch.ts`, `src/icons.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-mcp-menu.spec.ts`
@@ -1158,8 +1158,8 @@ its number unused.
 - Steps: none yet (needs a connected agent)
 
 ### F-agent-04 Ask agent and pins
-- Try: Select an element, press Ask agent and type a request; ask again on the same element; answer a question on its pin, or open a done pin and send a follow-up.
-- Good: A numbered pin shows waiting (blue), the agent on it in that agent's colour with its name, a question (orange) or done (grey, no name); taken by an agent's wait, the pin shows that agent at once; a watchdog's take (an agent that only waits) shows the connection's one agent at work (with several, the spinner until one reads or replies; with none, the watchdog until one acts) and keeps it until done; one element holds several pins side by side, they and Ask agent's note standing clear of a short line just above a heading (an eyebrow) when there is room; every pin's card has a box and Send, and a follow-up reopens the pin for the same agent; that agent's outline on the element has no second name chip; Ask agent stays icon-only; history stays in this browser.
+- Try: Select an element, type a request in the ask field at the start of the edit bar and press Enter; ask again on the same element; answer a question on its pin, or open a done pin and send a follow-up.
+- Good: A numbered pin shows waiting (blue), the agent on it in that agent's colour with its name, a question (orange) or done (grey, no name); taken by an agent's wait, the pin shows that agent at once; a watchdog's take (an agent that only waits) shows the connection's one agent at work (with several, the spinner until one reads or replies; with none, the watchdog until one acts) and keeps it until done; one element holds several pins side by side, standing clear of a short line just above a heading (an eyebrow) when there is room; every pin's card has a box and Send, and a follow-up reopens the pin for the same agent; that agent's outline on the element has no second name chip; the ask field is one short line that widens when pressed, grows to five lines with what is typed and empties once sent; with no agent connected, Connect agent stands there in the strongest shade of the bar's colour; history stays in this browser.
 - Files: `src/components/agent-pins.ts`, `src/components/agent-pins.css`, `src/components/agent-pin-geometry.ts`, `src/components/native-preview-runtime.js`, `src/agent-records.ts`, `shared/agent-requests.ts`, `src/agent-presence.ts`, `src/agent-menu-host.ts`, `src/components/agent-menu.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-mcp.spec.ts`, `tests/native-save/native-agent-pins.spec.ts`, `tests/native-save/native-agent-pins-actual.spec.ts`

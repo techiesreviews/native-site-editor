@@ -533,16 +533,27 @@ test("wait_for_requests hints drive the watchdog: too many waits wait 30 s, a lo
     await h.settle(name);
     const held = Array.from({ length: WAITS_PER_SITE }, () => h.rpc("wait_for_requests", {}));
     while (frames.length < WAITS_PER_SITE) await settle();
-    const over = payload(await h.rpc("wait_for_requests", {}));
+    // Turned away, but not at once: the answer takes the time asked for, so an agent that skips the pause can't loop.
+    const timed = async (waitSeconds: number) => {
+      const from = performance.now(), result = payload(await h.rpc("wait_for_requests", { waitSeconds }));
+      return { result, took: performance.now() - from };
+    };
+    const { result: over, took: overTook } = await timed(1);
+    assert.ok(overTook >= 990, `held ${overTook} ms`);
     assert.deepEqual(over.requests, []);
     assert.match(over.hint, /at most 3 at a time\)\. Wait about 30 seconds, then call wait_for_requests again\./);
     // The tab goes: each held wait is lost, and the watchdog waits a little before the next.
     await h.close(name, editor);
     for (const pending of held) assert.match(payload(await pending).hint, /Wait about 10 seconds, then call wait_for_requests again\./);
     // No tab at all: the editor is closed; wait about a minute.
-    const closed = payload(await h.rpc("wait_for_requests", {}));
+    const { result: closed, took: closedTook } = await timed(1);
+    assert.ok(closedTook >= 990, `held ${closedTook} ms`);
     assert.match(closed.hint, /The editor isn't open/);
     assert.match(closed.hint, /Wait about a minute, then call wait_for_requests again\./);
+    // Asked not to wait, it answers at once.
+    const { result: quick, took: quickTook } = await timed(0);
+    assert.match(quick.hint, /The editor isn't open/);
+    assert.ok(quickTook < 900, `took ${quickTook} ms`);
   } finally { await h.worker.dispose(); }
 });
 

@@ -21,6 +21,10 @@ import {
   type AgentHub,
 } from "./agent-context";
 import {
+  listMachineGrants, MACHINE_GRANT_PATH, machineGrant, machineGrantOwner, markMachineGrantUsed, mintMachineGrant, mintRefused, revokeMachineGrants,
+  type MachineGrant,
+} from "./machine-grant";
+import {
   handleOAuth,
   isOAuthPath,
   resourceMetadataUrl,
@@ -96,6 +100,8 @@ export interface Env extends AgentControlEnv {
   };
   MAINTENANCE_INVENTORY_TOKEN?: string;
   MAINTENANCE_CLEANUP_TOKEN?: string;
+  /** The key that mints machine grants (worker/machine-grant.ts); unset or under 32 characters, minting is off. */
+  MACHINE_GRANT_MINT_KEY?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   GITHUB_APP_SLUG?: string;
@@ -530,12 +536,32 @@ async function previewRoute(request: Request, env: Env, url: URL, fetcher: typeo
  * same generation, within its 8 hours, with agents not paused. One hub read; undefined when the hub cannot be read. */
 export async function liveAgentAllowed(env: Env, agent: LiveAgent): Promise<boolean | undefined> {
   if (!agentControls(env).relay) return false;
+  // A machine grant has no hub and no 8 hours: it stays while its own record is kept for this repository and branch
+  // and its account is still the owner.
+  if (agent.sessionId.startsWith("machine:")) {
+    let machine: MachineGrant | undefined;
+    try { machine = await machineGrant(env, agent.id); } catch { return undefined; }
+    return machine !== undefined && machine.repoId === agent.repoId && machine.branch === agent.branch;
+  }
   let hub: AgentHub | undefined;
   try { hub = await getHub(env, agent.sessionId); } catch { return undefined; }
   const listed = hub?.grants.find(grant => grant.id === agent.id);
   return listed !== undefined && listed.repoId === agent.repoId && listed.branch === agent.branch &&
     listed.generation === agent.generation && listed.createdAt + AGENT_PERMISSION_LIFETIME > Date.now();
 }
+
+/** A revoked connection's agents leave the site's live room now. */
+async function endLiveAgent(env: Env, id: string, repoId: number, branch: string) {
+  await env.SESSIONS.get(env.SESSIONS.idFromName(await liveRoomObjectName(repoId, branch))).fetch(
+    new Request("https://session.internal/live/end-agent", { method: "POST", headers: { [LiveRooms.identityHeader]: JSON.stringify({ agent: { id } }) } }),
+  ).catch(() => undefined); // the revoke already holds: the token is refused on its next call either way
+}
+
+/** A machine grant as the editor's agent menu lists a connection: always used by the fleet's own agents, never auto-revoked. */
+const machineListing = (grant: MachineGrant) => ({
+  id: grant.id, repoId: grant.repoId, repo: grant.repo, branch: grant.branch, generation: 1, via: "machine" as const,
+  createdAt: grant.createdAt, ...(grant.usedAt ? { usedAt: grant.usedAt } : {}), ...(grant.client ? { client: grant.client } : {}),
+});
 
 type AgentConnection = Awaited<ReturnType<typeof authenticateAgent>>;
 interface SignedIn {
@@ -570,6 +596,13 @@ async function route(
   // come from and its body limit, and refuses anything else before any work. The editor's static files pass.
   const admitted = guard(request, url, { editor: () => editorOrigin(env, url.origin), preview: () => previewOrigin(env) });
   if (!admitted) return env.ASSETS.fetch(request);
+  // The owner's own agents: the Worker's mint key, no sign-in (worker/machine-grant.ts). The key is checked first,
+  // so without it even the paused answer is not given.
+  if (path === MACHINE_GRANT_PATH) {
+    const refused = await mintRefused(request, env);
+    if (refused) return refused;
+    return agentControls(env).relay ? mintMachineGrant(request, env, url) : agentsPaused();
+  }
   if (!agentControls(env).relay) {
     if (path === "/mcp") {
       const { pausedMcp } = await import("./mcp");
@@ -733,12 +766,10 @@ async function route(
     const body = await requestJson(request, bodyLimit(request));
     // The first request of a connection marks it used; an MCP client names
     // itself in `initialize`.
-    await markGrantUsed(
-      env,
-      connection.id,
-      connection.grant,
-      connection.hub,
-      body?.method === "initialize" ? body.params?.clientInfo?.name : undefined,
+    const client = body?.method === "initialize" ? body.params?.clientInfo?.name : undefined;
+    await (connection.machine
+      ? markMachineGrantUsed(env, connection.machine, client)
+      : markGrantUsed(env, connection.id, connection.grant, connection.hub, client)
     ).catch((error) => {
       // The hub still lists it unused, so the next request tries again.
       console.error("agent connection's first use not recorded:", error instanceof Error ? error.message : error);
@@ -858,7 +889,13 @@ async function route(
       const hub = await getHub(env, sessionId);
       // A permission past its 8 hours is gone even while the sign-in lasts: the tab forgets its site.
       const grants = (hub?.grants ?? []).filter(grant => grant.createdAt + AGENT_PERMISSION_LIFETIME > Date.now());
-      return json({ grants, controls: { watch: agentControls(env).watch } });
+      // The owner's machine grants last until revoked, so they are listed whatever their age. Only the owner reads
+      // them, and when they cannot be read the editor's own connections are still listed.
+      const machine = await listMachineGrants(env, user.login).catch((error: unknown) => {
+        console.error("machine grants not listed:", error instanceof Error ? error.message : error);
+        return [];
+      });
+      return json({ grants: [...grants, ...machine.map(machineListing)], controls: { watch: agentControls(env).watch } });
     }
     if (path === "/api/agent/revoke") {
       const data = await requestJson(request, bodyLimit(request));
@@ -867,17 +904,26 @@ async function route(
             .filter((grant) => (data.repoId === undefined || grant.repoId === data.repoId) && (data.branch === undefined || grant.branch === data.branch))
             .map((grant) => grant.id)
         : [String(data?.id ?? "")];
+      let found = false;
       for (const id of ids) {
         const grant = await getGrant(env, id).catch(() => undefined);
+        if (grant) found = true;
         if (grant && (grant.sessionId !== sessionId || grant.login !== user.login))
           throw new HttpError(403, "This connection belongs to another editor session.");
         if (grant || /^[a-f0-9]{64}$/.test(id)) await revokeGrant(env, id, sessionId);
         // Its agents leave their live room now; sign-out, rebinding and the 8 hours are caught by the room's own check.
-        if (grant) await env.SESSIONS.get(env.SESSIONS.idFromName(await liveRoomObjectName(grant.repoId, grant.branch))).fetch(
-          new Request("https://session.internal/live/end-agent", { method: "POST", headers: { [LiveRooms.identityHeader]: JSON.stringify({ agent: { id } }) } }),
-        ).catch(() => undefined);
+        if (grant) await endLiveAgent(env, id, grant.repoId, grant.branch);
       }
-      return json({ ok: true, revoked: ids.length });
+      // One id the editor's own connections held is not a machine grant: done, without reading the machine grants.
+      if (!data?.all && found) return json({ ok: true, revoked: 1 });
+      // Then the owner's machine grants: one by its id, or all for the site and branch (Disconnect MCP). The editor's
+      // own connections above are already ended when these cannot be (503: the menu offers to try again).
+      const ended = await revokeMachineGrants(env, user.login, data?.all
+        ? { repoId: data.repoId, branch: data.branch }
+        : { id: String(data?.id ?? "") });
+      if (ended.other) throw new HttpError(403, "This connection belongs to another editor session.");
+      for (const grant of ended.grants) await endLiveAgent(env, grant.id, grant.repoId, grant.branch);
+      return json({ ok: true, revoked: data?.all ? ids.length + ended.grants.length : 1 });
     }
   }
   if (path === "/auth/login") {
@@ -1073,6 +1119,10 @@ async function route(
       // Share preview shows only when a preview Worker is set up (slice 35).
       ...(previewOrigin(env) ? { previewLinks: true } : {}),
       ...(user ? { accounts } : {}),
+      // Only the owner's machine grants exist: the owner's tab looks for one on each site it opens and links up
+      // by itself (src/controllers/agent-controller.ts), with or without one yet, so a grant made later works.
+      // Another account's session is not marked, and its tabs make no agent request.
+      ...(user && machineGrantOwner(env, user.login) ? { machineGrantOwner: true } : {}),
     }, { headers: request.method === "GET" ? await bootSessionHeaders(user) : undefined });
   }
   if (path === "/api/publish") {

@@ -128,6 +128,11 @@ test("registration follows the given order and refuses a missing, an extra or a 
   };
   registrations("a", "b").inOrder(["b", "a"]);
   assert.deepEqual(added, ["b", "a"]);
+  // A call for one tool registers that tool alone; the whole table is still checked.
+  added.length = 0;
+  registrations("a", "b").inOrder(["b", "a"], "a");
+  assert.deepEqual(added, ["a"]);
+  assert.throws(() => registrations("a").inOrder(["a", "b"], "a"), /The MCP tool b has no registration/);
   assert.throws(() => registrations("a").inOrder(["a", "b"]), /The MCP tool b has no registration/);
   assert.throws(() => registrations("a", "c").inOrder(["a"]), /MCP tools outside the tool table: c\./);
   assert.throws(() => registrations("a", "b", "a"), /The MCP tool a is registered twice/);

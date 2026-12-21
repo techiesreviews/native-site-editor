@@ -126,6 +126,8 @@ test("Publish right after Lex reloads waits until his page caught up with the ro
     const trigger = lex.page.locator(".publish-menu__trigger");
     await expect(trigger).toHaveText("Catching up…", { timeout: 2_000 });
     await expect(trigger).toBeDisabled();
+    // What the save takes can't be changed meanwhile: a page ticked now would go out without the wait for its own room.
+    await expect(lex.page.locator(".publish-menu :is(input, .publish-menu__discard):enabled")).toHaveCount(0);
     // Released well within the wait (about 5 s): the save goes out once the page caught up, not when the wait ran out.
     holding = false;
     for (const send of held.splice(0)) send();
@@ -141,6 +143,59 @@ test("Publish right after Lex reloads waits until his page caught up with the ro
     const after = await source(anna.page);
     for (const part of ["Fresh bread: ", "warm "]) expect(count(after, part), part).toBe(1);
     await stillMarked(anna.page);
+  } finally {
+    for (const tab of tabs) await tab.context.close();
+  }
+});
+
+test("Publish right after a reload goes out when the room never answers: the wait ends by itself and the save is made", async ({ browser, baseURL }) => {
+  const anna = await browserTab(browser);
+  const tabs = [anna];
+  try {
+    await openEditor(anna.page, baseURL);
+    const lex = await browserTab(browser, anna.context);
+    tabs.push(lex);
+    // After the reload the others' frames never reach Lex's page; who is in the room still comes through.
+    let silent = false, asked = 0;
+    await lex.context.routeWebSocket(/\/api\/live\/room/, ws => {
+      const server = ws.connectToServer();
+      ws.onMessage(message => { if (silent && typeof message !== "string") asked++; server.send(message); });
+      server.onMessage(message => { if (!silent || typeof message === "string") ws.send(message); });
+    });
+    await openEditor(lex.page, baseURL);
+    await insert(anna.page, '<h1 data-key="hero-title">', "Fresh bread: ");
+    await expect.poll(() => source(lex.page), { timeout: 20_000 }).toContain("Fresh bread: A native browser preview");
+
+    silent = true;
+    await lex.page.reload();
+    await expect(lex.page.locator("#status")).toContainText("Up to date with main", { timeout: 30_000 });
+    await expect.poll(() => asked, { timeout: 20_000 }).toBeGreaterThan(0);
+    const before = await head(lex.page, baseURL);
+    // Keeps what the save sends: the browser doesn't show a gzipped body to the test.
+    await lex.page.evaluate(() => {
+      const send = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        if (String(input).includes("/api/publish?")) {
+          const body = new Response(init!.body).body!.pipeThrough(new DecompressionStream("gzip"));
+          document.documentElement.dataset.sent = await new Response(body).text();
+        }
+        return send(input, init);
+      };
+    });
+    await publishButton(lex.page).click();
+    const trigger = lex.page.locator(".publish-menu__trigger");
+    await expect(trigger).toHaveText("Catching up…", { timeout: 2_000 });
+    // The wait ends by itself: 5 s, and 5 s more when the copy was starting.
+    await expect(trigger).not.toHaveText("Catching up…", { timeout: 11_000 });
+    await expect(lex.page.locator(".publish-menu__message")).toContainText("Saved to GitHub", { timeout: 30_000 });
+    const saved = await head(lex.page, baseURL);
+    expect(saved).not.toBe(before);
+    const body = JSON.parse((await lex.page.locator("html").getAttribute("data-sent"))!) as { liveCopies: string[] };
+    expect(body.liveCopies, "the save names the page's own copy, though the room never answered").toHaveLength(1);
+    // Anna hears the save: her words once, on the saved version.
+    await expect.poll(async () => (await anna.page.request.post(`${baseURL}/api/github/webhook`, pushDelivery(saved))).status()).toBe(200);
+    await expect(anna.page.locator("#revision")).toHaveText(saved.slice(0, 7), { timeout: 20_000 });
+    expect(count(await source(anna.page), "Fresh bread: ")).toBe(1);
   } finally {
     for (const tab of tabs) await tab.context.close();
   }

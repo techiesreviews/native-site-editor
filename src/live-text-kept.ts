@@ -6,7 +6,7 @@
 import { draftKey } from "./drafts";
 import { liveSaves } from "./live-saves";
 import { MAX_LIVE_RECORD } from "../shared/live-copy";
-import { copyAt, metaOf, occurrenceOn, versionsOf } from "./live-versions";
+import { copyAt, metaOf, notesOf, occurrenceOn, readNote, takeNote, takenNotes, versionsOf, writeNote } from "./live-versions";
 import type { LiveVersion } from "./live-text";
 import { LIVE_TEXT_CATCH_UP_MS, META, type CopyContext } from "./live-text-shared";
 
@@ -212,17 +212,14 @@ export function makeNotes(c: CopyContext) {
   function noteOf(version: LiveVersion, from?: string, of = doc) {
     const notes = metaOf(of);
     const fits = (key: string) => {
-      const snapshot = notes.get(`s:${key}`);
-      return snapshot instanceof Uint8Array && typeof notes.get(`t:${key}`) === "string" && savedText(snapshot, of) === version.text;
+      const note = readNote(notes, key);
+      return note !== undefined && savedText(note.snapshot, of) === version.text;
     };
     const own = from === undefined ? undefined : noteKey(from, version.text);
     if (own && fits(own)) return own;
-    const taken = new Set<unknown>();
-    for (const [key, value] of notes.entries()) if (key.startsWith("g:")) taken.add(value);
-    for (const [key, over] of notes.entries()) {
-      if (!key.startsWith("t:") || typeof over !== "string") continue;
+    const taken = takenNotes(notes);
+    for (const { key: note, from: over } of notesOf(notes)) {
       // Only a note of this very text (its key says so) is made again to be sure.
-      const note = key.slice(2);
       if (note !== own && !taken.has(note) && (note === noteKey(over, version.text) || note === savedKey(version.text)) && fits(note)) return note;
     }
     return undefined;
@@ -232,7 +229,7 @@ export function makeNotes(c: CopyContext) {
   function noteRecord(version: LiveVersion, from: string, snapshot: Uint8Array, into = doc) {
     if (savedText(snapshot, into) !== version.text) return undefined;
     const key = noteKey(from, version.text), notes = metaOf(into);
-    if (noteOf(version, from, into) !== key) into.transact(() => { notes.set(`s:${key}`, snapshot); notes.set(`t:${key}`, from); }, META);
+    if (noteOf(version, from, into) !== key) into.transact(() => { writeNote(notes, key, snapshot, from); }, META);
     return key;
   }
   /** `noteOf`, waiting for the note (as long as a catch-up may take) while it has not come. */
@@ -265,9 +262,8 @@ export function makeNotes(c: CopyContext) {
   function noteCopy(from: string, version?: string) {
     const noted = noteKey(from, text.toString()), snapshot = Y.encodeSnapshot(Y.snapshot(doc));
     doc.transact(() => {
-      meta.set(`s:${noted}`, snapshot);
-      meta.set(`t:${noted}`, from);
-      if (version) meta.set(`g:${version}`, noted);
+      writeNote(meta, noted, snapshot, from);
+      if (version) takeNote(meta, version, noted);
     }, META);
     return snapshot;
   }
@@ -298,7 +294,7 @@ export function makeNotes(c: CopyContext) {
     const sha = file.baseSha, node = c.keptBase ? occurrenceOn(c.github.versions(), c.keptBase, sha) : sha;
     if (!versionsOf(c.github.versions()).has(node)) {
       const noted = noteOf({ sha, text: file.base }, c.keptBase);
-      if (noted) doc.transact(() => { meta.set(`g:${node}`, noted); }, META);
+      if (noted) doc.transact(() => { takeNote(meta, node, noted); }, META);
       // Saved without a note (not through the publish menu), while the copy holds that very text: the copy is that version.
       else if (c.keptBase && text.toString() === file.base) noteCopy(c.keptBase, node);
     }

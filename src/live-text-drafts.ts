@@ -7,7 +7,7 @@
 import { applyChanges, diffRange, type DraftEvent, type TextChange } from "./draft-store";
 import { liveAuthor } from "./live-author";
 import { mergeText, runChanges } from "./text-merge";
-import { edgeTo as edgeFor, edges, items, metaOf, occurrenceOn, shaOf, textAt, versionsOf, wordRuns } from "./live-versions";
+import { edgeTo as edgeFor, edges, items, metaOf, occurrenceOn, shaOf, takeNote, textAt, versionsOf, wordRuns, writeNote } from "./live-versions";
 import { noteKey, type KeptCopy } from "./live-text-kept";
 import { changesBetween, LOCAL, START, type CopyContext, type Doc, type Yjs } from "./live-text-shared";
 
@@ -123,7 +123,7 @@ export function makeDrafts(c: CopyContext) {
     const node = occurrenceOn(all, ownBase, sha);
     if (versionsOf(all).has(node)) return;
     const noted = noteKey(ownBase, saved), snapshot = Y.encodeSnapshot(Y.snapshot(own)), notes = metaOf(own);
-    own.transact(() => { notes.set(`s:${noted}`, snapshot); notes.set(`t:${noted}`, ownBase!); notes.set(`g:${node}`, noted); });
+    own.transact(() => { writeNote(notes, noted, snapshot, ownBase!); takeNote(notes, node, noted); });
     ownBase = node;
   }
   /** What the draft took on while the own copy stands for it (`changes`, from the end back), put into it: an agent's change

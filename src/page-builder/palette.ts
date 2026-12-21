@@ -99,7 +99,7 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 const BAR_ICONS: Record<string, string> = {
   "Move up": "arrow-up", "Move down": "arrow-down", Duplicate: "copy", Remove: "trash",
   Bold: "bold", Italic: "italic", Link: "link", "Remove link": "link", Address: "link",
-  "Ask agent": "sparkle", "Heading level": "text", "Text size": "text", "Alt text": "image",
+  "Ask agent": "sparkle", "Connect agent": "sparkle", "Heading level": "text", "Text size": "text", "Alt text": "image",
 };
 const BAR_SHORTCUTS: Record<string, Keys[]> = {
   "Move up": [["Alt", "ArrowUp"]],
@@ -110,8 +110,9 @@ const BAR_SHORTCUTS: Record<string, Keys[]> = {
   Italic: [["Mod", "I"]],
   Link: [["Mod", "K"]],
 };
+const AGENT_KEYWORDS = ["agent", "ai", "request", "claude", "codex"];
 const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-// The edit bar's button for a control, to open its field or note.
+// The edit bar's button for a control, to open its field.
 function barButton(label: string): HTMLButtonElement | undefined {
   const buttons = [...document.querySelectorAll<HTMLButtonElement>(".edit-bar button")];
   return buttons.find((item) => item.getAttribute("aria-label") === label) ??
@@ -151,10 +152,10 @@ function selectionCommands(deps: EditorPaletteDeps): Command[] {
     () => announceRefusal(deps, "The selection changed. Reopen the command palette and try again."));
   const kind = model.kind;
   const out: Command[] = [];
-  // Fields (Address, Label, Alt text) and Ask agent come after what acts at once.
+  // Fields (Address, Label, Alt text) and the agent's come after what acts at once.
   const later: Command[] = [];
   const add = (control: EditBarControl, title: string, run: () => void, extra: Partial<Command> = {}) => {
-    (control.kind === "address" || control.kind === "prompt" ? later : out).push({
+    (control.kind === "address" || control.kind === "prompt" || control.label === "Connect agent" ? later : out).push({
       id: `selection.${slug(title)}`,
       title,
       hint: kind,
@@ -169,7 +170,7 @@ function selectionCommands(deps: EditorPaletteDeps): Command[] {
   for (const control of model.controls) {
     if (control.kind === "button") {
       if (control.disabled) continue;
-      add(control, control.ariaLabel ?? control.label, control.onPress, control.label === "Remove" ? { keywords: ["delete", "backspace", "remove the selected element", "when not typing", "selection", kind.toLowerCase()] } : {});
+      add(control, control.ariaLabel ?? control.label, control.onPress, control.label === "Connect agent" ? { group: "Agent", keywords: AGENT_KEYWORDS } : control.label === "Remove" ? { keywords: ["delete", "backspace", "remove the selected element", "when not typing", "selection", kind.toLowerCase()] } : {});
     } else if (control.kind === "select") {
       for (const option of control.options) {
         if (option.value === control.value || option.value === "custom") continue;
@@ -180,7 +181,7 @@ function selectionCommands(deps: EditorPaletteDeps): Command[] {
     } else if (control.kind === "address") {
       add(control, control.warning ? `${control.label} (${control.warning.toLowerCase()})` : control.label, () => barButton(control.label)?.click(), { keywords: ["edit", control.label.toLowerCase()] });
     } else if (control.kind === "prompt") {
-      add(control, `${control.label}…`, () => barButton(control.label)?.click(), { group: "Agent", icon: "sparkle", keywords: ["agent", "ai", "request", "claude", "codex"] });
+      add(control, `${control.label}…`, () => document.querySelector<HTMLElement>(".edit-bar__ask-input")?.focus(), { group: "Agent", icon: "sparkle", keywords: AGENT_KEYWORDS });
     }
   }
   // Select parent: the element around the selection (not past the page's body).
@@ -390,7 +391,7 @@ export function mountEditorPalette(host: HTMLElement, deps: EditorPaletteDeps) {
       // Monaco's own ⌘K chords (⌘K ⌘C comments a line…) stay in the code; ⌘P works there.
       if (inCode) return;
       // In the edit bar with text selected, ⌘K links it (the bar's own shortcut).
-      if (element?.closest(".edit-bar, .edit-bar__popover, .edit-bar__note") && deps.textSelected()) return;
+      if (element?.closest(".edit-bar, .edit-bar__popover") && deps.textSelected()) return;
       if (otherModalOpen()) return;
       event.preventDefault();
       event.stopPropagation();

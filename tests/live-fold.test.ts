@@ -5,7 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as Y from "yjs";
-import { birthUpdate, clashes, draftUpdate, edgeClient, edgeTo, edgeUpdate, edges, newestOf, occurrenceAfter, occurrenceOn, textAt, tipOf, wholeWords, type Edge } from "../src/live-versions.ts";
+import { birthUpdate, clashes, draftUpdate, edgeClient, edgeTo, edgeUpdate, edges, metaOf, newestOf, notesOf, occurrenceAfter, occurrenceOn, readNote, takeNote,
+  takenNotes, textAt, tipOf, wholeWords, writeNote, type Edge } from "../src/live-versions.ts";
 import { mergeText } from "../src/text-merge.ts";
 import { diffRange } from "../src/draft-store.ts";
 import type { TextChange } from "../src/draft-store.ts";
@@ -59,6 +60,25 @@ test("a word typed here and saved, coming in again as GitHub's: the second goes,
   const found = clashes(Y, doc, all, edgeTo(all, V1)!, client => client === 7, (client, clock) => Y.isDeleted(gone, Y.createID(client, clock)));
   assert.equal(found.clashed, false);
   assert.equal(settle(doc, 7, typed).settled, github);
+});
+
+test("a save's note reads back whole, and once a version takes it the copy holds that version as the saved copy", async () => {
+  const doc = await copyOf("one two");
+  doc.getText("source").insert(7, " three");
+  const meta = metaOf(doc), snapshot = Y.encodeSnapshot(Y.snapshot(doc));
+  doc.transact(() => { writeNote(meta, "k", snapshot, V0); });
+  meta.set("t:half", V0); // A note missing its copy is no note.
+  assert.deepEqual(readNote(meta, "k"), { snapshot, from: V0 });
+  assert.equal(readNote(meta, "half"), undefined);
+  assert.deepEqual([...notesOf(meta)].map(note => note.key).sort(), ["half", "k"]);
+  assert.equal(edgeTo(edges(Y, doc), V1), undefined);
+  assert.deepEqual([...takenNotes(meta)], []);
+
+  doc.transact(() => { takeNote(meta, V1, "k"); });
+  const edge = edgeTo(edges(Y, doc), V1)!;
+  assert.deepEqual({ id: edge.id, from: edge.from, snapshot: edge.snapshot }, { id: `g:${V1}`, from: V0, snapshot });
+  assert.equal(textAt(Y, doc, edges(Y, doc), V1), "one two three");
+  assert.deepEqual([...takenNotes(meta)], ["k"]);
 });
 
 test("a text GitHub brings back (A to B to A to B to A) is its next occurrence, after the one before it, and the tip from it (am-59)", () => {

@@ -19,12 +19,12 @@ test("other imports keep their own resolution", () => {
   assert.equal(resolveMonacoDompurify("./dompurify/dompurify.js", undefined), undefined);
 });
 
-test("the redirected DOMPurify is past the critical advisories", () => {
-  // dompurify <=3.4.16 is critical (GHSA-cg2g-xh64-v4q7, GHSA-mrv2-3pqr-j5jr, GHSA-c6gr-qvv4-5v3f).
+test("the redirected DOMPurify is past the high advisories", () => {
+  // dompurify <3.4.18 (GHSA-qm7q-q8h9-jg8q) and <3.5.0 (GHSA-hrxw-jjj6-2g2j, high); 3.5.0 fixes both.
   const version = readFileSync(dompurifyEntry, "utf8").match(/@license DOMPurify (\d+)\.(\d+)\.(\d+)/);
   assert.ok(version, "no DOMPurify licence header in the package's ES build");
-  const [major, minor, patch] = version.slice(1).map(Number);
-  assert.ok(major > 3 || (major === 3 && (minor > 4 || (minor === 4 && patch >= 17))), `DOMPurify ${version.slice(1).join(".")} is still affected`);
+  const [major, minor] = version.slice(1).map(Number);
+  assert.ok(major > 3 || (major === 3 && minor >= 5), `DOMPurify ${version.slice(1).join(".")} is still affected`);
 });
 
 test("the plugin runs in the build and in the dev server's pre-bundling", () => {

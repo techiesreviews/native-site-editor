@@ -18,7 +18,8 @@ import { blobOfDataUrl } from "./data-url-blob";
 import { nativeKindLabel } from "./native-structure";
 import { TEXT_LINE_TAGS } from "./page-builder/rules/text-level";
 import { createGuestTextEdits } from "./guest-text-edits";
-import { GUEST_PICTURES_MAX, type GuestMessage, type HostMessage } from "./live-session";
+import { createEditBarThumbnails } from "./edit-bar-thumbnails";
+import { type GuestMessage, type HostMessage } from "./live-session";
 
 type FrameLink = ReturnType<typeof createPreviewLink>;
 interface Selected extends Target { tag: string; link: string | undefined; rect: SelectionRect }
@@ -28,7 +29,6 @@ interface Selected extends Target { tag: string; link: string | undefined; rect:
 const ACCEPT = "image/*";
 const SOURCES_MS = 10_000;
 const MEASURE_MS = 8_000;
-const WANT_MS = 15_000;
 const key = (target: Target | undefined) => target ? `${target.path}#${target.node.join(".")}` : "";
 
 function base64(file: File) {
@@ -84,10 +84,7 @@ export function createGuestEditBar(options: GuestEditBarOptions) {
   let selected: Selected | undefined;
   let closed = false;
   // The site pictures' small copies, when those not yet come were asked for, and the picker's tiles waiting for them.
-  const thumbnails = new Map<string, string>();
-  const wanted = new Map<string, number>();
-  const waiting = new Map<string, Set<(url: string | undefined) => void>>();
-  let thumbnailRetry: ReturnType<typeof setInterval> | undefined;
+  const thumbnails = createEditBarThumbnails({ request: (paths) => send({ t: "want", paths }) });
   // Each request waiting for its answer from Lex's tab, by number.
   const asks = createGuestAsks(send);
   // The address typed into the link's field, sent when the field closes (one Undo step for Lex).
@@ -140,41 +137,6 @@ export function createGuestEditBar(options: GuestEditBarOptions) {
     answered: (reason) => { if (selected) answered(selected, reason); },
   });
 
-  // A small copy asked for and never come (none could be made, or the message was lost) is asked for again later.
-  function want(paths: string[]) {
-    const now = Date.now();
-    const missing = paths.filter((path) => !thumbnails.has(path) && !(now - (wanted.get(path) ?? -Infinity) < WANT_MS));
-    for (let at = 0; at < missing.length; at += GUEST_PICTURES_MAX) {
-      const batch = missing.slice(at, at + GUEST_PICTURES_MAX);
-      batch.forEach((path) => wanted.set(path, now));
-      send({ t: "want", paths: batch });
-    }
-  }
-  /** Keep a tile's read open for a late copy; retry a lost request until the picker closes. */
-  function thumbnail(path: string) {
-    const known = thumbnails.get(path);
-    if (known) return Promise.resolve<string | undefined>(known);
-    return new Promise<string | undefined>((resolve) => {
-      const list = waiting.get(path) ?? new Set();
-      waiting.set(path, list);
-      const done = (url: string | undefined) => {
-        list.delete(done);
-        if (!list.size && waiting.get(path) === list) waiting.delete(path);
-        if (!waiting.size) { clearInterval(thumbnailRetry); thumbnailRetry = undefined; }
-        resolve(url);
-      };
-      list.add(done);
-      thumbnailRetry ??= setInterval(() => want([...waiting.keys()]), WANT_MS);
-      want([path]);
-    });
-  }
-
-  function stopThumbnails() {
-    clearInterval(thumbnailRetry);
-    thumbnailRetry = undefined;
-    for (const list of [...waiting.values()]) for (const done of [...list]) done(undefined);
-  }
-
   // The picture changes wait (a photo is read, Lex's page is asked for) and check after each wait that they may still
   // be sent (src/guest-picture-changes.ts).
   const pictures = createGuestPictureChanges({
@@ -191,7 +153,7 @@ export function createGuestEditBar(options: GuestEditBarOptions) {
     load: async () => ({ key: "guest", collections: [], items: (context?.pictures ?? []).map((path) => ({ path })), metadata: {}, usage: {} }),
     blob: async (path) => {
       // A picture sent as a data: address, as bytes: the page may not fetch data: or blob: addresses (public/_headers).
-      const held = options.picture(path), url = held?.startsWith("data:") ? held : await thumbnail(path);
+      const held = options.picture(path), url = held?.startsWith("data:") ? held : await thumbnails.get(path);
       const blob = url && blobOfDataUrl(url);
       if (!blob) throw new Error("That picture could not be shown.");
       return blob;
@@ -208,18 +170,18 @@ export function createGuestEditBar(options: GuestEditBarOptions) {
    * (a site picture, or the guest's file as an upload) and closes once Lex's tab wrote it; else it stays open saying why. */
   async function replace(target: Target, place: string) {
     if (!still(target)) return;
-    want(context?.pictures ?? []);
+    thumbnails.want(context?.pictures ?? []);
     const { openMediaPicker, closeMediaPicker } = await import("./page-builder/media-picker");
     closePicker = () => closeMediaPicker();
     if (!still(target)) return;
     await openMediaPicker({
       adapter: library, accept: ACCEPT, place, chooseOnly: true,
-      onClose: stopThumbnails,
+      onClose: thumbnails.stop,
       onPick: async (image, cancelled, held) => {
         // The picture already there is no change; a written one clears the last refusal.
         const done = await pictures.choose(target, image.path, held?.chosen?.()?.request.file, cancelled);
         if (done === "written") answered(target, undefined);
-        if (done) stopThumbnails();
+        if (done) thumbnails.stop();
       },
     });
   }
@@ -381,13 +343,7 @@ export function createGuestEditBar(options: GuestEditBarOptions) {
         if (message.to === me) asks.heard();
       } else if (message.t === "pictures") {
         if (message.to !== me || !message.pictures || typeof message.pictures !== "object") return true;
-        for (const [path, url] of Object.entries(message.pictures)) {
-          wanted.delete(path);
-          if (typeof url !== "string" || !url.startsWith("data:image/")) continue;
-          thumbnails.set(path, url);
-          for (const done of [...waiting.get(path) ?? []]) done(url);
-          waiting.delete(path);
-        }
+        for (const [path, url] of Object.entries(message.pictures)) thumbnails.put(path, url);
       } else return false;
       return true;
     },
@@ -397,7 +353,7 @@ export function createGuestEditBar(options: GuestEditBarOptions) {
       closed = true;
       textEdits.close();
       // Tiles still waiting for a small copy get none.
-      stopThumbnails();
+      thumbnails.stop();
       status.remove();
       stops.forEach((stop) => stop());
       popup?.cancel();
