@@ -1178,7 +1178,8 @@ export async function handleMcp(
     }
     if (job === "update") return answer(known ? { resultType: "complete" } : undefined);
     if (job === "look" && !known) return answer(undefined);
-    if (job === "look") response = siteServer(connection, env, origin, exchange).jobs.look(taskId).then(answer);
+    // A look waits like wait_for_requests and needs no other tool: registering all of them cost CPU on every look (ticket am-57).
+    if (job === "look") response = siteServer(connection, env, origin, exchange, "wait_for_requests").jobs.look(taskId).then(answer);
     else {
       const created = startJob(body?.params?.arguments);
       if (created) return answer(created);
