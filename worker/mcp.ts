@@ -880,15 +880,18 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
    */
   async function waitOnce(call: Calls, all: boolean, waitMs: number): Promise<{ result: CallToolResult; waitOn?: { retryMs: number; why: string }; refused?: true; cancelled?: true }> {
     const watching = agentControls(env).watch;
-    const outcome = await call.requestCommand("wait_for_requests", { all }, watching ? waitMs : 0);
+    const heldMs = watching ? waitMs : 0;
+    const outcome = await call.requestCommand("wait_for_requests", { all }, heldMs);
     // A look that ended its job's wait the tab already had (the command changed between looks, ticket am-54)
     // gives the job's only final answer, even with nothing come: its hint brings back what that wait took.
     // A replaced look still works: the newest look gives the job's answer (the relay never marks one; a guard only).
-    if (!outcome.tookOver || outcome.code === "replaced") return answerWait(outcome, watching);
-    const once = answerWait(outcome, watching, TOOK_OVER_HINT);
+    if (!outcome.tookOver || outcome.code === "replaced") return answerWait(outcome, watching, heldMs);
+    const once = answerWait(outcome, watching, heldMs, TOOK_OVER_HINT);
     return once.waitOn ? { result: once.result } : once;
   }
-  function answerWait(outcome: Awaited<ReturnType<Calls["requestCommand"]>>, watching: boolean, more?: string): Awaited<ReturnType<typeof waitOnce>> {
+  /** `heldMs`: how long a wait turned away is held before its answer, so its hint asks only for the rest of the pause. */
+  function answerWait(outcome: Awaited<ReturnType<Calls["requestCommand"]>>, watching: boolean, heldMs: number, more?: string): Awaited<ReturnType<typeof waitOnce>> {
+    const again = (retryMs: number) => `Wait about ${Math.round((retryMs - heldMs) / 1000)} seconds, then call wait_for_requests again.`;
     const hinted = (requests: unknown[], hint?: string) => waited(requests, [hint, more].filter(Boolean).join(" ") || undefined);
     if (outcome.ok && outcome.result) {
       if (!outcome.result.ok) return { result: failure([outcome.result.message, more].filter(Boolean).join(" ")) };
@@ -901,12 +904,12 @@ function siteServer(connection: Connection, env: Env, origin: string, exchange: 
     // still works; the newest look gives its answer (ticket am-54), with what an ended sent wait may have taken.
     if (outcome.code === "replaced") return { result: waited([]), waitOn: { retryMs: JOB_POLL_MS, why: "Waiting for a request from the editor." } };
     if (outcome.code === "editor-unavailable") {
-      const why = editorClosedMessage(origin, connection.workspace, "Wait about a minute, then call wait_for_requests again.");
+      const why = editorClosedMessage(origin, connection.workspace, again(60_000));
       return { result: hinted([], why), waitOn: { retryMs: 60_000, why: editorClosedMessage(origin, connection.workspace, "This job keeps waiting.") }, refused: true };
     }
     if (outcome.code === "waiting") {
       const why = `Other agents already wait for this site's requests (at most ${WAITS_PER_SITE} at a time).`;
-      return { result: hinted([], `${why} Wait about 30 seconds, then call wait_for_requests again.`), waitOn: { retryMs: 30_000, why }, refused: true };
+      return { result: hinted([], `${why} ${again(30_000)}`), waitOn: { retryMs: 30_000, why }, refused: true };
     }
     const result = hinted([], `The editor did not answer this wait (${outcome.code ?? "connection lost"}). Wait about 10 seconds, then call wait_for_requests again. Requests it took come back with all: true.`);
     if (outcome.code === "cancelled") return { result, cancelled: true };
