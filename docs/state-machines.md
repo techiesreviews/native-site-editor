@@ -113,11 +113,11 @@ Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, the ke
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
-| idle, refused or failed | press Publish | catching up | no save of this branch runs; at least one change is ticked; the page has a live room to wait for | `src/components/publish-menu.ts:306` |
+| idle, refused or failed | press Publish | catching up | no save of this branch runs; at least one change is ticked; the page has a live room to wait for | `src/save-run.ts:47` |
 | idle, refused or failed | press Publish, nothing to wait for | sending | the same | `src/save-run.ts:43` |
 | catching up | the room caught up | sending | the picks are still the same changes | `src/save-run.ts:51` |
 | catching up | no pick is left, or one became another change | failed | - | `src/save-run.ts:52` |
-| sending | the drafts hold uploads | sending | what sends them has loaded before anything is saved | `src/components/publish-menu.ts:330` |
+| sending | the drafts hold uploads | sending | what sends them has loaded before anything is saved | `src/components/publish-menu.ts:327` |
 | sending | server answers 409 with conflicts | refused | GitHub still differs after the branch was checked again | `src/components/publish-menu.ts:351` |
 | sending | server answers 401 | idle | the sign-in page says it expired | `src/components/publish-menu.ts:349` |
 | sending | another account is signed in | failed | nothing is written; the notice offers the way back | `src/components/publish-menu.ts:302` |
