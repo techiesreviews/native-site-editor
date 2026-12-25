@@ -293,6 +293,7 @@ main().catch(error => { console.error(error); process.exit(1); });
     const result = spawnSync("chmod", ["+x", join(root, file)]);
     assert.equal(result.status, 0);
   }
+  // A 60 s limit only stops a hung command; a kit launch on a busy machine can take over 15 s.
   const run = (args: string[], env: NodeJS.ProcessEnv = {}) => spawnSync(kit, ["specs", ...args], {
     cwd: root, env: { ...kitEnv(), ASE_SPEC_SHARDS: undefined, KIT_SPECS_FREE_SLOTS: undefined, KIT_BUILDER_TICKET: undefined, KIT_ROOT: root, KIT_COMMANDS_DIR: commands, KIT_SPECS_RUNNER: join(root, "fake-runner"), ...env }, encoding: "utf8", timeout: 60_000,
   });

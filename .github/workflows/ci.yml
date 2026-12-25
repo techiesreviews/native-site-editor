@@ -1,5 +1,5 @@
-# The required pull-request check "CI / checks": the same checks as
-# deploy-preview.yml (types, units, lint, byte budget, @smoke browser tests),
+# The required pull-request check "CI / checks": the checks deploy-preview.yml
+# runs one after another (types, units, lint, byte budget, @smoke browser tests),
 # on every pull request and merge group into dev or main. The checks run side
 # by side (static checks, units in 2 shards, smoke in 2 shards), and the job
 # "checks" passes only when every one of them passed. A newer push to the

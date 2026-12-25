@@ -88,6 +88,7 @@ test("shots config validates app root and overrides only the server cwd", async 
   const dir = await temp();
   const env = { ...kitEnv(), ASE_TEST_PORT: "5299", ASE_KIT_SHOTS_REQUEST: "test" };
   delete env.ASE_KIT_SHOTS_APP_ROOT;
+  // A 60 s limit only stops a hung command; a kit launch on a busy machine can take over 15 s.
   const run = (override: Record<string, string> = {}) => spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
     "import config from './scripts/agents/shots/config.ts'; console.log(JSON.stringify(config));",
   ], { env: { ...env, ...override }, encoding: "utf8", timeout: 60_000 });

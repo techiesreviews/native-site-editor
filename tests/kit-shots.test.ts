@@ -121,6 +121,7 @@ test("index retains dimensions, files, sizes, failed attempts and layout finding
 });
 
 test("kit shots help and invalid arguments finish without starting a server", () => {
+  // A 60 s limit only stops a hung command; a kit launch on a busy machine can take over 15 s.
   const run = (args: string[]) => spawnSync("scripts/agents/kit", ["shots", ...args], { env: kitEnv(), encoding: "utf8", timeout: 60_000 });
   const help = run(["--help"]);
   assert.equal(help.status, 0, help.stderr);

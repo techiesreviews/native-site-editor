@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ts, parse, walk, strip, literal, member, finding, nameFindings, sourceFiles, readSource, unallowed, type AllowlistEntry, type Detector, type Finding } from "./support/source-guard.ts";
+import { ts, parse, walk, strip, literal, member, finding, nameFindings, sourceFiles, readSource, unallowed, staleEntries, type AllowlistEntry, type Detector, type Finding } from "./support/source-guard.ts";
 
 const rootTemplates: Detector = (source, file) => {
   const tree = parse(source, file), hits: Finding[] = [];
@@ -72,4 +72,7 @@ test("root-address writers and readers have only measured migration exceptions",
   assert.ok(files.includes("shared/starting-point.ts"));
   assert.ok(files.includes("src/components/native-preview-runtime.js"));
   assert.deepEqual(unallowed(hits, allowlist), []);
+});
+test("every migration exception still matches its exact count", () => {
+  assert.deepEqual(staleEntries(hits, allowlist), []);
 });

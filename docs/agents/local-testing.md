@@ -27,8 +27,9 @@ run timing through `timing.sh`. Stop only processes you started.
   run always finishes; pushes made meanwhile are tested together by the next
   run); the run summary lists each failure. Pull requests (`ci.yml`, **CI / checks**, static checks, units and `@smoke` as
   parallel jobs, each test group in 2 shards) and the dev preview (`deploy-preview.yml`):
-  only `@smoke`. On CI a failed browser test runs once more (`retries` in
-  `playwright.config.ts`); a pass on the retry shows as flaky in the report.
+  only `@smoke`. In the full suite only, a failed browser test runs once more
+  (`ASE_RETRIES=1`); a pass on the retry is listed as flaky in the run summary.
+  `TEST_SHARD=1/2 npm test` runs half the unit tests (POSIX shells, as on CI).
 - Specs a change reaches: `scripts/agents/kit specs --affected` picks them and
   their fixture groups; the commands below run groups by hand.
 - Default group: `port.sh npx playwright test --project=native-save --grep-invert "@actual|@native-static" --workers=1 <files>`
