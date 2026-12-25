@@ -17,6 +17,11 @@ import "./publish-menu.css";
 // The comparison and its look load on first use: they stay out of the editor's boot.
 const loadComparison = lazyModule(() => import("./publish-diff"));
 const loadSendUploads = lazyModule(() => import("../send-uploads"));
+const loadFirstSave = lazyModule(() => import("../first-save"));
+/** Part of a save that loads with it, before anything is saved. */
+const part = <T>(load: () => Promise<T>) => load().catch(() => {
+  throw new Error("Publishing could not load. Reload this tab, then publish again. Your drafts are kept.");
+});
 
 // Paths a save was refused for, by draft key: GitHub changed them (or
 // deleted them, `gone`) since their drafts began. Each is said until its
@@ -324,13 +329,11 @@ export function createPublishMenu(options: {
   async function publish(chosen: FileChange[]) {
     const submitted: SavedDraft[] = chosen.flatMap(change => change.drafts);
     // Uploaded files go up first; the button says so, then goes back to saving. What sends them is there before anything is saved.
-    const sender = uploadDrafts(submitted).length ? await loadSendUploads().catch(() => {
-      throw new Error("Publishing could not load. Reload this tab, then publish again. Your drafts are kept.");
-    }) : undefined;
+    const sender = uploadDrafts(submitted).length ? await part(loadSendUploads) : undefined;
     const upload = async () => {
       if (!sender) return;
       moveSave(save, "Uploading…");
-      await sender.sendUploads(uploadBytes(), options.scope, submitted, sender.postUpload);
+      await sender.sendUploads(uploadBytes(), options.scope, submitted);
       moveSave(save, "Publishing…");
     };
     // One commit of `files` on top of `base`; resolves to nothing when the
@@ -375,48 +378,24 @@ export function createPublishMenu(options: {
     const files = publishFiles(chosen);
     let data: PublishResult | undefined;
     if (head === EMPTY_COMMIT) {
-      // An empty repository: GitHub makes its first commit from one text
-      // file (worker/publish.ts), the home page when it is chosen; the
-      // rest, uploads included, follow on top of it.
-      const first =
-        files.find((file) => file.path === "index.html" && !file.sha && !file.delete) ??
-        files.find((file) => !file.sha && !file.delete && file.baseSha === null);
-      if (!first) throw new Error("The first save to an empty repository needs a new text file, such as index.html. Select one too.");
-      const saved = chosen.filter((change) => change.path === first.path).flatMap((change) => change.drafts);
-      const firstNames = await gather(saved);
-      const started = await post([first], head, firstNames.authors);
-      if (!started) return;
-      const rest = files.filter((file) => file !== first);
-      // When the rest is not saved, the first commit stands: its file is GitHub's now.
-      const keepFirst = () => {
-        settle(started, firstNames.sent);
-        options.onPublished(started, saved);
-      };
-      if (!rest.length) { settle(started, firstNames.sent); data = started; }
-      else {
-        try {
-          await upload();
-          const restNames = await gather(submitted.filter((draft) => !saved.includes(draft)));
-          const after = await post(rest, started.commit, restNames.authors);
-          if (!after) { keepFirst(); return; }
-          settle(started, firstNames.sent);
-          settle(after, restNames.sent);
-          data = { ...after, files: [...started.files, ...after.files], deleted: after.deleted ?? [] };
-        } catch (error) {
-          keepFirst();
-          throw error;
-        }
-      }
+      data = await (await part(loadFirstSave)).saveFirst(chosen, files, {
+        account: options.scope.account, upload, published: options.onPublished,
+        async commit(files, base, drafts) {
+          const { authors, sent } = await gather(drafts);
+          const result = await post(files, base, authors);
+          return result && { result, settle: () => settle(result, sent) };
+        },
+      });
     } else {
       // Uploaded files become GitHub blobs first; the commit names them.
       const { authors, sent } = await gather(submitted);
       await upload();
       data = await post(files, head, authors);
-      if (!data) return;
-      settle(data, sent);
+      if (data) settle(data, sent);
     }
+    if (!data) return;
     // Reconcile even if the user navigated away while the request was in flight.
-    options.onPublished(data as PublishResult, submitted);
+    options.onPublished(data, submitted);
     // Another file's menu says it when this one is gone.
     if (disposed && !save.draws.size) return;
     // Following the deploy (site-actions.ts) took over the status; else it is just Saved.

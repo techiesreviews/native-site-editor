@@ -5,14 +5,14 @@ import { uploadDrafts, uploadKey, type UploadBytes } from "./uploads";
 
 /**
  * Before a save: each upload among `drafts` becomes a GitHub blob, by
- * `send` (a POST to `/api/blob`), which answers the blob's SHA. Throws when
+ * `send`, which answers the blob's SHA. Throws when
  * bytes are missing or GitHub stored something else; nothing is committed then.
  */
 export async function sendUploads(
   bytes: UploadBytes,
   scope: DraftScope,
   drafts: SavedDraft[],
-  send: (scope: DraftScope, blob: Blob, sha: string) => Promise<string>,
+  send = postUpload,
 ) {
   const sent = new Set<string>();
   for (const draft of uploadDrafts(drafts)) {
