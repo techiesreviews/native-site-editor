@@ -52,7 +52,7 @@ export function createPublishMenu(options: {
   currentPath: string;
   onPublished: (result: PublishResult, submitted: SavedDraft[]) => void;
   onExpired: () => void;
-  /** A save failed with this menu gone or its panel closed, so the panel does not show it; or for another account (AccountChanged), which needs a way back. */
+  /** A save failed with this menu gone or its panel closed, so the panel does not show it. A refusal for another account (AccountChanged) closes the panel first. */
   onFailed?: (error: unknown) => void;
   /** Asks to discard every draft of the branch. */
   onDiscardAll?: () => void;
@@ -297,9 +297,10 @@ export function createPublishMenu(options: {
     trigger.disabled = true;
     panel.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, .publish-menu__discard").forEach(control => control.disabled = true);
   }
-  /** Says a failure where the user is when this menu's panel does not show it, or not all of it. */
+  /** Says a failure where the user is when this menu's panel does not show it. The way back to another account stands in the notice, which the panel would cover. */
   function tellAway(error: unknown) {
-    if (disposed || !dropdown.isOpen() || error instanceof AccountChanged) options.onFailed?.(error);
+    if (error instanceof AccountChanged) dropdown.close();
+    if (disposed || !dropdown.isOpen()) options.onFailed?.(error);
   }
   async function send() {
     if (save.doing) return;
