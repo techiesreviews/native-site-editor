@@ -359,7 +359,7 @@ export function createPublishMenu(options: {
         // A refused file can settle by itself (the newer commit folds in): only what still waits after that is told away.
         // The save goes on until then, so no other one starts in between, in this tab or another.
         const said = refusedNotice(options.scope);
-        await options.onRefused?.().catch(() => {});
+        await options.onRefused?.().catch(() => {}); // Safe to drop: a lookup that fails changes nothing, and the refusal is told next.
         const left = refusedNotice(options.scope);
         if (left) tellAway(new Error(left), refusedIn(options.scope));
         if (said) return undefined;
