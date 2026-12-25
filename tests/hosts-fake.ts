@@ -281,6 +281,7 @@ export function editor(world: World) {
     if (method === "POST") {
       headers.Origin ??= origin;
       headers["Content-Type"] ??= "application/json";
+      headers["X-Editor-Account"] ??= "lex";
     }
     const response = await handle(
       new Request(origin + path, { method, headers, body: options.body === undefined ? undefined : JSON.stringify(options.body) }),

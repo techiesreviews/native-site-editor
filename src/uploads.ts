@@ -1,3 +1,4 @@
+import { accountChanged, forAccount } from "./account-writes";
 import { uploadMimeTypes } from "../shared/media-kinds";
 // Uploaded files (images and other binary files) as publishable drafts.
 //
@@ -262,16 +263,16 @@ export async function sendUploads(
   }
 }
 
-/** POSTs an upload's bytes to the worker; resolves to the blob SHA. */
-export async function postUpload(repo: string, blob: Blob, sha: string): Promise<string> {
+/** POSTs an upload's bytes to the worker as `account`; resolves to the blob SHA. */
+export async function postUpload(account: string, repo: string, blob: Blob, sha: string): Promise<string> {
   const response = await fetch(`/api/blob?${new URLSearchParams({ repo, sha })}`, {
     method: "POST",
     credentials: "same-origin",
-    headers: { "Content-Type": "application/octet-stream" },
+    headers: { "Content-Type": "application/octet-stream", ...forAccount(account) },
     body: blob,
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(data.error ?? "The upload failed. Your drafts are kept."), { status: response.status });
+  if (!response.ok) throw accountChanged(data, account) ?? Object.assign(new Error(data.error ?? "The upload failed. Your drafts are kept."), { status: response.status });
   return data.sha;
 }
 

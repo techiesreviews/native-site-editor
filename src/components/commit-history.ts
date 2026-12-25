@@ -1,4 +1,5 @@
 import type { CommitFile, CommitFiles, HistoryCommit, HistoryPage, RestoreResult } from "../../shared/types";
+import { accountChanged, forAccount, type AccountChanged } from "../account-writes";
 import { button, node } from "../ui/dom";
 import { setIcon } from "../icons";
 import { iconButton } from "../ui/icon-button/icon-button";
@@ -45,6 +46,8 @@ function day(date: Date) {
  * a file opens it as it was then (`onOpenFile`).
  */
 export function createCommitHistory(options: {
+  /** The account shown, which a restore is for. */
+  account: string;
   repo: string;
   branch: string;
   /** The open file, for This file; none for the site's history. */
@@ -60,6 +63,8 @@ export function createCommitHistory(options: {
   /** Successful server restore whose local application proof expired. */
   onRestoreSkipped(result: RestoreResult): void;
   onExpired(): void;
+  /** A restore was refused: another account is signed in. */
+  onAccountChanged(error: AccountChanged): void;
   /** Show this commit's version (`latest`: the file's current one, to go back). */
   onView(commit: HistoryCommit, head: string, latest: boolean): void;
   /** The commit whose version is on show, if not the current one. */
@@ -115,7 +120,9 @@ export function createCommitHistory(options: {
     const data = await response.json();
     if (!response.ok) {
       if (response.status === 401 && active()) options.onExpired();
-      throw new Error(data.error ?? "GitHub could not complete the request. Try again.");
+      const changed = accountChanged(data, options.account);
+      if (changed) options.onAccountChanged(changed);
+      throw changed ?? new Error(data.error ?? "GitHub could not complete the request. Try again.");
     }
     return data as T;
   }
@@ -156,7 +163,7 @@ export function createCommitHistory(options: {
     message.textContent = "Restoring file…";
     try {
       const result = await read<RestoreResult>(`/api/restore?${new URLSearchParams({ repo: options.repo })}`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers: { "Content-Type": "application/json", ...forAccount(options.account) },
         body: JSON.stringify({ branch: options.branch, path: options.path, target: commit.sha, expectedHead: head }),
       });
       if (disposed || !(options.isRestoreCurrent?.() ?? active())) {

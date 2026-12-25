@@ -435,7 +435,7 @@ test("a slow fallback read cannot restore a listing that repository creation rep
   const a = list();
   while (fallbackReads === 0) await new Promise((resolve) => setTimeout(resolve, 1));
   const b = await handle(new Request(`${origin}/api/repositories`, {
-    method: "POST", headers: { Origin: origin, Cookie: cookie, "Content-Type": "application/json" },
+    method: "POST", headers: { Origin: origin, Cookie: cookie, "X-Editor-Account": "lex", "Content-Type": "application/json" },
     body: JSON.stringify({ name: "new-site", private: false }),
   }), env, github);
   assert.equal(b.status, 201, await b.clone().text());

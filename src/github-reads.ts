@@ -3,6 +3,7 @@
 // answers, or answers 502/503 to every try (src/read-retry.ts), while a site
 // opens is said in the notice bar, and the failed panel itself (or the notice, with no panel) carries Try again to repeat that open.
 
+import { AccountChanged, accountChanged, forAccount } from "./account-writes";
 import { readApiReceipt, type ApiReceipt } from "./boot-api-response";
 import { fetchWithReadRetry, ReadUnansweredError, UNANSWERED } from "./read-retry";
 import { button, link, node } from "./ui/dom";
@@ -14,6 +15,11 @@ export class ApiError extends Error {
   ) {
     super(message);
   }
+}
+
+/** A failure whose notice carries where to go next (`way`: a link or a button; one that runs clears the notice). */
+export class NoticeError extends Error {
+  constructor(message: string, readonly way?: { label: string; to: string | (() => void) }) { super(message); }
 }
 
 /** A read whose tries all failed: no answer, or a 502/503 to the last (src/read-retry.ts). */
@@ -29,6 +35,8 @@ export interface GitHubReadsPorts {
   handleChunkLoadFailure(error: unknown): unknown;
   /** The GitHub session expired: the sign-in page says so. */
   expired(): void;
+  /** Makes `login` the browser's account again. */
+  switchTo(login: string): void;
 }
 
 export function createGitHubReads(ports: GitHubReadsPorts) {
@@ -72,6 +80,15 @@ export function createGitHubReads(ports: GitHubReadsPorts) {
       ),
     );
     if (signedOut) notice.append(link("Reconnect GitHub", "/auth/login", "text-link"));
+    if (error instanceof AccountChanged) notice.append(
+      button(`Switch to ${error.account}`, () => ports.switchTo(error.account), "button primary"),
+      // `add`: GitHub asks which account.
+      link("Reconnect GitHub", "/auth/login?add=1", "text-link"));
+    const way = error instanceof NoticeError ? error.way : undefined;
+    if (way) {
+      const { label, to } = way;
+      notice.append(typeof to === "string" ? link(label, to, "text-link") : button(label, () => { clearError(); to(); }, "button primary"));
+    }
     notice.hidden = false;
     if (unanswered(error) && retry) {
       // The failed panel the caller drew carries the button, and so does the notice when the explorer is open (it covers
@@ -100,17 +117,18 @@ export function createGitHubReads(ports: GitHubReadsPorts) {
     path: string,
     params: Record<string, string>,
     body: unknown,
+    account: string,
   ): Promise<T> {
     const response = await fetch(`/api/${path}?${new URLSearchParams(params)}`, {
       method: "POST",
       credentials: "same-origin",
       cache: "no-store",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...forAccount(account) },
       body: JSON.stringify(body),
     });
     const data = await response.json();
     if (!response.ok)
-      throw new ApiError(
+      throw accountChanged(data, account) ?? new ApiError(
         response.status,
         data.error || "Could not update GitHub data.",
       );

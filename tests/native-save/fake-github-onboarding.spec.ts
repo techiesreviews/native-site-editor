@@ -14,13 +14,13 @@ const control = (request: APIRequestContext, baseURL: string | undefined, body: 
 const state = async (request: APIRequestContext, baseURL: string | undefined) =>
   (await request.get(`${baseURL}/__demo/onboarding`)).json();
 const create = (request: APIRequestContext, baseURL: string | undefined, name: string, extra: object = {}) =>
-  request.post(`${baseURL}/api/repositories`, { data: { name, ...extra }, headers: { Origin: baseURL! } });
+  request.post(`${baseURL}/api/repositories`, { data: { name, ...extra }, headers: { Origin: baseURL!, "X-Editor-Account": "native-demo-user" } });
 const publish = (request: APIRequestContext, baseURL: string | undefined, body: unknown, repo = "blank-repo") =>
-  request.post(`${baseURL}/api/publish?repo=${encodeURIComponent(`native-demo-user/${repo}`)}`, { data: body, headers: { Origin: baseURL! } });
+  request.post(`${baseURL}/api/publish?repo=${encodeURIComponent(`native-demo-user/${repo}`)}`, { data: body, headers: { Origin: baseURL!, "X-Editor-Account": "native-demo-user" } });
 const upload = (request: APIRequestContext, baseURL: string | undefined, bytes: Buffer, repo = "blank-repo") =>
   request.post(`${baseURL}/api/blob?repo=${encodeURIComponent(`native-demo-user/${repo}`)}`, {
     data: bytes,
-    headers: { Origin: baseURL!, "Content-Type": "application/octet-stream" },
+    headers: { Origin: baseURL!, "X-Editor-Account": "native-demo-user", "Content-Type": "application/octet-stream" },
   });
 const snapshot = (request: APIRequestContext, baseURL: string | undefined, branch: string, repo = "blank-repo") =>
   request.get(`${baseURL}/api/snapshot?repo=${encodeURIComponent(`native-demo-user/${repo}`)}&branch=${branch}`);

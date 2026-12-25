@@ -439,7 +439,7 @@ test("the sealed box runs in the real Worker runtime and GitHub's key opens what
     const { cookie } = await signIn(worker);
     const response = await worker.dispatchFetch(`${origin}/api/publish/cloudflare/secrets`, {
       method: "POST",
-      headers: { Cookie: cookie, Origin: origin, "Content-Type": "application/json" },
+      headers: { Cookie: cookie, Origin: origin, "X-Editor-Account": "lex", "Content-Type": "application/json" },
       body: JSON.stringify({ repo: SITE, token: CF_TOKEN, accountId: ACCOUNT_ID }),
     });
     assert.equal(response.status, 200);

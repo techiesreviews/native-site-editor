@@ -4,6 +4,7 @@ import type { HistoryCommit, RestoreResult } from "../../shared/types";
 type HistoryOptions = Parameters<typeof createCommitHistory>[0];
 export interface HistoryContext {
   key: string;
+  account: string;
   repo: string;
   branch: string;
   path?: string;
@@ -81,13 +82,14 @@ export function createHistoryController(ports: HistoryPorts) {
       if (context.empty) { panel.replaceChildren(ports.emptyMessage()); position(panel); return; }
       mounted = true;
       const options: HistoryOptions = {
-        repo: context.repo, branch: context.branch, path: context.path,
+        account: context.account, repo: context.repo, branch: context.branch, path: context.path,
         scope: site ? "site" : "file", isCurrent: live,
         isRestoreCurrent: restoreCurrent,
         onScope: next => { if (!live()) return; scope = next; void open(true).catch((error: unknown) => ports.onError(error)); },
         onOpenFile: (file, commit, head) => { if (live()) ports.openFile(file, commit, head); },
         hasDraft: () => live() && context.hasDraft(),
         onExpired: () => { if (live()) ports.expired(); },
+        onAccountChanged: error => ports.onError(error),
         onRestored: async result => { if (restoreCurrent() && context.path) await ports.restored(context.path, result); },
         onRestoreSkipped: result => {
           if (context.path && context.isCurrent(true)) ports.restoreSkipped(context.path, result, context.hasDraft());

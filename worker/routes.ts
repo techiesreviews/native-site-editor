@@ -43,6 +43,8 @@ export interface Rule {
   signedOut?: string;
   /** The largest body this request may carry, in bytes; a rule without one reads no body. */
   body?: number;
+  /** A write to GitHub: the request names the account its tab shows, and is refused when another is signed in. */
+  account?: true;
   /** Only a WebSocket upgrade: a plain request is refused before sign-in is read. */
   upgradeOnly?: true;
 }
@@ -67,6 +69,8 @@ const signedOut = {
 const read = (message = signedOut.browse): Rule => ({ from: "anywhere", signIn: "editor", signedOut: message });
 /** A change the signed-in editor's own page asks for. */
 const change = (body: number, message: string): Rule => ({ from: "editor", signIn: "editor", signedOut: message, body });
+/** A change on GitHub, made only as the account the tab shows (`account`). */
+const write = (body: number, message: string): Rule => ({ ...change(body, message), account: true });
 /** A page or answer anyone may load. */
 const open: Rule = { from: "anywhere", signIn: "none" };
 
@@ -136,21 +140,21 @@ export const ROUTES: readonly Route[] = [
   { path: "/api/live/visit", methods: { GET: { from: "preview-socket", signIn: "own" } } },
 
   // Publishing (worker/publish.ts, worker/blobs.ts) and publishing to a host (worker/hosts.ts).
-  { path: "/api/publish", methods: { POST: change(32 * MB, signedOut.publish) } },
-  { path: "/api/blob", methods: { GET: read(), POST: change(MAX_FILE_BYTES, signedOut.publish) } },
-  { path: "/api/restore", methods: { POST: change(4 * KB, "Connect GitHub to restore this file.") } },
+  { path: "/api/publish", methods: { POST: write(32 * MB, signedOut.publish) } },
+  { path: "/api/blob", methods: { GET: read(), POST: write(MAX_FILE_BYTES, signedOut.publish) } },
+  { path: "/api/restore", methods: { POST: write(4 * KB, "Connect GitHub to restore this file.") } },
   { path: "/api/publish/status", methods: { GET: read(signedOut.hosts) } },
   { path: "/api/publish/pipeline", methods: { GET: read(signedOut.hosts) } },
   { path: "/api/publish/pages/domain/health", methods: { GET: read(signedOut.hosts) } },
-  { path: "/api/publish/pages", methods: { POST: change(8 * KB, signedOut.hosts) } },
-  { path: "/api/publish/pages/domain", methods: { POST: change(8 * KB, signedOut.hosts) } },
-  { path: "/api/publish/secrets", methods: { POST: change(8 * KB, signedOut.hosts) } },
-  { path: "/api/publish/cloudflare/verify", methods: { POST: change(8 * KB, signedOut.hosts) } },
-  { path: "/api/publish/cloudflare/secrets", methods: { POST: change(8 * KB, signedOut.hosts) } },
-  { path: "/api/publish/spacefast/secrets", methods: { POST: change(8 * KB, signedOut.hosts) } },
+  { path: "/api/publish/pages", methods: { POST: write(8 * KB, signedOut.hosts) } },
+  { path: "/api/publish/pages/domain", methods: { POST: write(8 * KB, signedOut.hosts) } },
+  { path: "/api/publish/secrets", methods: { POST: write(8 * KB, signedOut.hosts) } },
+  { path: "/api/publish/cloudflare/verify", methods: { POST: write(8 * KB, signedOut.hosts) } },
+  { path: "/api/publish/cloudflare/secrets", methods: { POST: write(8 * KB, signedOut.hosts) } },
+  { path: "/api/publish/spacefast/secrets", methods: { POST: write(8 * KB, signedOut.hosts) } },
 
   // Repositories and their files (worker/github.ts, worker/history.ts).
-  { path: "/api/repositories", methods: { GET: read(), POST: change(4 * KB, signedOut.browse) } },
+  { path: "/api/repositories", methods: { GET: read(), POST: write(4 * KB, signedOut.browse) } },
   ...["/api/owners", "/api/starter", "/api/branches", "/api/snapshot", "/api/head", "/api/tree", "/api/file", "/api/files",
     "/api/history", "/api/file-at", "/api/commit", "/api/change-status"].map((path): Route => ({ path, methods: { GET: read() } })),
 ];

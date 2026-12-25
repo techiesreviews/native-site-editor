@@ -29,6 +29,7 @@ import type { createPagesController } from "./controllers/pages-controller";
 import { createPagesState, explorerTabNames, NATIVE_HOME_UNREAD, type ExplorerTab, type PagesPorts, pageOnBranchHere } from "./controllers/pages-state";
 import type { PreviewSelectionController } from "./controllers/preview-selection-controller";
 import { createSavePublishController } from "./controllers/save-publish-controller";
+import { NoticeError } from "./github-reads";
 import { draftKey, draftStore, type DraftScope, type SavedDraft } from "./drafts";
 import { duplicateFile, listChanges, restoreFile as restoreDraftFile, type FileChange } from "./file-changes";
 import type { createFinishedElsewhere } from "./finished-elsewhere";
@@ -702,6 +703,14 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
     else if (savePublish.discard([change.path])) notices.announce(`Discarded the changes to ${change.path}.`);
   }
 
+  // Said on the notice bar, with the way back to the file it began in; for a site or branch not shown now, its note in
+  // the repository menu opens its Publish panel, which says why.
+  function saveFailed(scope: DraftScope, path: string, message: string) {
+    if (!holdsDraftScope(session.current().scope, scope)) { ports.finishedWork.add(scope, "failed"); return; }
+    const away = ports.appStore.openFile.value !== path;
+    notices.errorMessage(new NoticeError(message, away ? { label: `Open ${path}`, to: () => void openAfter(path).catch(notices.errorMessage) } : undefined));
+  }
+
   function adopt(result: Snapshot) {
     ports.appStore.snapshot.value = result;
     ports.repositoryIndex.seed(ports.appStore.repository.value!, result);
@@ -803,6 +812,6 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
     get nativeResyncDone() { return nativeResyncDone; },
     loadPagesActions, loadFileOps, pagePorts, filePorts, pagesController, savePublish, filesTreeController,
     mountExplorer, ensureExplorer, openCreate, treeState, pathNow, nativePathExists, nativeSiteReadForCreate,
-    branchText, branchPathProblem, discardedNewPages, afterFileChanges, openAfter, undoFileChanges, discardFileChange,
+    branchText, branchPathProblem, discardedNewPages, afterFileChanges, openAfter, undoFileChanges, discardFileChange, saveFailed,
   };
 }

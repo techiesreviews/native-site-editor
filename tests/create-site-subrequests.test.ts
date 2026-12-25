@@ -90,7 +90,7 @@ function fakeGitHub(spend: (kind: "github") => void, notYet = 0) {
 const post = (body: unknown) =>
   new Request(`${origin}/api/repositories`, {
     method: "POST",
-    headers: { Origin: origin, Cookie: `__Host-ase_session=${sessionId}`, "Content-Type": "application/json" },
+    headers: { Origin: origin, Cookie: `__Host-ase_session=${sessionId}`, "X-Editor-Account": "lex", "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
 

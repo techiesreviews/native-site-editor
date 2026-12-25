@@ -264,7 +264,7 @@ test("publish requires same-origin JSON, POST, a valid session and selected repo
     let calls = 0;
     const response = await handle(new Request(origin + "/api/publish?repo=other/private", {
       method: scenario.method,
-      headers: { Origin: scenario.origin, "Content-Type": "application/json", Cookie: `__Host-ase_session=${scenario.cookie}` },
+      headers: { Origin: scenario.origin, "X-Editor-Account": "lex", "Content-Type": "application/json", Cookie: `__Host-ase_session=${scenario.cookie}` },
       body: scenario.method === "POST" ? JSON.stringify({ branch: "main", files: [] }) : undefined,
     }), env, async () => { calls++; return Response.json({ installations: [] }); });
     assert.equal(response.status, scenario.status);

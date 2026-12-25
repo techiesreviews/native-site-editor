@@ -51,7 +51,8 @@ fakeGlobals.document = {
 registerHooks({
   load: (url, context, next) => /\.css$|\?raw$/.test(url) ? { format: "module", source: "export default '';", shortCircuit: true } : next(url, context),
 });
-const { ApiError, createGitHubReads } = await import("../src/github-reads.ts");
+const { AccountChanged } = await import("../src/account-writes.ts");
+const { ApiError, NoticeError, createGitHubReads } = await import("../src/github-reads.ts");
 const { ReadUnansweredError } = await import("../src/read-retry.ts");
 
 // The notice bar code uses only text, children, hidden, href and classList: the fake stands in for HTMLElement.
@@ -60,6 +61,7 @@ const asElement = (fake: FakeElement) => fake as unknown as HTMLElement;
 
 function setup() {
   let expired = 0;
+  const switched: string[] = [];
   const ports = {
     app: asElement(new FakeElement("div")),
     element: (id: string) => asElement(byId.get(id)!),
@@ -67,12 +69,13 @@ function setup() {
     trackRead: (read) => read(),
     handleChunkLoadFailure: () => false,
     expired: () => { expired++; },
+    switchTo: (login) => { switched.push(login); },
   } satisfies GitHubReadsPorts;
   byId.get("status")!.textContent = "";
   byId.get("notice")!.hidden = true;
   explorerOpen.current = false;
   focused.current = undefined;
-  return { reads: createGitHubReads(ports), expired: () => expired };
+  return { reads: createGitHubReads(ports), expired: () => expired, switched };
 }
 const notice = () => byId.get("notice")!;
 const status = () => byId.get("status")!.textContent;
@@ -171,6 +174,44 @@ test("a read GitHub never answered outside an open shows the plain notice, no to
   assert.equal(status(), "The last request did not complete.");
   assert.equal(notice().hidden, false);
   assert.equal(notice().children[0].textContent, "GitHub isn't answering. Try again in a moment.");
+});
+
+test("a write refused for another account keeps the workspace, and offers the switch and GitHub", () => {
+  const { reads, expired, switched } = setup();
+  reads.errorMessage(new AccountChanged("This tab shows lex, but this browser is now signed in as work.", "lex"));
+  assert.equal(expired(), 0);
+  const [said, change, reconnect] = notice().children;
+  assert.equal(said.textContent, "This tab shows lex, but this browser is now signed in as work.");
+  assert.equal(change.textContent, "Switch to lex");
+  assert.equal(reconnect.href, "/auth/login?add=1");
+  change.click();
+  assert.deepEqual(switched, ["lex"]);
+});
+
+test("a failure with a way on carries it: a button clears the notice and runs, a link leads there", () => {
+  const { reads } = setup();
+  let opened = 0;
+  reads.errorMessage(new NoticeError("GitHub is unavailable.", { label: "Open index.html", to: () => { opened++; } }));
+  const open = notice().children[1];
+  assert.equal(open.textContent, "Open index.html");
+  open.click();
+  assert.equal(opened, 1);
+  assert.equal(notice().hidden, true);
+  reads.errorMessage(new NoticeError("That account's sign-in ended.", { label: "Reconnect GitHub", to: "/auth/login?add=1" }));
+  assert.equal(notice().children[1].href, "/auth/login?add=1");
+});
+
+test("a write names its account, and its refusal for another one is told apart", async (t) => {
+  const { reads } = setup();
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  let named: string | null = null;
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    named = new Headers(init.headers).get("X-Editor-Account");
+    return Response.json({ error: "Another account.", code: "account-changed" }, { status: 409 });
+  }) as typeof fetch;
+  await assert.rejects(reads.postApi("restore", {}, {}, "lex"), (error) => error instanceof AccountChanged && error.account === "lex");
+  assert.equal(named, "lex");
 });
 
 test("an expired session (401) goes to sign-in and the notice links Reconnect GitHub, with no Try again", () => {
