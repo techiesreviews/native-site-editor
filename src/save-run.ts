@@ -1,11 +1,13 @@
 // The save on its way, one per account, repository and branch, shared by every Publish menu of them
 // (src/components/publish-menu.ts), which is made again for each open file. A press claims it before anything is waited
-// for and lets it go on every way out; a second press meanwhile does nothing. A failure is kept until the next press, so
-// the menu of any file says it. Other branches, sites and accounts save on their own.
+// for and lets it go on every way out; a second press meanwhile does nothing. A Web Lock holds it for the browser's other
+// tabs, and goes with its tab; a press there is told, and does not wait. A failure is kept until the next press, so the
+// menu of any file says it. Other branches, sites and accounts save on their own.
 import { draftKey, type DraftScope } from "./drafts";
 import type { FileChange } from "./file-changes";
 
 export interface SaveRun {
+  readonly key: string;
   /** What the save on its way is doing ("Uploading…"); undefined while none is. */
   doing?: string;
   /** Why the last save failed, until the next one. */
@@ -17,7 +19,7 @@ export interface SaveRun {
 const runs = new Map<string, SaveRun>();
 export function saveRun(scope: DraftScope): SaveRun {
   const key = draftKey(scope, "");
-  if (!runs.has(key)) runs.set(key, { draws: new Set() });
+  if (!runs.has(key)) runs.set(key, { key, draws: new Set() });
   return runs.get(key)!;
 }
 
@@ -41,7 +43,8 @@ export async function runSave(run: SaveRun, picked: readonly FileChange[], ports
 }) {
   let failed: string | undefined;
   moveSave(run, "Publishing…");
-  try {
+  const work = async (lock?: Lock | null) => {
+    if (lock === null) throw new Error("Another tab is publishing this branch. Publish again when it is done.");
     const wait = ports.ready();
     if (wait) {
       moveSave(run, "Catching up…");
@@ -51,6 +54,9 @@ export async function runSave(run: SaveRun, picked: readonly FileChange[], ports
     const chosen = stillPicked(picked, ports.now(), ports.gone);
     if (!chosen?.length) throw new Error("The files you chose changed. Check them, then publish again.");
     await ports.publish(chosen);
+  };
+  try {
+    await (navigator.locks?.request(`publish:${run.key}`, { ifAvailable: true }, work) ?? work());
   } catch (error) {
     if ((error as { status?: number }).status === 401) ports.expired();
     else {

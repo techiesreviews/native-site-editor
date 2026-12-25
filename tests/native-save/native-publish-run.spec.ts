@@ -168,3 +168,55 @@ test("a publish from a tab whose account is no longer the one signed in writes n
   expect(saved).not.toContain("<!-- mine -->");
   await expect(publishButton(page)).toBeEnabled();
 });
+
+test("two tabs on one branch save one at a time: the other is told, asks once, and can publish when the first is gone", async ({ page, baseURL, context }) => {
+  await openEditor(page, baseURL);
+  await edit(page, "index.html", "\n<!-- one tab -->\n");
+  const other = await context.newPage();
+  await openEditor(other, baseURL);
+  await expect(publishButton(other)).toBeEnabled();
+  const first = await holdPublish(page), second = await holdPublish(other);
+  second.release();
+  await showPublish(page);
+  await publishButton(page).click();
+  await expect.poll(() => first.sent.length).toBe(1);
+  await showPublish(other);
+  await publishButton(other).click();
+  await expect(other.locator(".publish-menu__message")).toHaveText("Another tab is publishing this branch. Publish again when it is done.");
+  await expect(publishButton(other)).toBeEnabled();
+  expect(second.sent).toEqual([]);
+  // A tab that goes, also in the middle of its save, lets go by itself.
+  await page.close();
+  await publishButton(other).click();
+  await expect.poll(() => second.sent).toEqual([["index.html"]]);
+  await expect.poll(async () => (await storedDrafts(other)).length).toBe(0);
+});
+
+test("a browser without Web Locks publishes as before", async ({ page, baseURL }) => {
+  await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "locks", { value: undefined }));
+  await openEditor(page, baseURL);
+  await edit(page, "index.html", "\n<!-- no locks -->\n");
+  await showPublish(page);
+  await publishButton(page).click();
+  await expect.poll(async () => (await storedDrafts(page)).length).toBe(0);
+  expect(await (await page.request.get(`${baseURL}/__demo/file?path=index.html&branch=main`)).text()).toContain("<!-- no locks -->");
+});
+
+test("a page from before an update is told to reload, and its drafts are there after it", async ({ page, baseURL }) => {
+  await openEditor(page, baseURL);
+  await edit(page, "index.html", "\n<!-- old page -->\n");
+  // An old page names no account.
+  await page.route(url => url.pathname === "/api/publish", route => {
+    const { "x-editor-account": _named, ...headers } = route.request().headers();
+    return route.continue({ headers });
+  });
+  await showPublish(page);
+  await publishButton(page).click();
+  await expect(page.locator(".publish-menu__message")).toHaveText("This editor was updated. Reload this tab, then try again. Your drafts are kept.");
+  await page.unrouteAll();
+  await page.reload();
+  await expect(publishButton(page)).toBeEnabled({ timeout: 30_000 });
+  await showPublish(page);
+  await publishButton(page).click();
+  await expect.poll(async () => (await storedDrafts(page)).length).toBe(0);
+});
