@@ -21,6 +21,7 @@
 /* Try again on a failed panel (its own line under the words) or in the notice. */
 .empty-message .button, .notice .button {
   min-block-size: max(var(--size-control), var(--size-tap));
+  overflow-wrap: anywhere;
 }
 .empty-message .button {
   display: block;

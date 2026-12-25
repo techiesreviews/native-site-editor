@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHistoryController, type HistoryContext, type HistoryPorts } from "../src/controllers/history-controller.ts";
 import type { createCommitHistory } from "../src/components/commit-history.ts";
+import { AccountChanged } from "../src/account-writes.ts";
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>(yes => { resolve = yes; });
@@ -16,7 +17,7 @@ function fixture(empty = false) {
   const panel = { style, matches: () => opened, hidePopover: () => { opened = false; }, showPopover: () => { opened = true; }, replaceChildren: () => { mounted++; }, getBoundingClientRect: () => ({ width: 300 } as DOMRect) } as unknown as HTMLElement;
   let anchor = { getBoundingClientRect: () => ({ bottom: 40, right: 700 }) } as HTMLElement;
   const skipped: { path: string; result: import("../shared/types.ts").RestoreResult; hasDraft: boolean }[] = [];
-  const options: Parameters<typeof createCommitHistory>[0][] = [];
+  const options: Parameters<typeof createCommitHistory>[0][] = [], errors: unknown[] = [];
   const loads: ReturnType<typeof deferred<Awaited<ReturnType<HistoryPorts["loadHistory"]>>>>[] = [];
   const module = { createCommitHistory: (value: Parameters<typeof createCommitHistory>[0]) => { options.push(value); return { root: {} as HTMLElement, destroy: () => { destroyed++; }, mark: () => {}, refresh: () => {} }; } } satisfies Awaited<ReturnType<HistoryPorts["loadHistory"]>>;
   const controller = createHistoryController({
@@ -24,9 +25,9 @@ function fixture(empty = false) {
     panel: () => panel, anchor: () => anchor, loadHistory: () => { const load = deferred<typeof module>(); loads.push(load); return load.promise; },
     emptyMessage: () => ({} as HTMLElement), viewport: () => ({ width: 800, height: 600 }),
     onResize: callback => { resize = callback; return () => { resize = undefined; unsubscribed++; }; },
-    openFile: () => { files++; }, view: () => { viewed++; }, restored: async () => { restored++; }, restoreSkipped: (path, result, hasDraft) => { skipped.push({ path, result, hasDraft }); }, expired: () => {}, onError: error => { throw error; },
+    openFile: () => { files++; }, view: () => { viewed++; }, restored: async () => { restored++; }, restoreSkipped: (path, result, hasDraft) => { skipped.push({ path, result, hasDraft }); }, expired: () => {}, onError: error => { errors.push(error); },
   });
-  return { controller, loads, options, skipped, style, load: (index = 0) => loads[index].resolve(module), change: () => { revision++; }, replaceAnchor: () => { anchor = { getBoundingClientRect: () => ({ bottom: 80, right: 600 }) } as HTMLElement; }, navigate: () => { path = "other.html"; }, edit: () => { draft = true; }, resize: () => resize?.(), counters: () => ({ opened, destroyed, mounted, unsubscribed, restored, viewed, files }) };
+  return { controller, loads, options, errors, skipped, style, load: (index = 0) => loads[index].resolve(module), change: () => { revision++; }, replaceAnchor: () => { anchor = { getBoundingClientRect: () => ({ bottom: 80, right: 600 }) } as HTMLElement; }, navigate: () => { path = "other.html"; }, edit: () => { draft = true; }, resize: () => resize?.(), counters: () => ({ opened, destroyed, mounted, unsubscribed, restored, viewed, files }) };
 }
 
 test("same-target loads deduplicate and preserve bounded placement and resize teardown", async () => {
@@ -159,4 +160,13 @@ test("skipped restore feedback rejects another workspace and preserves unchanged
   f.change(); options.onRestoreSkipped(result);
   assert.equal(f.skipped.length, 1);
   assert.equal(f.counters().restored, 0);
+});
+
+test("a restore refused for another account closes the panel, so the notice with the way back is in view", async () => {
+  const f = fixture(), first = f.controller.open(); f.load(); await first;
+  assert.equal(f.options[0].account, "lex");
+  const refused = new AccountChanged("Another account is signed in.", "lex");
+  f.options[0].onAccountChanged(refused);
+  assert.deepEqual(f.errors, [refused]); assert.equal(f.counters().opened, false);
+  f.controller.destroy();
 });

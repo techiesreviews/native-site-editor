@@ -13,3 +13,6 @@ export class AccountChanged extends Error {
 /** The refusal in a write's answer `data`, if it is this one. */
 export const accountChanged = (data: { code?: unknown; error?: unknown }, account: string) =>
   data.code === ACCOUNT_CHANGED ? new AccountChanged(String(data.error), account) : undefined;
+
+/** The way to the account shown when it is no longer signed in: GitHub asks which account to sign in with (`add`). */
+export const RECONNECT_OTHER: [label: string, href: string] = ["Reconnect GitHub", "/auth/login?add=1"];

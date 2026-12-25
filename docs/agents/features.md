@@ -1141,8 +1141,8 @@ its number unused.
 
 ### F-publish-09 Changes go out with the account shown
 - Try: Open a site in two tabs, switch to another account in one, then publish, restore a version or make a site in the other.
-- Good: Nothing is written. The notice bar names both accounts and says the drafts are kept, with Switch to the account of this tab and Reconnect GitHub, both in view on a phone too.
-- Files: `shared/account.ts`, `src/account-writes.ts`, `src/github-reads.ts`, `src/repository-list.ts`, `src/version-view.ts`, `src/components/commit-history.ts`, `src/setup-actions.ts`, `worker/routes.ts`, `worker/app.ts`
+- Good: Nothing is written. The notice bar names both accounts and says the drafts are kept, with Switch to the account of this tab and Reconnect GitHub, both in view on a phone too. Making a site says it in the wizard, with Reconnect GitHub.
+- Files: `shared/account.ts`, `src/account-writes.ts`, `src/github-reads.ts`, `src/repository-list.ts`, `src/version-view.ts`, `src/components/commit-history.ts`, `src/setup-actions.ts`, `src/components/setup-wizard.ts`, `worker/routes.ts`, `worker/app.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-publish-run.spec.ts`
 - Steps: none yet (needs two accounts signed in)

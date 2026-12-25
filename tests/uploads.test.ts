@@ -21,7 +21,8 @@ import {
   uploadProblem,
   uploadWarning,
 } from "../src/uploads.ts";
-import { sendUploads } from "../src/send-uploads.ts";
+import { postUpload, sendUploads } from "../src/send-uploads.ts";
+import { AccountChanged } from "../src/account-writes.ts";
 import { GitHub, HttpError } from "../worker/github.ts";
 import { base64Bytes, requestBytes, uploadBlob } from "../worker/blobs.ts";
 import { blobSha } from "../worker/publish.ts";
@@ -204,4 +205,16 @@ test("history upload holds share keys, keep a deletion's replaced bytes, ignore 
     second();
     await sweepUploads(bytes, scope, []); assert.equal(await bytes.get(key), undefined);
   } finally { first(); second(); }
+});
+
+test("an upload names the account it is for, and is refused when another is signed in", async () => {
+  const realFetch = globalThis.fetch, named: (string | null)[] = [];
+  globalThis.fetch = async (_url, init) => {
+    named.push(new Headers(init?.headers).get("X-Editor-Account"));
+    return Response.json({ error: "Another account is signed in.", code: "account-changed" }, { status: 409 });
+  };
+  try {
+    await assert.rejects(postUpload(scope, new Blob(["x"]), "sha"), error => error instanceof AccountChanged && error.account === scope.account);
+    assert.deepEqual(named, [scope.account]);
+  } finally { globalThis.fetch = realFetch; }
 });

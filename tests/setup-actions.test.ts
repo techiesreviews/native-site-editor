@@ -119,3 +119,22 @@ test("Use a site you have lists the repositories afresh, as the wizard shows the
   ]);
   assert.equal(fresh, true);
 });
+
+test("a site for another account than the one signed in is not made, and the wizard offers the way back", async () => {
+  const realFetch = globalThis.fetch, named: (string | null)[] = [];
+  const ports = {
+    info: { user: { login: "Lex" } } as Parameters<typeof createSetupActions>[0]["info"],
+    // Looking for a repository of that name would mean the answer was read as "the name exists".
+    api: async () => { throw new Error("Not asked."); },
+  } satisfies Pick<Parameters<typeof createSetupActions>[0], "info" | "api">;
+  globalThis.fetch = async (_url, init) => {
+    named.push(new Headers(init?.headers).get("X-Editor-Account"));
+    return Response.json({ error: "This tab shows Lex, but this browser is now signed in as other.", code: "account-changed" }, { status: 409 });
+  };
+  try {
+    const module = await bundled;
+    const outcome = await module.createSetupActions(ports).createSiteInWizard({ name: "my-site", private: true, point: "blank" });
+    assert.deepEqual(outcome, { ok: false, message: "This tab shows Lex, but this browser is now signed in as other.", signIn: ["Reconnect GitHub", "/auth/login?add=1"] });
+    assert.deepEqual(named, ["Lex"]);
+  } finally { globalThis.fetch = realFetch; }
+});

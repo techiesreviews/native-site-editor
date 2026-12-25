@@ -28,6 +28,41 @@ export function moveSave(run: SaveRun, doing?: string, failed?: string) {
 }
 
 /**
+ * One save, from the claim to its told outcome. `ready`: what the page waits for first, if anything (its live room catching
+ * up); `now` is read after that wait. `publish` sends what is still picked; `tell` says a failure where the user is.
+ */
+export async function runSave(run: SaveRun, picked: readonly FileChange[], ports: {
+  ready(): Promise<unknown> | undefined;
+  now(): FileChange[];
+  gone: (change: FileChange) => boolean;
+  publish(chosen: FileChange[]): Promise<void>;
+  expired(): void;
+  tell(error: unknown): void;
+}) {
+  let failed: string | undefined;
+  moveSave(run, "Publishing…");
+  try {
+    const wait = ports.ready();
+    if (wait) {
+      moveSave(run, "Catching up…");
+      await wait;
+      moveSave(run, "Publishing…");
+    }
+    const chosen = stillPicked(picked, ports.now(), ports.gone);
+    if (!chosen?.length) throw new Error("The files you chose changed. Check them, then publish again.");
+    await ports.publish(chosen);
+  } catch (error) {
+    if ((error as { status?: number }).status === 401) ports.expired();
+    else {
+      failed = error instanceof Error ? error.message : "Publishing failed. Your drafts are kept.";
+      ports.tell(error);
+    }
+  } finally {
+    moveSave(run, undefined, failed);
+  }
+}
+
+/**
  * The changes `picked` at the click, as they are now: their newest content and nothing else. A pick that is no change
  * any more (back to GitHub's text) is left out. Undefined when one became another change (deleted, renamed, or held
  * back by `gone`), which nobody chose: the user is asked again.

@@ -89,7 +89,8 @@ export function createHistoryController(ports: HistoryPorts) {
         onOpenFile: (file, commit, head) => { if (live()) ports.openFile(file, commit, head); },
         hasDraft: () => live() && context.hasDraft(),
         onExpired: () => { if (live()) ports.expired(); },
-        onAccountChanged: error => ports.onError(error),
+        // The way back stands in the notice, which the panel would cover.
+        onAccountChanged: error => { if (live()) close(); ports.onError(error); },
         onRestored: async result => { if (restoreCurrent() && context.path) await ports.restored(context.path, result); },
         onRestoreSkipped: result => {
           if (context.path && context.isCurrent(true)) ports.restoreSkipped(context.path, result, context.hasDraft());

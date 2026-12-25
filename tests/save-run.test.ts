@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SavedDraft } from "../src/drafts";
 import { listChanges } from "../src/file-changes";
-import { moveSave, saveRun, stillPicked } from "../src/save-run";
+import { moveSave, runSave, saveRun, stillPicked } from "../src/save-run";
+import { forEachAwait } from "./support/await-race";
 
 const main = { account: "lex", repoId: 501, repo: "lex/site", branch: "main" };
 const draft = (path: string, over: Partial<SavedDraft> = {}): SavedDraft =>
@@ -57,4 +58,41 @@ test("a pick that became another change is not sent: the user is asked again", (
   assert.equal(stillPicked(picked, listChanges(renamed("index.html", "home.html")), never), undefined, "renamed");
   assert.equal(stillPicked(picked, picked, () => true), undefined, "deleted on GitHub meanwhile");
   assert.equal(stillPicked(listChanges(renamed("a.html", "b.html")), listChanges([draft("a.html", { deleted: true })]), never), undefined, "half a rename");
+});
+
+test("drafts that come or change while a save waits never add a file, and every way out lets the save go", async () => {
+  const points = await forEachAwait(race => {
+    const store = { drafts: [draft("index.html")] }, save = saveRun({ ...main, branch: "race" });
+    const sent: string[][] = [], told: unknown[] = [];
+    const ready = race.port("ready", async () => undefined), publish = race.port("publish", async (paths: string[]) => { sent.push(paths); });
+    const done = runSave(save, listChanges(store.drafts), {
+      ready: () => ready(), now: () => listChanges(store.drafts), gone: () => false,
+      publish: chosen => publish(chosen.map(change => change.path)), expired() {}, tell: error => told.push(error),
+    });
+    assert.ok(save.doing, "claimed before anything is waited for");
+    return { store, save, sent, told, done };
+  }, ({ store, save }) => {
+    assert.ok(save.doing, "still claimed while it waits");
+    store.drafts = [draft("index.html", { content: "newest" }), draft("later.html")];
+  }, ({ save, sent, told }) => {
+    assert.deepEqual(sent, [["index.html"]]);
+    assert.deepEqual([save.doing, save.failed, told], [undefined, undefined, []]);
+  });
+  assert.equal(points, 2);
+});
+
+test("a save that fails while it waits or is sent is told once and let go; an ended sign-in goes to its own page", async () => {
+  const save = saveRun({ ...main, branch: "fails" }), picked = listChanges([draft("index.html")]);
+  const run = async (ready: () => Promise<unknown> | undefined, publish: () => Promise<void>, now = picked) => {
+    const told: string[] = []; let expired = 0;
+    await runSave(save, picked, { ready, now: () => now, gone: () => false, publish, expired: () => { expired++; }, tell: error => told.push((error as Error).message) });
+    assert.equal(save.doing, undefined);
+    return { told, failed: save.failed, expired };
+  };
+  const fine = async () => {}, none = () => undefined;
+  const failed = (message: string) => ({ told: [message], failed: message, expired: 0 });
+  assert.deepEqual(await run(() => Promise.reject(new Error("No room.")), fine), failed("No room."));
+  assert.deepEqual(await run(none, () => Promise.reject(new Error("GitHub is unavailable."))), failed("GitHub is unavailable."));
+  assert.deepEqual(await run(none, fine, []), failed("The files you chose changed. Check them, then publish again."));
+  assert.deepEqual(await run(none, () => Promise.reject(Object.assign(new Error("Expired"), { status: 401 }))), { told: [], failed: undefined, expired: 1 });
 });

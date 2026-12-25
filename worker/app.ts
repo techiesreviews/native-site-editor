@@ -51,7 +51,7 @@ class SignedOutError extends HttpError {
 class AccountChangedError extends HttpError {
   readonly code = ACCOUNT_CHANGED;
   constructor(shown: string, signedIn: string) {
-    super(409, `This tab shows ${shown}, but this browser is now signed in as ${signedIn}. This change was not saved to GitHub. Your drafts are kept.`);
+    super(409, `This tab shows ${shown}, but this browser is now signed in as ${signedIn}. Nothing was written to GitHub, and your work here is kept.`);
   }
 }
 import { requestFetch, startTiming, timed } from "./timing";
