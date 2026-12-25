@@ -2,7 +2,7 @@
 // (src/components/publish-menu.ts), which is made again for each open file. A press claims it before anything is waited
 // for and lets it go on every way out; a second press meanwhile does nothing. A failure is kept until the next press, so
 // the menu of any file says it. Other branches, sites and accounts save on their own.
-import type { DraftScope } from "./drafts";
+import { draftKey, type DraftScope } from "./drafts";
 import type { FileChange } from "./file-changes";
 
 export interface SaveRun {
@@ -16,16 +16,15 @@ export interface SaveRun {
 
 const runs = new Map<string, SaveRun>();
 export function saveRun(scope: DraftScope): SaveRun {
-  const key = JSON.stringify([scope.account.toLowerCase(), scope.repoId, scope.branch]);
-  const run = runs.get(key) ?? { draws: new Set() };
-  runs.set(key, run);
-  return run;
+  const key = draftKey(scope, "");
+  if (!runs.has(key)) runs.set(key, { draws: new Set() });
+  return runs.get(key)!;
 }
 
 /** The save goes on to `doing`, or ends without it; `failed`: why nothing (more) was saved. */
 export function moveSave(run: SaveRun, doing?: string, failed?: string) {
   Object.assign(run, { doing, failed });
-  for (const draw of [...run.draws]) draw();
+  for (const draw of run.draws) draw();
 }
 
 /**
