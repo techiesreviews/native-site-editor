@@ -31,6 +31,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # The byte budget measures a cold start in a headless browser.
+      - run: npx playwright install chromium-headless-shell
       - run: npm run check
       - run: npm run lint
       - name: Byte budget
