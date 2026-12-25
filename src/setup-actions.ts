@@ -5,7 +5,7 @@ import { createConfirmDialog } from "./components/confirm-dialog";
 import { blankSiteFiles, startingConfig, type StartingPoint } from "../shared/starting-point";
 import { nativeComponentCssPath, nativePageBody, nativePageStylesheets, NATIVE_CONFIG_PATH, nativeSitePrefix, resolveNativeProject, siteNameFromRepository } from "../shared/native-project";
 import { ACCOUNT_CHANGED } from "../shared/account";
-import { forAccount } from "./account-writes";
+import { forAccount, RECONNECT_OTHER } from "./account-writes";
 import { startTags } from "../shared/html-source";
 import { expandComponents } from "./page-builder/thumbnail-doc";
 import { expandStyleImports, resolveImportPath, rewriteCssUrls } from "../shared/css-imports";
@@ -90,7 +90,8 @@ export function createSetupActions(ports: SetupPorts) {
       ports.rememberStartingPoint(choice.owner, choice.name, choice.point);
       return { ok: false, fallback: true, message: data.error || "The editor cannot create repositories on your account yet." };
     }
-    if (response.status === 409 && data.code !== ACCOUNT_CHANGED) {
+    if (data.code === ACCOUNT_CHANGED) return { ok: false, message: data.error, signIn: RECONNECT_OTHER };
+    if (response.status === 409) {
       // The name exists. When it is a repository this account can reach (a retry after making it by hand, say), it is the one wanted.
       const existing = await findWizardRepository(choice).catch(() => undefined);
       if (existing) return { ok: true, repo: existing };

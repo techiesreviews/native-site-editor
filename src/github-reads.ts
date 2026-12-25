@@ -3,7 +3,7 @@
 // answers, or answers 502/503 to every try (src/read-retry.ts), while a site
 // opens is said in the notice bar, and the failed panel itself (or the notice, with no panel) carries Try again to repeat that open.
 
-import { AccountChanged, accountChanged, forAccount } from "./account-writes";
+import { AccountChanged, accountChanged, forAccount, RECONNECT_OTHER } from "./account-writes";
 import { readApiReceipt, type ApiReceipt } from "./boot-api-response";
 import { fetchWithReadRetry, ReadUnansweredError, UNANSWERED } from "./read-retry";
 import { button, link, node } from "./ui/dom";
@@ -23,8 +23,6 @@ type Way = [label: string, to: string | (() => void)];
 export class NoticeError extends Error {
   constructor(message: string, readonly ways: Way[]) { super(message); }
 }
-/** GitHub asks which account to sign in with (`add`). */
-export const RECONNECT_OTHER: Way = ["Reconnect GitHub", "/auth/login?add=1"];
 
 /** A read whose tries all failed: no answer, or a 502/503 to the last (src/read-retry.ts). */
 export function unanswered(error: unknown) {

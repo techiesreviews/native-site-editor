@@ -53,8 +53,8 @@ export function newRepositoryUrl(choice: CreateChoice) {
 
 export type WizardCreateOutcome =
   | { ok: true; repo: WizardRepo; error?: string }
-  /** `fallback`: the editor may not create it here; GitHub's own page instead. */
-  | { ok: false; message: string; fallback?: boolean };
+  /** `fallback`: the editor may not create it here; GitHub's own page instead. `signIn`: another account is signed in; the page that signs in the one shown. */
+  | { ok: false; message: string; fallback?: boolean; signIn?: readonly [label: string, href: string] };
 
 export interface SetupWizardOptions {
   /** The signed-in account. */
@@ -480,6 +480,7 @@ export function createSetupWizard(options: SetupWizardOptions) {
       for (const field of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>("input, select, button")) field.disabled = false;
       ownerSelect.disabled = Boolean(owners && owners.length === 1);
       message.textContent = outcome.message;
+      if (outcome.signIn) message.append(" ", link(...outcome.signIn, "text-link"));
       message.setAttribute("role", "alert");
       if (outcome.fallback) {
         const steps = node("ol", "onboard-steps");

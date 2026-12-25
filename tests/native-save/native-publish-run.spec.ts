@@ -19,8 +19,8 @@ test.afterEach(() => { expect(pageErrors).toEqual([]); });
 const trigger = (page: Page) => page.locator(".publish-menu__trigger");
 const notice = (page: Page) => page.locator("#notice");
 
-/** Holds every publish until `release()`; `fail` answers it with that status instead. `sent`: the paths each one held. */
-async function holdPublish(page: Page, fail?: number) {
+/** Holds every publish until `release()`; `fail` answers it with that status and `body` instead. `sent`: the paths each one held. */
+async function holdPublish(page: Page, fail?: number, answer: object = { error: "GitHub is unavailable." }) {
   const sent: string[][] = [];
   let release!: () => void;
   const released = new Promise<void>(resolve => { release = resolve; });
@@ -28,7 +28,7 @@ async function holdPublish(page: Page, fail?: number) {
     const body = JSON.parse(gunzipSync(route.request().postDataBuffer()!).toString()) as { files: { path: string }[] };
     sent.push(body.files.map(file => file.path));
     await released;
-    await (fail ? route.fulfill({ status: fail, contentType: "application/json", body: JSON.stringify({ error: "GitHub is unavailable." }) }) : route.continue());
+    await (fail ? route.fulfill({ status: fail, contentType: "application/json", body: JSON.stringify(answer) }) : route.continue());
   });
   return { sent, release };
 }
@@ -114,6 +114,21 @@ test("a save that fails after another file was opened is told there and leads ba
   await expect(notice(page)).toBeHidden();
   await showPublish(page);
   await expect(page.locator(".publish-menu__message")).toContainText("GitHub is unavailable.");
+  expect((await storedDrafts(page)).map(draft => draft.path)).toEqual(["index.html"]);
+});
+
+test("a save GitHub refuses for its files after another file was opened is told there", async ({ page, baseURL }) => {
+  await openEditor(page, baseURL);
+  await edit(page, "index.html", "\n<!-- refused -->\n");
+  const publish = await holdPublish(page, 409, { error: "GitHub changed these files: index.html.", conflicts: ["index.html"], gone: [] });
+  await showPublish(page);
+  await publishButton(page).click();
+  await expect.poll(() => publish.sent.length).toBe(1);
+  await openFile(page, "styles/sections.css");
+  publish.release();
+  await expect(notice(page)).toContainText("index.html");
+  await expect(notice(page).getByRole("button", { name: "Open index.html", exact: true })).toBeVisible();
+  await expect(publishButton(page)).toBeEnabled();
   expect((await storedDrafts(page)).map(draft => draft.path)).toEqual(["index.html"]);
 });
 

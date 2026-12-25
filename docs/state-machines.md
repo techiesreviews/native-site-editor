@@ -80,7 +80,7 @@ Keep this file up to date: a change that adds, removes or guards a move also cha
 
 Sends the drafts ticked at the click to GitHub as one commit and says how it went.
 
-Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, the kept failure and the files fixed at the click; tests/native-save/native-publish-run.spec.ts covers a file added after the click, a second press from another file, a failure told after another file or branch was opened, and another account; tests/native-save/fake-github-publishing.spec.ts covers the press itself.
+Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, the kept failure, the files fixed at the click and changes made while it waits; tests/native-save/native-publish-run.spec.ts covers a file added after the click, a second press from another file, a failure told after another file or branch was opened, files GitHub refuses, and another account; tests/native-save/fake-github-publishing.spec.ts covers the press itself.
 
 **Kept in**
 
@@ -114,17 +114,17 @@ Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, the ke
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
 | idle, refused or failed | press Publish | catching up | no save of this branch runs; at least one change is ticked; the page has a live room to wait for | `src/components/publish-menu.ts:306` |
-| idle, refused or failed | press Publish, nothing to wait for | sending | the same | `src/components/publish-menu.ts:310` |
-| catching up | the room caught up | sending | the picks are still the same changes | `src/components/publish-menu.ts:321` |
-| catching up | no pick is left, or one became another change | failed | - | `src/components/publish-menu.ts:322` |
-| sending | the drafts hold uploads | sending | what sends them has loaded before anything is saved | `src/components/publish-menu.ts:341` |
-| sending | server answers 409 with conflicts | refused | GitHub still differs after the branch was checked again | `src/components/publish-menu.ts:362` |
-| sending | server answers 401 | idle | the sign-in page says it expired | `src/components/publish-menu.ts:360` |
+| idle, refused or failed | press Publish, nothing to wait for | sending | the same | `src/save-run.ts:43` |
+| catching up | the room caught up | sending | the picks are still the same changes | `src/save-run.ts:51` |
+| catching up | no pick is left, or one became another change | failed | - | `src/save-run.ts:52` |
+| sending | the drafts hold uploads | sending | what sends them has loaded before anything is saved | `src/components/publish-menu.ts:330` |
+| sending | server answers 409 with conflicts | refused | GitHub still differs after the branch was checked again | `src/components/publish-menu.ts:351` |
+| sending | server answers 401 | idle | the sign-in page says it expired | `src/components/publish-menu.ts:349` |
 | sending | another account is signed in | failed | nothing is written; the notice offers the way back | `src/components/publish-menu.ts:302` |
-| sending | commit made | published | reconciles also when another file is open by now | `src/components/publish-menu.ts:429` |
-| sending | the first commit of an empty repository is made, the rest fails | failed | the first file is settled, the rest stays drafts | `src/components/publish-menu.ts:401` |
-| sending | request fails | failed | - | `src/components/publish-menu.ts:333` |
-| any | another file is opened | the same | the next menu reads the same save | `src/components/publish-menu.ts:457` |
+| sending | commit made | published | reconciles also when another file is open by now | `src/components/publish-menu.ts:419` |
+| sending | the first commit of an empty repository is made, the rest fails | failed | the first file is settled, the rest stays drafts | `src/components/publish-menu.ts:391` |
+| sending | request fails | failed | - | `src/save-run.ts:61` |
+| any | another file is opened | the same | the next menu reads the same save | `src/components/publish-menu.ts:447` |
 
 ## Publish on the server
 
@@ -1501,7 +1501,7 @@ Type: implicit. Tests: tests/repository-list.test.ts, tests/repository-loading.t
 
 **Kept in**
 
-- src/repository-list.ts:67 - listings
+- src/repository-list.ts:68 - listings
 
 **States**
 
@@ -1519,10 +1519,10 @@ Type: implicit. Tests: tests/repository-list.test.ts, tests/repository-loading.t
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
-| not loaded | start or menu | loading | - | `src/repository-list.ts:69` |
-| loading | a newer listing begins | loading | the older one is dropped | `src/repository-list.ts:69` |
-| loaded | switch account | not loaded | the page loads again | `src/repository-list.ts:281` |
-| loaded | sign out | not loaded | the page loads again | `src/repository-list.ts:314` |
+| not loaded | start or menu | loading | - | `src/repository-list.ts:70` |
+| loading | a newer listing begins | loading | the older one is dropped | `src/repository-list.ts:70` |
+| loaded | switch account | not loaded | the page loads again | `src/repository-list.ts:282` |
+| loaded | sign out | not loaded | the page loads again | `src/repository-list.ts:315` |
 
 ## Setup wizard steps
 
@@ -1567,12 +1567,13 @@ Type: implicit. Tests: tests/setup-wizard.test.ts, tests/setup-entry-controller.
 | create | Create site | creating | - | `src/components/setup-wizard.ts:454` |
 | creating | done | open | the wizard is still there | `src/components/setup-wizard.ts:475` |
 | creating | failed | create | - | `src/components/setup-wizard.ts:482` |
-| creating | GitHub will not let the editor create it | waiting for a site made by hand | - | `src/components/setup-wizard.ts:484` |
+| creating | another account is signed in | create | nothing is made; the form offers to sign in again | `src/setup-actions.ts:93` |
+| creating | GitHub will not let the editor create it | waiting for a site made by hand | - | `src/components/setup-wizard.ts:485` |
 | waiting for a site made by hand | found | open | same request | `src/components/setup-wizard.ts:149` |
 | waiting for a site made by hand | I've created it | waiting for a site made by hand | no check runs already | `src/components/setup-wizard.ts:144` |
-| creating | X | left | - | `src/components/setup-wizard.ts:566` |
+| creating | X | left | - | `src/components/setup-wizard.ts:567` |
 | left | Continue with GitHub | connect | no repository is known yet | `src/controllers/setup-entry-controller.ts:62` |
-| any | removed | removed | - | `src/components/setup-wizard.ts:601` |
+| any | removed | removed | - | `src/components/setup-wizard.ts:602` |
 
 ## First files of a new site
 

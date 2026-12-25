@@ -10,7 +10,7 @@ import { deployStatus, onDeployStatus, setDeployStatus, type DeployStatus } from
 import { saveAuthors, type SaveAuthors, type SentAuthors } from "../save-authors";
 import { liveSaves } from "../live-saves";
 import { AccountChanged, accountChanged, forAccount } from "../account-writes";
-import { moveSave, saveRun, stillPicked } from "../save-run";
+import { moveSave, runSave, saveRun } from "../save-run";
 import { lazyModule } from "../lazy-module";
 import "./publish-menu.css";
 
@@ -307,37 +307,26 @@ export function createPublishMenu(options: {
     // The files and renames chosen now are what goes out, with their newest content; nothing that comes later is added.
     const picked = listChanges(drafts()).filter(selected);
     if (!picked.length) { refresh(false); message.textContent = "Nothing selected to publish."; return; }
-    moveSave(save, "Publishing…");
-    let failed: string | undefined;
-    try {
+    await runSave(save, picked, {
       // A page just opened again catches up with its live room first (at most about 5 s; Lex's choice A, ticket am-59), so
       // the room's copy notes the save; the button says so meanwhile. The drafts are read after: catching up can change them.
-      const wait = liveSaves.ready?.(options.scope, picked.flatMap(change => change.drafts).map(draft => draft.path));
-      if (wait) {
-        moveSave(save, "Catching up…");
-        await wait;
-        moveSave(save, "Publishing…");
-      }
-      const chosen = stillPicked(picked, listChanges(drafts()), gone);
-      if (!chosen?.length) throw new Error("The files you chose changed. Check them, then publish again.");
-      const settled = options.saving?.();
-      try { await publish(chosen); }
-      finally { settled?.(); }
-    } catch (error) {
-      if ((error as { status?: number }).status === 401) options.onExpired();
-      else {
-        failed = error instanceof Error ? error.message : "Publishing failed. Your drafts are kept.";
-        tellAway(error);
-      }
-    } finally {
-      moveSave(save, undefined, failed);
-    }
+      ready: () => liveSaves.ready?.(options.scope, picked.flatMap(change => change.drafts).map(draft => draft.path)),
+      now: () => listChanges(drafts()), gone,
+      async publish(chosen) {
+        const settled = options.saving?.();
+        try { await publish(chosen); }
+        finally { settled?.(); }
+      },
+      expired: () => options.onExpired(), tell: tellAway,
+    });
   }
   /** Sends the changes `chosen`; throws what went wrong. A session that ended and files GitHub refused are said on the way. */
   async function publish(chosen: FileChange[]) {
     const submitted: SavedDraft[] = chosen.flatMap(change => change.drafts);
     // Uploaded files go up first; the button says so, then goes back to saving. What sends them is there before anything is saved.
-    const sender = uploadDrafts(submitted).length ? await loadSendUploads() : undefined;
+    const sender = uploadDrafts(submitted).length ? await loadSendUploads().catch(() => {
+      throw new Error("Publishing could not load. Reload this tab, then publish again. Your drafts are kept.");
+    }) : undefined;
     const upload = async () => {
       if (!sender) return;
       moveSave(save, "Uploading…");
@@ -365,10 +354,11 @@ export function createPublishMenu(options: {
           if (sent) refused.set(draftKey(options.scope, path), { path, baseSha: sent.baseSha, gone: Boolean(data.gone?.includes(path)) });
         }
         // A refused file can settle by itself (the newer commit folds in): only what still waits after that is told away.
-        void Promise.resolve(options.onRefused?.()).catch(() => undefined).then(() => {
+        const tell = () => {
           const notice = refusedNotice(options.scope);
           if (notice) tellAway(new Error(notice));
-        });
+        };
+        void Promise.resolve(options.onRefused?.()).then(tell, tell);
         if (refusedNotice(options.scope)) return undefined;
       }
       if (!response.ok) throw accountChanged(data, options.scope.account) ?? new Error(data.error ?? "Publishing failed. Your drafts are kept.");
