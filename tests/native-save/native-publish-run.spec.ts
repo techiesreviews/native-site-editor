@@ -144,7 +144,9 @@ test("a publish from a tab whose account is no longer the one signed in writes n
   await showPublish(page);
   await publishButton(page).click();
   await expect(notice(page)).toContainText("This tab shows someone-else, but this browser is now signed in as native-demo-user.");
-  await expect(notice(page).getByRole("button", { name: /^Switch to / })).toBeVisible();
+  // The way back is in view: the Publish panel does not cover it.
+  await expect(page.locator("#publish-files")).toBeHidden();
+  await notice(page).getByRole("button", { name: /^Switch to / }).click({ trial: true });
   await expect(notice(page).getByRole("link", { name: "Reconnect GitHub" })).toBeVisible();
   expect((await storedDrafts(page)).map(draft => draft.path)).toEqual(["index.html"]);
   const saved = await (await page.request.get(`${baseURL}/__demo/file?path=index.html&branch=main`)).text();

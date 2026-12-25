@@ -29,6 +29,7 @@
 @media (max-width: 650px) {
   .notice {
     padding: 12px 18px;
+    flex-wrap: wrap;
     justify-content: flex-start;
   }
   .empty-message {
