@@ -107,7 +107,7 @@ Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, a save
 - Another browser or device, or a second tab without Web Locks, is not held back here. The server checks the branch again right before it moves it, so when two saves meet, the later one is refused and overwrites nothing.
 - The save is claimed before anything is waited for, and let go on every way out.
 - Only what was ticked at the click is sent, with its newest content. A pick that became another change is not sent; the user is asked again.
-- While its tab stays open, a save that fails is told: in the open panel, else in the notice bar with a button to one of its files that is still there, or to the Publish menu when none is and it lists other changes, else as "Save failed" in the repository menu. An ended sign-in shows the sign-in page instead.
+- While its tab stays open, a save that fails is told: in the open panel, else in the notice bar with a button to one of its files that is still there, or to the Publish menu when none is and it lists other changes, else as "Save failed" in the repository menu. An ended sign-in shows the sign-in page instead. When the newer commit that refused a save folds into its drafts by itself, only the open panel says so; the drafts wait for another press.
 - A tab closed during its save tells nothing. Its drafts are in the browser, and the next open compares them with GitHub.
 - The drafts sent are the drafts settled; text typed during the save stays a draft.
 - The save goes out for the account shown at the click.
