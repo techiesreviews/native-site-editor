@@ -17,7 +17,6 @@ import { refuse, refusalsSaid } from "./refusal-note";
 import "./source-editor.css";
 import type { VariantFiles } from "../../shared/variant-lookup";
 import type { CssWorkspace } from "../page-builder/css-intelligence";
-import type { AccountChanged } from "../account-writes";
 import { draftStore, draftKey, type DraftScope, type SavedDraft } from "../drafts";
 import { createDraftStore, RECEIPT_REFUSAL, type DraftEvent, type DraftTextStore, type HistoryCompanion } from "../draft-store";
 import { createPublishMenu } from "./publish-menu";
@@ -42,10 +41,8 @@ export interface SourceFile {
   source: string;
   readOnly?: boolean;
   onSessionExpired?: () => void;
-  /** A save was refused: another account is signed in. */
-  onAccountChanged?: (error: AccountChanged) => void;
-  /** A save begun in this file failed where its Publish panel does not show it. */
-  onSaveFailed?: (message: string) => void;
+  /** A save begun in this file failed where its Publish panel does not show it, or for another account. */
+  onSaveFailed?: (error: unknown) => void;
   scope?: DraftScope;
   baseSha?: string | null;
   onPublished?: (result: PublishResult, submitted: SavedDraft[]) => void;
@@ -823,8 +820,7 @@ export function mountSourceEditor(
           // Save sends what the draft store holds.
           drafts: () => store.drafts(file.scope!, () => draftStore().list(file.scope!)),
           onExpired: () => file.onSessionExpired?.(),
-          onAccountChanged: file.onAccountChanged,
-          onFailedAway: file.onSaveFailed,
+          onFailed: file.onSaveFailed,
           onPublished: (result, submitted) => {
             reconcilePublished(result, submitted);
             file.onPublished?.(result, submitted);

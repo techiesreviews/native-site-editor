@@ -29,6 +29,7 @@ import type { createPagesController } from "./controllers/pages-controller";
 import { createPagesState, explorerTabNames, NATIVE_HOME_UNREAD, type ExplorerTab, type PagesPorts, pageOnBranchHere } from "./controllers/pages-state";
 import type { PreviewSelectionController } from "./controllers/preview-selection-controller";
 import { createSavePublishController } from "./controllers/save-publish-controller";
+import { AccountChanged } from "./account-writes";
 import { NoticeError } from "./github-reads";
 import { draftKey, draftStore, type DraftScope, type SavedDraft } from "./drafts";
 import { duplicateFile, listChanges, restoreFile as restoreDraftFile, type FileChange } from "./file-changes";
@@ -705,9 +706,10 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
 
   // Said on the notice bar, with the way back to the file it began in; for a site or branch not shown now, its note in
   // the repository menu opens its Publish panel, which says why.
-  function saveFailed(scope: DraftScope, path: string, message: string) {
-    if (!holdsDraftScope(session.current().scope, scope)) { ports.finishedWork.add(scope, "failed"); return; }
-    notices.errorMessage(new NoticeError(message, ports.appStore.openFile.value === path ? [] : [[`Open ${path}`, () => void openAfter(path).catch(notices.errorMessage)]]));
+  function saveFailed(scope: DraftScope, path: string, error: unknown) {
+    if (!(error instanceof AccountChanged) && !holdsDraftScope(session.current().scope, scope)) { ports.finishedWork.add(scope, "failed"); return; }
+    notices.errorMessage(error instanceof AccountChanged || ports.appStore.openFile.value === path ? error
+      : new NoticeError((error as Error).message, [[`Open ${path}`, () => void openAfter(path).catch(notices.errorMessage)]]));
   }
 
   function adopt(result: Snapshot) {

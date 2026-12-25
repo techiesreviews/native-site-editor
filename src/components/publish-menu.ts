@@ -51,10 +51,8 @@ export function createPublishMenu(options: {
   currentPath: string;
   onPublished: (result: PublishResult, submitted: SavedDraft[]) => void;
   onExpired: () => void;
-  /** The save was refused: another account is signed in than the one this menu's drafts belong to. */
-  onAccountChanged?: (error: AccountChanged) => void;
-  /** A save failed (`message`) with this menu gone or its panel closed, so the panel does not show it. */
-  onFailedAway?: (message: string) => void;
+  /** A save failed with this menu gone or its panel closed, so the panel does not show it; or for another account (AccountChanged), which needs a way back. */
+  onFailed?: (error: unknown) => void;
   /** Asks to discard every draft of the branch. */
   onDiscardAll?: () => void;
   /** Restores a deletion or moves a renamed file back (the caller also puts back what went with it). */
@@ -304,9 +302,9 @@ export function createPublishMenu(options: {
     trigger.disabled = true;
     panel.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, .publish-menu__discard").forEach(control => control.disabled = true);
   }
-  /** Says a failure where the user is when this menu's panel does not show it. */
-  function tellAway(text: string) {
-    if (disposed || !dropdown.isOpen()) options.onFailedAway?.(text);
+  /** Says a failure where the user is when this menu's panel does not show it, or not all of it. */
+  function tellAway(error: unknown) {
+    if (disposed || !dropdown.isOpen() || error instanceof AccountChanged) options.onFailed?.(error);
   }
   async function send() {
     if (save.doing) return;
@@ -325,7 +323,7 @@ export function createPublishMenu(options: {
         moveSave(save, "Publishing…");
       }
       const chosen = stillPicked(picked, listChanges(drafts()), gone);
-      if (!chosen?.length) throw new Error("The files you chose changed before they were sent. Check the changes, then publish again.");
+      if (!chosen?.length) throw new Error("The files you chose changed meanwhile. Check them, then publish again.");
       const settled = options.saving?.();
       try { await publish(chosen); }
       finally { settled?.(); }
@@ -333,8 +331,7 @@ export function createPublishMenu(options: {
       if ((error as { status?: number }).status === 401) options.onExpired();
       else {
         failed = error instanceof Error ? error.message : "Publishing failed. Your drafts are kept.";
-        if (error instanceof AccountChanged) options.onAccountChanged?.(error);
-        else tellAway(failed);
+        tellAway(error);
       }
     } finally {
       moveSave(save, undefined, failed);
@@ -373,7 +370,7 @@ export function createPublishMenu(options: {
         // A refused file can settle by itself (the newer commit folds in): only what still waits after that is told away.
         void Promise.resolve(options.onRefused?.()).catch(() => undefined).then(() => {
           const notice = refusedNotice(options.scope);
-          if (notice) tellAway(notice);
+          if (notice) tellAway(new Error(notice));
         });
         if (refusedNotice(options.scope)) return undefined;
       }
