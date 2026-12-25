@@ -222,7 +222,8 @@ async function refuseMovedBranch(github: GitHub, repo: Repository, branch: strin
   if (!current && unlisted && !validated) return;
   if (!current) throw retryable();
   if (current === validated) return;
-  const moved = new HttpError(409, "The branch changed on GitHub while saving, so nothing was saved. Refresh and review the latest version; your drafts are kept.");
+  // Not "nothing was saved": the first commit of a first save may stand (src/first-save.ts).
+  const moved = new HttpError(409, "The branch changed on GitHub while saving. Refresh and review the latest version; your drafts are kept.");
   const [was, now] = await Promise.all([githubEntriesAt(github, repo, validated), githubEntriesAt(github, repo, current)]);
   if (changedEntries(was, now).length) throw moved;
   const compare = await github

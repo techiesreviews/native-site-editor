@@ -256,7 +256,8 @@ test("if the branch moves between the check and the ref update, a change under .
   const changedGithub = fixture({ refs: [moved], folders: { [head]: one, [moved]: two } });
   await assert.rejects(
     publish(changedGithub.github, repo, { branch: "main", files }),
-    (error: HttpError) => error.status === 409 && /changed on GitHub while saving/.test(error.message),
+    // A first save can have its first file on GitHub by then, and says so in front of this (src/first-save.ts).
+    (error: HttpError) => error.status === 409 && /changed on GitHub while saving/.test(error.message) && !/nothing/i.test(error.message),
   );
   assert.equal(patched(changedGithub.calls), 0);
   // The branch moved but .github is the same, and the new commit is ahead of it: saved.

@@ -357,12 +357,12 @@ export function createPublishMenu(options: {
           if (sent) refused.set(draftKey(options.scope, path), { path, baseSha: sent.baseSha, gone: Boolean(data.gone?.includes(path)) });
         }
         // A refused file can settle by itself (the newer commit folds in): only what still waits after that is told away.
-        const tell = () => {
-          const notice = refusedNotice(options.scope);
-          if (notice) tellAway(new Error(notice), refusedIn(options.scope));
-        };
-        void Promise.resolve(options.onRefused?.()).then(tell, tell);
-        if (refusedNotice(options.scope)) return undefined;
+        // The save goes on until then, so no other one starts in between, in this tab or another.
+        const said = refusedNotice(options.scope);
+        await options.onRefused?.().catch(() => {});
+        const left = refusedNotice(options.scope);
+        if (left) tellAway(new Error(left), refusedIn(options.scope));
+        if (said) return undefined;
       }
       if (!response.ok) throw accountChanged(data, options.scope.account) ?? new Error(data.error ?? "Publishing failed. Your drafts are kept.");
       return data as PublishResult;
