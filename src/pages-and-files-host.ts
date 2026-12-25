@@ -33,7 +33,7 @@ import { AccountChanged } from "./account-writes";
 import { NoticeError } from "./github-reads";
 import { draftKey, draftStore, type DraftScope, type SavedDraft } from "./drafts";
 import { duplicateFile, listChanges, restoreFile as restoreDraftFile, type FileChange } from "./file-changes";
-import type { createFinishedElsewhere } from "./finished-elsewhere";
+import { showChanges, type createFinishedElsewhere } from "./finished-elsewhere";
 import type { GuardedEdits, Reads } from "./guarded-edit";
 import { setIcon } from "./icons";
 import type { createNativeSiteRuntime } from "./native-site-runtime";
@@ -704,12 +704,15 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
     else if (savePublish.discard([change.path])) notices.announce(`Discarded the changes to ${change.path}.`);
   }
 
-  // Said on the notice bar, with the way back to the file it began in; for a site or branch not shown now, its note in
-  // the repository menu opens its Publish panel, which says why.
-  function saveFailed(scope: DraftScope, path: string, error: unknown) {
+  // Said on the notice bar, with the way to one of its files that is still there, a draft first, else to the Publish panel
+  // when it lists anything; for a site or branch not shown now, its note in the repository menu opens its Publish panel, which says why.
+  function saveFailed(scope: DraftScope, error: unknown, about: readonly { path: string }[]) {
     if (!(error instanceof AccountChanged) && !holdsDraftScope(session.current().scope, scope)) { ports.finishedWork.add(scope, "failed"); return; }
-    notices.errorMessage(error instanceof AccountChanged || ports.appStore.openFile.value === path ? error
-      : new NoticeError((error as Error).message, [[`Open ${path}`, () => void openAfter(path).catch(notices.errorMessage)]]));
+    const left = about.map(file => file.path).filter(path => pathNow(path) === "file");
+    const to = left.find(path => draftStore().get(scope, path)) ?? left[0];
+    notices.errorMessage(error instanceof AccountChanged || left.includes(ports.appStore.openFile.value!) ? error
+      : new NoticeError((error as Error).message, to ? [[`Open ${to}`, () => void openAfter(to).catch(notices.errorMessage)]]
+        : draftStore().list(scope).length ? [["Show changes", () => showChanges(document)]] : []));
   }
 
   function adopt(result: Snapshot) {

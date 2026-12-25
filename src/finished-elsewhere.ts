@@ -62,6 +62,19 @@ export function openLink(scope: DraftScope, win: { location: { hash: string }; d
   else win.location.hash = link;
 }
 
+/**
+ * Opens the Publish panel in `host` as its caret does, its changes unfolded (src/components/publish-menu.ts); the caret
+ * toggles, so an open panel is left open. False with no editor there.
+ */
+export function showChanges(host: ParentNode) {
+  const more = host.querySelector<HTMLButtonElement>(".publish-menu__more");
+  if (!more) return false;
+  if (!more.disabled && !host.querySelector(".publish-menu__panel:popover-open")) more.click();
+  const total = host.querySelector<HTMLDetailsElement>(".publish-menu__total");
+  if (total) total.open = true;
+  return true;
+}
+
 export function createFinishedElsewhere(ports: {
   /** The notes changed: the menu draws them again. */
   draw(notes: readonly FinishedNote[]): void;
@@ -134,14 +147,7 @@ export function createFinishedElsewhere(ports: {
       const { note } = opening;
       if (!opening.seen && note.commit) ports.follow(note.commit, note.scope);
       opening.seen = true;
-      // The Publish panel as its caret opens it, its changes unfolded (src/components/publish-menu.ts);
-      // the caret toggles, so an open panel is left open.
-      const more = host.querySelector<HTMLButtonElement>(".publish-menu__more");
-      if (!more) return;
-      opening = undefined;
-      if (!more.disabled && !host.querySelector(".publish-menu__panel:popover-open")) more.click();
-      const total = host.querySelector<HTMLDetailsElement>(".publish-menu__total");
-      if (total) total.open = true;
+      if (showChanges(host)) opening = undefined;
     },
   };
 }

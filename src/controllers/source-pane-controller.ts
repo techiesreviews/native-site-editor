@@ -57,8 +57,8 @@ export interface SourcePanePorts {
     readonly filesTreeController: { refresh(): void };
     openAfter(path: string | undefined, keepExplorer?: boolean, quietStatus?: boolean): Promise<void>;
     discardedNewPages(paths: string[]): void;
-    /** A save of `scope` begun in `path` failed where its Publish panel does not show it, or for another account. */
-    saveFailed: (scope: DraftScope, path: string, error: unknown) => void;
+    /** A save of `scope`, of the files `about`, failed where its Publish panel does not show it, or for another account. */
+    saveFailed: (scope: DraftScope, error: unknown, about: readonly { path: string }[]) => void;
     discardFileChange: (change: FileChange) => Promise<void>;
   };
   /** The open site (src/native-site-runtime.ts): its site, read at call time, and GitHub's texts of its files. */
@@ -237,7 +237,7 @@ export function createSourcePaneController(ports: SourcePanePorts) {
       readOnly: readOnly,
       onSessionExpired: () =>
         notices.errorMessage(new ApiError(401, "Your GitHub session expired. Connect again.")),
-      onSaveFailed: (error) => pagesAndFiles.saveFailed(scope, path, error),
+      onSaveFailed: (error, about) => pagesAndFiles.saveFailed(scope, error, about),
     }, options.beforeMount);
     if (options.beforeMount && !ports.editorModule?.isMounted(path)) return;
     // Another file opened over the selected page: its controls would edit the
