@@ -96,3 +96,19 @@ test("a save that fails while it waits or is sent is told once and let go; an en
   assert.deepEqual(await run(none, fine, []), failed("The files you chose changed. Check them, then publish again."));
   assert.deepEqual(await run(none, () => Promise.reject(Object.assign(new Error("Expired"), { status: 401 }))), { told: [], failed: undefined, expired: 1 });
 });
+
+test("a save another tab holds is told once, sends nothing and does not wait; the next press goes when that tab is done", async () => {
+  const save = saveRun({ ...main, branch: "tabs" }), picked = listChanges([draft("index.html")]);
+  let sent = 0; const told: string[] = [];
+  const press = () => runSave(save, picked, {
+    ready: () => undefined, now: () => picked, gone: () => false, publish: async () => { sent++; },
+    expired() {}, tell: error => told.push((error as Error).message),
+  });
+  await navigator.locks.request(`publish:${save.key}`, press);
+  const another = "Another tab is publishing this branch. Publish again when it is done.";
+  assert.deepEqual([sent, told, save.doing, save.failed], [0, [another], undefined, another]);
+  await press();
+  assert.deepEqual([sent, told.length, save.failed], [1, 1, undefined]);
+  await press();
+  assert.equal(sent, 2, "its own lock went with its save");
+});
