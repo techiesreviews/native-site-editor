@@ -13,7 +13,6 @@ import {
   holdUploadDrafts,
   uploadKeyHeld,
   memoryUploadBytes,
-  sendUploads,
   sweepUploads,
   uploadDataUrl,
   uploadFileName,
@@ -22,6 +21,7 @@ import {
   uploadProblem,
   uploadWarning,
 } from "../src/uploads.ts";
+import { sendUploads } from "../src/send-uploads.ts";
 import { GitHub, HttpError } from "../worker/github.ts";
 import { base64Bytes, requestBytes, uploadBlob } from "../worker/blobs.ts";
 import { blobSha } from "../worker/publish.ts";
@@ -147,7 +147,7 @@ test("before a save, each upload's bytes are sent once; missing bytes stop the s
   duplicateFile(drafts, scope, { path: "img/a.png" }, "img/b.png");
   const sent: string[] = [];
   const all = drafts.list(scope);
-  await sendUploads(bytes, scope, all, async (blob, sha) => {
+  await sendUploads(bytes, scope, all, async (_, blob, sha) => {
     assert.equal(gitSha(new Uint8Array(await blob.arrayBuffer())), sha);
     sent.push(sha);
     return sha;
@@ -155,7 +155,7 @@ test("before a save, each upload's bytes are sent once; missing bytes stop the s
   assert.deepEqual(sent, [gitSha(png)]);
   await assert.rejects(sendUploads(bytes, scope, all, async () => "0".repeat(40)), /differently/);
   bytes.map.clear();
-  await assert.rejects(sendUploads(bytes, scope, all, async (_, sha) => sha), /no longer in this browser/);
+  await assert.rejects(sendUploads(bytes, scope, all, async (_scope, _blob, sha) => sha), /no longer in this browser/);
   // Text drafts send nothing.
   const text: SavedDraft = { ...scope, version: 1, updatedAt: 0, path: "a.html", baseSha: null, original: "", content: "<p>" };
   await sendUploads(bytes, scope, [text], async () => { throw new Error("not sent"); });
