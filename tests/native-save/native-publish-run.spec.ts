@@ -19,6 +19,9 @@ test.afterEach(() => { expect(pageErrors).toEqual([]); });
 const trigger = (page: Page) => page.locator(".publish-menu__trigger");
 const notice = (page: Page) => page.locator("#notice");
 
+/** How many saves hold their branch in the whole browser. */
+const locksHeld = (page: Page) => page.evaluate(async () => (await navigator.locks.query()).held!.filter(lock => lock.name!.startsWith("publish:")).length);
+
 /** Holds every publish until `release()`; `fail` answers it with that status and `body` instead. `sent`: the paths each one held. */
 async function holdPublish(page: Page, fail?: number, answer: object = { error: "GitHub is unavailable." }) {
   const sent: string[][] = [];
@@ -169,6 +172,27 @@ test("a publish from a tab whose account is no longer the one signed in writes n
   await expect(publishButton(page)).toBeEnabled();
 });
 
+test("after a refusal, Publish waits until GitHub's newer version is looked up", async ({ page, baseURL }) => {
+  await openEditor(page, baseURL);
+  await edit(page, "index.html", "\n<!-- refused -->\n");
+  const publish = await holdPublish(page, 409, { error: "GitHub changed these files: index.html.", conflicts: ["index.html"], gone: [] });
+  let looked!: () => void, asked = 0;
+  const held = new Promise<void>(resolve => { looked = resolve; });
+  await page.route(url => url.pathname === "/api/head", async route => { asked++; await held; await route.continue(); });
+  await showPublish(page);
+  publish.release();
+  await publishButton(page).click();
+  await expect.poll(() => asked).toBeGreaterThan(0);
+  // The page may still take in the newer version: no other save starts in this tab or another.
+  await expect(page.getByRole("button", { name: "Publishing…", exact: true })).toBeDisabled();
+  expect(await locksHeld(page)).toBe(1);
+  looked();
+  await expect(publishButton(page)).toBeEnabled();
+  expect(await locksHeld(page)).toBe(0);
+  await expect(page.locator(".publish-menu__message")).toContainText("GitHub changed these files: index.html.");
+  expect(publish.sent).toHaveLength(1);
+});
+
 test("two tabs on one branch save one at a time: the other is told, asks once, and can publish when the first is gone", async ({ page, baseURL, context }) => {
   await openEditor(page, baseURL);
   await edit(page, "index.html", "\n<!-- one tab -->\n");
@@ -187,6 +211,7 @@ test("two tabs on one branch save one at a time: the other is told, asks once, a
   expect(second.sent).toEqual([]);
   // A tab that goes, also in the middle of its save, lets go by itself.
   await page.close();
+  await expect.poll(() => locksHeld(other)).toBe(0);
   await publishButton(other).click();
   await expect.poll(() => second.sent).toEqual([["index.html"]]);
   await expect.poll(async () => (await storedDrafts(other)).length).toBe(0);
