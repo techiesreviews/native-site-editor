@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SavedDraft } from "../src/drafts";
 import { listChanges } from "../src/file-changes";
-import { claimSave, forgetSaveFailure, saveFailure, saveRunning, saveWatched, stillPicked, watchSave } from "../src/save-run";
+import { moveSave, saveRun, stillPicked } from "../src/save-run";
 
 const main = { account: "lex", repoId: 501, repo: "lex/site", branch: "main" };
 const draft = (path: string, over: Partial<SavedDraft> = {}): SavedDraft =>
@@ -12,42 +12,33 @@ const renamed = (from: string, to: string) => [
   draft(to, { baseSha: null, movedFrom: from }), draft(from, { deleted: true, movedTo: to }),
 ];
 
-test("a save is claimed once; every menu of its branch hears it start, move on and end", () => {
+test("every menu of a branch reads one save and hears it start, move on and end", () => {
   const heard: (string | undefined)[] = [], other: unknown[] = [];
-  const stop = watchSave({ ...main, account: "Lex" }, () => heard.push(saveRunning(main)));
-  const stopOther = watchSave({ ...main, branch: "feature" }, () => other.push(1));
-  const run = claimSave(main, "Publishing…")!;
-  assert.equal(claimSave({ ...main, account: "Lex" }, "Publishing…"), undefined, "one at a time");
-  run.progress("Uploading…");
-  run.end();
-  run.progress("too late");
-  run.end("too late");
+  const save = saveRun(main);
+  assert.equal(saveRun({ ...main, account: "Lex" }), save, "an account's capitals say nothing");
+  save.draws.add(() => heard.push(save.doing));
+  saveRun({ ...main, branch: "feature" }).draws.add(() => other.push(1));
+  moveSave(save, "Publishing…");
+  moveSave(save, "Uploading…");
+  moveSave(save);
   assert.deepEqual(heard, ["Publishing…", "Uploading…", undefined]);
-  assert.equal(saveFailure(main), undefined);
   assert.deepEqual(other, []);
-  assert.equal(saveWatched(main), true);
-  stop(); stopOther();
-  assert.equal(saveWatched(main), false);
-  const next = claimSave(main, "Publishing…");
-  assert.ok(next, "let go, the next save can start");
-  next.end();
 });
 
 test("other branches, sites and accounts save on their own", () => {
-  const runs = [main, { ...main, branch: "feature" }, { ...main, repoId: 502 }, { ...main, account: "work" }].map(scope => claimSave(scope, "Publishing…"));
-  assert.ok(runs.every(Boolean));
-  for (const run of runs) run!.end();
+  const all = [main, { ...main, branch: "feature" }, { ...main, repoId: 502 }, { ...main, account: "work" }].map(saveRun);
+  assert.equal(new Set(all).size, 4);
 });
 
-test("a failure is kept for its own branch until the next save, or until it is let go", () => {
-  claimSave(main, "Publishing…")!.end("GitHub is unavailable.");
-  assert.equal(saveFailure(main), "GitHub is unavailable.");
-  assert.equal(saveFailure({ ...main, branch: "feature" }), undefined);
-  const again = claimSave(main, "Publishing…")!;
-  assert.equal(saveFailure(main), undefined);
-  again.end("Again.");
-  forgetSaveFailure(main);
-  assert.equal(saveFailure(main), undefined);
+test("a failure is kept until the next save starts", () => {
+  const save = saveRun(main);
+  moveSave(save, "Publishing…");
+  moveSave(save, undefined, "GitHub is unavailable.");
+  assert.equal(saveRun(main).failed, "GitHub is unavailable.");
+  moveSave(save, "Publishing…");
+  assert.equal(save.failed, undefined);
+  moveSave(save);
+  assert.equal(save.failed, undefined);
 });
 
 test("what was picked goes out with its newest content, and nothing that came later", () => {
