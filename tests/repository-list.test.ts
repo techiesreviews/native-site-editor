@@ -231,6 +231,14 @@ test("a refused account switch shows the server's reason and stays on the page",
   assert.deepEqual(assigned, []);
 });
 
+test("a switch to an account whose sign-in ended links to GitHub", async () => {
+  const { list, errors } = fixture();
+  answer = () => new Response(JSON.stringify({ error: "That account's sign-in ended. Add it again." }), { status: 404 });
+  await list.switchAccount("other");
+  const { message, way } = errors[0] as Error & { way?: { label: string; to: unknown } };
+  assert.deepEqual([message, way], ["That account's sign-in ended. Add it again.", { label: "Reconnect GitHub", to: "/auth/login?add=1" }]);
+});
+
 test("the listing leaves the account's remembered repository closed until clicked", async () => {
   const resume = { repoId: B.id, branch: "dev", path: "about.html" };
   pageStorage.setItem("astro-site-editor:workspace:v1:lex", JSON.stringify(resume));

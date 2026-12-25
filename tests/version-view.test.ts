@@ -49,6 +49,7 @@ registerHooks({
 });
 const { createVersionView } = await import("../src/version-view.ts");
 const { ApiError } = await import("../src/github-reads.ts");
+const { AccountChanged } = await import("../src/account-writes.ts");
 
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise<void>((resolve) => setImmediate(resolve)); };
 function deferred<T>() {
@@ -71,7 +72,7 @@ function fixture(race?: AwaitRace, awaits = ["api", "loadConfirmDialog", "ask", 
   const session = createWorkspaceSession();
   const said: string[] = [], refused: string[] = [], compared: [string, VersionCompare | undefined][] = [], viewing: (HTMLElement | undefined)[] = [];
   const reads: { path: string; params?: Record<string, string>; answer: ReturnType<typeof deferred<unknown>> }[] = [];
-  const posts: { path: string; body: unknown }[] = [], opened: string[] = [], snapshots: string[] = [];
+  const posts: { path: string; body: unknown; account: string }[] = [], opened: string[] = [], snapshots: string[] = [];
   const histories: HistoryOptions[] = [];
   const drafts = new Map<string, SavedDraft>();
   const errors: unknown[] = [];
@@ -81,7 +82,7 @@ function fixture(race?: AwaitRace, awaits = ["api", "loadConfirmDialog", "ask", 
   const read = (path: string, params?: Record<string, string>) => { const answer = deferred<unknown>(); reads.push({ path, params, answer }); return answer.promise; };
   const readNow = wrap("api", async (path: string, params?: Record<string, string>) => { reads.push({ path, params, answer: deferred() }); return { content: "<p>Then</p>" }; });
   const ask = wrap("ask", async () => confirm);
-  const post = wrap("postApi", async (path: string, body: unknown) => { posts.push({ path, body }); return restore(); });
+  const post = wrap("postApi", async (path: string, body: unknown, account: string) => { posts.push({ path, body, account }); return restore(); });
   const ports = {
     appStore, workspaceSession: session,
     guardedEdits: { stamp: () => ({ holds: () => repositoryHolds, changed: () => undefined }) },
@@ -99,7 +100,7 @@ function fixture(race?: AwaitRace, awaits = ["api", "loadConfirmDialog", "ask", 
     } }),
     loadConfirmDialog: wrap("loadConfirmDialog", async () => ({ createConfirmDialog: () => { dialogs++; return { root: {} as HTMLElement, ask }; } })),
     api: <T,>(path: string, params?: Record<string, string>) => (race ? readNow(path, params) : read(path, params)) as Promise<T>,
-    postApi: async <T,>(path: string, _params: Record<string, string>, body: unknown) => await post(path, body) as T,
+    postApi: async <T,>(path: string, _params: Record<string, string>, body: unknown, account: string) => await post(path, body, account) as T,
     restoreFile: async (path) => { opened.push(path); appStore.openFile.value = path; },
     loadSnapshot: async (path) => { snapshots.push(path); },
     status: (message) => { said.push(message); },
@@ -297,11 +298,22 @@ test("Restore this version asks, commits against the head it showed, then reload
   await flush();
   click(f.viewing.at(-1), 2);
   await flush();
-  assert.deepEqual(f.posts, [{ path: "restore", body: { branch: "main", path: "index.html", target: OLD.sha, expectedHead: "head" } }]);
+  assert.deepEqual(f.posts, [{ path: "restore", body: { branch: "main", path: "index.html", target: OLD.sha, expectedHead: "head" }, account: "lex" }]);
   assert.equal(f.versions.view, undefined);
   assert.deepEqual(f.snapshots, ["index.html"]);
   assert.deepEqual(f.said, ["Restoring file…", "Restored index.html in a new commit. Other files are unchanged."]);
   assert.equal(f.destroyed(), 1, "the History panel closes");
+});
+
+test("a restore refused for another account keeps the version on show and is told with the way back", async () => {
+  const f = fixture(), refused = new AccountChanged("Another account is signed in.", "lex");
+  await show(f);
+  f.restoreWith(() => Promise.reject(refused));
+  click(f.viewing.at(-1), 2);
+  await flush();
+  assert.deepEqual(f.errors, [refused]);
+  assert.ok(f.versions.view);
+  assert.deepEqual(f.snapshots, []);
 });
 
 test("Restore refuses over the file's draft, and stops when declined or once the repository moved", async () => {

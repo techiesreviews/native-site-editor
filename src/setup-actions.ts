@@ -4,6 +4,8 @@ import type { WizardRepo } from "./setup-wizard";
 import { createConfirmDialog } from "./components/confirm-dialog";
 import { blankSiteFiles, startingConfig, type StartingPoint } from "../shared/starting-point";
 import { nativeComponentCssPath, nativePageBody, nativePageStylesheets, NATIVE_CONFIG_PATH, nativeSitePrefix, resolveNativeProject, siteNameFromRepository } from "../shared/native-project";
+import { ACCOUNT_CHANGED } from "../shared/account";
+import { forAccount } from "./account-writes";
 import { startTags } from "../shared/html-source";
 import { expandComponents } from "./page-builder/thumbnail-doc";
 import { expandStyleImports, resolveImportPath, rewriteCssUrls } from "../shared/css-imports";
@@ -70,7 +72,7 @@ export function createSetupActions(ports: SetupPorts) {
         method: "POST",
         credentials: "same-origin",
         cache: "no-store",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...forAccount(ports.info.user?.login ?? "") },
         body: JSON.stringify({
           name: choice.name,
           ...(choice.owner ? { owner: choice.owner } : {}),
@@ -88,7 +90,7 @@ export function createSetupActions(ports: SetupPorts) {
       ports.rememberStartingPoint(choice.owner, choice.name, choice.point);
       return { ok: false, fallback: true, message: data.error || "The editor cannot create repositories on your account yet." };
     }
-    if (response.status === 409) {
+    if (response.status === 409 && data.code !== ACCOUNT_CHANGED) {
       // The name exists. When it is a repository this account can reach (a retry after making it by hand, say), it is the one wanted.
       const existing = await findWizardRepository(choice).catch(() => undefined);
       if (existing) return { ok: true, repo: existing };

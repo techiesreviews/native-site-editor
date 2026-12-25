@@ -57,6 +57,8 @@ export interface SourcePanePorts {
     readonly filesTreeController: { refresh(): void };
     openAfter(path: string | undefined, keepExplorer?: boolean, quietStatus?: boolean): Promise<void>;
     discardedNewPages(paths: string[]): void;
+    /** A save of `scope` begun in `path` failed where its Publish panel does not show it. */
+    saveFailed: (scope: DraftScope, path: string, message: string) => void;
     discardFileChange: (change: FileChange) => Promise<void>;
   };
   /** The open site (src/native-site-runtime.ts): its site, read at call time, and GitHub's texts of its files. */
@@ -220,7 +222,7 @@ export function createSourcePaneController(ports: SourcePanePorts) {
       publishHead: () => savePublish.headFor(scope),
       // A push notice waits while this save runs (ticket am-32): its own commit's notice then loads nothing.
       publishSaving: () => savePublish.beginSave(),
-      onRefused: () => void savePublish.checkHead(true),
+      onRefused: () => savePublish.checkHead(true),
       onDiscardChange: reported(pagesAndFiles.discardFileChange),
       deletedUpstream: savePublish.isDeleted,
       onSettleDeleted: savePublish.settleDeleted,
@@ -235,6 +237,8 @@ export function createSourcePaneController(ports: SourcePanePorts) {
       readOnly: readOnly,
       onSessionExpired: () =>
         notices.errorMessage(new ApiError(401, "Your GitHub session expired. Connect again.")),
+      onAccountChanged: (error) => notices.errorMessage(error),
+      onSaveFailed: (message) => pagesAndFiles.saveFailed(scope, path, message),
     }, options.beforeMount);
     if (options.beforeMount && !ports.editorModule?.isMounted(path)) return;
     // Another file opened over the selected page: its controls would edit the

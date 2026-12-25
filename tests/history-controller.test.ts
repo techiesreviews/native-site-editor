@@ -20,7 +20,7 @@ function fixture(empty = false) {
   const loads: ReturnType<typeof deferred<Awaited<ReturnType<HistoryPorts["loadHistory"]>>>>[] = [];
   const module = { createCommitHistory: (value: Parameters<typeof createCommitHistory>[0]) => { options.push(value); return { root: {} as HTMLElement, destroy: () => { destroyed++; }, mark: () => {}, refresh: () => {} }; } } satisfies Awaited<ReturnType<HistoryPorts["loadHistory"]>>;
   const controller = createHistoryController({
-    capture: () => { const own = revision, file = path; return { key: `${own}`, repo: "lex/site", branch: "main", path: file, empty, isCurrent: site => own === revision && (site || file === path), hasDraft: () => draft, viewing: () => "commit" } satisfies HistoryContext; },
+    capture: () => { const own = revision, file = path; return { key: `${own}`, account: "lex", repo: "lex/site", branch: "main", path: file, empty, isCurrent: site => own === revision && (site || file === path), hasDraft: () => draft, viewing: () => "commit" } satisfies HistoryContext; },
     panel: () => panel, anchor: () => anchor, loadHistory: () => { const load = deferred<typeof module>(); loads.push(load); return load.promise; },
     emptyMessage: () => ({} as HTMLElement), viewport: () => ({ width: 800, height: 600 }),
     onResize: callback => { resize = callback; return () => { resize = undefined; unsubscribed++; }; },

@@ -66,7 +66,7 @@ const { announce, undoAction } = createAnnounce({ element, editorModule: sourceE
 // #status, the notice bar and the GitHub reads.
 const { status, settleStatus, clearError, placeNotice, errorMessage, api, apiResponse, postApi } = createGitHubReads({
   app, element, explorer: () => workspace.explorerDropdown, trackRead: (read) => codePanes.trackRead(read), handleChunkLoadFailure,
-  expired: () => renderLogin("expired"),
+  expired: () => renderLogin("expired"), switchTo: (login) => void switchAccount(login),
 });
 setErrorReporter(errorMessage);
 // The shared host modules (src/host-modules.ts): made once here, each handed whole to the hosts that need it.

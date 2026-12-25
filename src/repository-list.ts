@@ -9,6 +9,7 @@ import type { AppStore } from "./app-store";
 import { forgetSignedIn } from "./auto-signin";
 import { forgetBootMemory } from "./boot-memory";
 import { planRepositoryOpen, type createBootController, type Listed } from "./controllers/boot-controller";
+import { NoticeError } from "./github-reads";
 import type { createSetupHost } from "./setup-host";
 import { clearWizard, readWizard } from "./setup-wizard";
 import { node } from "./ui/dom";
@@ -274,7 +275,8 @@ export function createRepositoryList(ports: RepositoryListPorts) {
       });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
-        throw new Error(data.error || "Could not switch accounts. Try again.");
+        const said = data.error || "Could not switch accounts. Try again.";
+        throw response.status === 404 ? new NoticeError(said, { label: "Reconnect GitHub", to: "/auth/login?add=1" }) : new Error(said);
       }
       location.assign("/");
     } catch (error) {

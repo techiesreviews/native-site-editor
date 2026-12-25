@@ -20,7 +20,7 @@ const state = async (request: APIRequestContext, baseURL: string | undefined) =>
 const get = (request: APIRequestContext, baseURL: string | undefined, path: string, extra = "") =>
   request.get(`${baseURL}/api/publish/${path}?repo=${encodeURIComponent(REPO)}&branch=main${extra}`);
 const post = (request: APIRequestContext, baseURL: string | undefined, path: string, data: object) =>
-  request.post(`${baseURL}/api/publish/${path}`, { data: { repo: REPO, ...data }, headers: { Origin: baseURL! } });
+  request.post(`${baseURL}/api/publish/${path}`, { data: { repo: REPO, ...data }, headers: { Origin: baseURL!, "X-Editor-Account": "native-demo-user" } });
 
 test("status, then Pages on, a custom domain with its DNS records, and the DNS check", async ({ page, baseURL }) => {
   const request = page.request;
@@ -115,7 +115,7 @@ test("the pipeline files save with Save to GitHub once the App may write workflo
   const save = (allowGithubConfig?: boolean) =>
     request.post(`${baseURL}/api/publish?repo=${encodeURIComponent(REPO)}`, {
       data: { branch: "main", head, ...(allowGithubConfig ? { allowGithubConfig } : {}), files: pipeline.files.map((file: { path: string; content: string }) => ({ ...file, baseSha: null })) },
-      headers: { Origin: baseURL! },
+      headers: { Origin: baseURL!, "X-Editor-Account": "native-demo-user" },
     });
   // Without the user's confirmation, workflow files are refused before GitHub is asked.
   const unconfirmed = await save();
@@ -125,7 +125,7 @@ test("the pipeline files save with Save to GitHub once the App may write workflo
   // Not only workflows: any .github file needs the same confirmation.
   const action = await request.post(`${baseURL}/api/publish?repo=${encodeURIComponent(REPO)}`, {
     data: { branch: "main", head, files: [{ path: ".github/actions/x/action.yml", baseSha: null, content: "name: x\n" }] },
-    headers: { Origin: baseURL! },
+    headers: { Origin: baseURL!, "X-Editor-Account": "native-demo-user" },
   });
   expect(action.status()).toBe(403);
   const refused = await save(true);

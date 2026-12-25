@@ -39,12 +39,20 @@ import { starterProvider } from "./starter";
 import { StartingPointError, commitStartingPoint, startingPointFiles, startingSiteName } from "./first-commit";
 import { GitHub, HttpError, type RepositoryCache } from "./github";
 import { SIGNED_OUT, isDailyQuotaError, nextUtcMidnight, type AgentQuotaBody } from "../shared/agent-failure";
+import { ACCOUNT_CHANGED, ACCOUNT_HEADER } from "../shared/account";
 import { SIGN_IN_ERRORS, signInErrorCode } from "../shared/sign-in-error";
 import { EditorUpdatedError, MethodNotAllowedError, bodyLimit, guard, type Rule } from "./routes";
 
 /** The editor session ended; the answer carries a code so the browser asks to sign in again. */
 class SignedOutError extends HttpError {
   readonly code = SIGNED_OUT;
+}
+/** The tab shows another account than the one signed in now; the code lets it offer the way back. */
+class AccountChangedError extends HttpError {
+  readonly code = ACCOUNT_CHANGED;
+  constructor(shown: string, signedIn: string) {
+    super(409, `This tab shows ${shown}, but this browser is now signed in as ${signedIn}. This change was not saved to GitHub. Your drafts are kept.`);
+  }
 }
 import { requestFetch, startTiming, timed } from "./timing";
 import {
@@ -392,7 +400,7 @@ export async function handle(
           {
             error: message,
             ...(quota ? { error: message, code: "daily-quota", resetAt: nextUtcMidnight(Date.now()) } satisfies AgentQuotaBody : {}),
-            ...(error instanceof SignedOutError || error instanceof EditorUpdatedError ? { code: error.code } : {}),
+            ...(error instanceof SignedOutError || error instanceof AccountChangedError || error instanceof EditorUpdatedError ? { code: error.code } : {}),
             ...(error instanceof HttpError && error.conflicts
               ? { conflicts: error.conflicts, gone: error.gone ?? [] }
               : {}),
@@ -581,6 +589,11 @@ async function signIn(request: Request, env: Env, fetcher: typeof fetch, rule: R
   if (rule.signIn !== "editor" && rule.signIn !== "editor-or-agent") return {};
   const user = await session(request, env);
   if (!user) throw new SignedOutError(401, rule.signedOut ?? "Connect GitHub to continue.");
+  if (rule.account) {
+    const shown = request.headers.get(ACCOUNT_HEADER);
+    if (!shown) throw new EditorUpdatedError(410, "This editor was updated. Reload this tab, then try again. Your drafts are kept.");
+    if (shown.toLowerCase() !== user.login.toLowerCase()) throw new AccountChangedError(shown, user.login);
+  }
   return { user };
 }
 

@@ -9,6 +9,8 @@ import { formatBytes, postUpload, sendUploads, uploadBytes } from "../uploads";
 import { deployStatus, onDeployStatus, setDeployStatus, type DeployStatus } from "../deploy-status";
 import { saveAuthors, type SaveAuthors, type SentAuthors } from "../save-authors";
 import { liveSaves } from "../live-saves";
+import { AccountChanged, accountChanged, forAccount } from "../account-writes";
+import { claimSave, forgetSaveFailure, saveFailure, saveRunning, saveWatched, stillPicked, watchSave, type SaveRun } from "../save-run";
 import { lazyModule } from "../lazy-module";
 import "./publish-menu.css";
 
@@ -49,6 +51,10 @@ export function createPublishMenu(options: {
   currentPath: string;
   onPublished: (result: PublishResult, submitted: SavedDraft[]) => void;
   onExpired: () => void;
+  /** The save was refused: another account is signed in than the one this menu's drafts belong to. */
+  onAccountChanged?: (error: AccountChanged) => void;
+  /** A save failed (`message`) with this menu gone or its panel closed, so the panel does not show it. */
+  onFailedAway?: (message: string) => void;
   /** Asks to discard every draft of the branch. */
   onDiscardAll?: () => void;
   /** Restores a deletion or moves a renamed file back (the caller also puts back what went with it). */
@@ -59,8 +65,8 @@ export function createPublishMenu(options: {
   onSettleDeleted?: (path: string, keep: boolean) => void;
   /** The branch's head as the tab last saw it, sent so a lagging GitHub read is not taken for it. */
   head?: () => string | undefined;
-  /** GitHub refused some files as changed or deleted since their drafts began. */
-  onRefused?: () => void;
+  /** GitHub refused some files as changed or deleted since their drafts began; resolves once that is looked into. */
+  onRefused?: () => Promise<unknown>;
   /** A save starts; the returned function runs once it ended, after `onPublished` when it went through (ticket am-32). */
   saving?: () => () => void;
   /** The branch's drafts as Save sends them (the editor's draft store); the persisted ones by default. */
@@ -110,14 +116,18 @@ export function createPublishMenu(options: {
   // Every change is selected unless it was unticked here.
   const unticked = new Set<string>();
   let records: FileChange[] = [];
-  let pending = false, disposed = false;
+  let listed = false, disposed = false;
+  /** Whether a save of this branch is on its way, from this menu or another file's. */
+  const pending = () => saveRunning(options.scope) !== undefined;
   // The deploy of this repository's last save, if one is shown, and whether the message says it.
   let deploy: DeployStatus | undefined;
   let showingDeploy = false;
   const selected = (change: FileChange) =>
     !gone(change) && !unticked.has(change.path) && !(change.from !== undefined && unticked.has(change.from));
   function refresh(resetMessage = true) {
-    if (pending) return;
+    // What a save on its way takes stays listed as it was.
+    if (pending() && listed) return showState();
+    listed = true;
     records = listChanges(drafts());
     list.replaceChildren();
     for (const change of records) {
@@ -142,15 +152,25 @@ export function createPublishMenu(options: {
       list.append(label, changes(change));
     }
     updateTotal();
-    // A refusal is said until every file it named is settled.
-    const notice = refusedNotice(options.scope);
+    // Nothing left to save again: the failure has been shown, and goes.
+    if (resetMessage && !records.length) forgetSaveFailure(options.scope);
+    // A refusal is said until every file it named is settled, another failure until the next save.
+    const waiting = refusedNotice(options.scope), notice = waiting || saveFailure(options.scope);
     if (notice) message.textContent = notice;
-    else if (resetMessage || refusing || showingDeploy) showDeploy();
-    refusing = Boolean(notice);
+    else if (resetMessage || refusing || showingDeploy || message.textContent === pendingText) showDeploy();
+    refusing = Boolean(waiting);
     showState();
   }
   function showState() {
-    if (pending) return lock();
+    const progress = saveRunning(options.scope);
+    if (progress !== undefined) {
+      lock();
+      message.textContent = pendingText;
+      showingDeploy = false;
+      showProgress(progress);
+      delete trigger.dataset.state;
+      return;
+    }
     trigger.disabled = records.length === 0;
     if (discard) discard.disabled = records.length === 0;
     // Nothing to publish, discard or read: the caret fades with Publish.
@@ -313,34 +333,55 @@ export function createPublishMenu(options: {
   }
   /** While a save is on its way, what it takes can't be changed; `refresh` opens it again. */
   function lock() {
-    pending = trigger.disabled = true;
+    trigger.disabled = true;
     panel.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, .publish-menu__discard").forEach(control => control.disabled = true);
   }
+  /** Says a failure where the user is when this menu's panel does not show it. */
+  function tellAway(text: string) {
+    if (disposed || !dropdown.isOpen()) options.onFailedAway?.(text);
+  }
   async function send() {
-    if (pending) return;
-    // A page just opened again catches up with its live room first (at most about 5 s; Lex's choice A, ticket am-59), so
-    // the room's copy notes the save; the button says so meanwhile. The drafts are read after: catching up can change them.
-    const wait = liveSaves.ready?.(options.scope, listChanges(drafts()).filter(selected).flatMap(change => change.drafts).map(draft => draft.path));
-    if (wait) {
-      lock();
-      showProgress("Catching up…");
-      await wait;
-      pending = false;
-      if (disposed) return;
+    if (pending()) return;
+    // The files and renames chosen now are what goes out, with their newest content; nothing that comes later is added.
+    const picked = listChanges(drafts()).filter(selected);
+    if (!picked.length) { refresh(false); message.textContent = "Nothing selected to publish."; return; }
+    const run = claimSave(options.scope, "Publishing…");
+    if (!run) return;
+    let failed: string | undefined;
+    try {
+      // A page just opened again catches up with its live room first (at most about 5 s; Lex's choice A, ticket am-59), so
+      // the room's copy notes the save; the button says so meanwhile. The drafts are read after: catching up can change them.
+      const wait = liveSaves.ready?.(options.scope, picked.flatMap(change => change.drafts).map(draft => draft.path));
+      if (wait) {
+        run.progress("Catching up…");
+        await wait;
+        run.progress("Publishing…");
+      }
+      const chosen = stillPicked(picked, listChanges(drafts()), gone);
+      if (!chosen) throw new Error("The files you chose were moved, deleted or replaced before they were sent. Nothing was published: check the changes, then publish again.");
+      if (!chosen.length) throw new Error("Nothing was published: the files you chose have no changes left.");
+      const settled = options.saving?.();
+      try { await publish(run, chosen); }
+      finally { settled?.(); }
+    } catch (error) {
+      if ((error as { status?: number }).status === 401) options.onExpired();
+      else {
+        failed = error instanceof Error ? error.message : "Publishing failed. Your drafts are kept.";
+        if (error instanceof AccountChanged) options.onAccountChanged?.(error);
+        else tellAway(failed);
+      }
+    } finally {
+      run.end(failed);
     }
-    const chosen = listChanges(drafts()).filter(selected);
+  }
+  /** Sends the changes `chosen`; throws what went wrong. A session that ended and files GitHub refused are said on the way. */
+  async function publish(run: SaveRun, chosen: FileChange[]) {
     const submitted: SavedDraft[] = chosen.flatMap(change => change.drafts);
-    if (!submitted.length) { refresh(false); message.textContent = "Nothing selected to publish."; return; }
-    lock();
-    message.textContent = pendingText;
-    showingDeploy = false;
-    showProgress("Publishing…");
-    const settled = options.saving?.();
     // Uploaded files go up first; the button says so, then goes back to saving.
     const upload = async (blob: Blob, sha: string) => {
-      showProgress("Uploading…");
-      try { return await postUpload(options.scope.repo, blob, sha); }
-      finally { showProgress("Publishing…"); }
+      run.progress("Uploading…");
+      try { return await postUpload(options.scope.account, options.scope.repo, blob, sha); }
+      finally { run.progress("Publishing…"); }
     };
     // One commit of `files` on top of `base`; resolves to nothing when the
     // session expired or GitHub changed files (said in the menu).
@@ -352,7 +393,7 @@ export function createPublishMenu(options: {
       const body = await gzip(JSON.stringify({ branch: options.scope.branch, ...(base ? { head: base } : {}), files, ...(authors.length ? { authors } : {}), liveCopies }));
       const response = await fetch(`/api/publish?${new URLSearchParams({ repo: options.scope.repo })}`, {
         method: "POST", credentials: "same-origin",
-        headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" },
+        headers: { "Content-Type": "application/json", "Content-Encoding": "gzip", ...forAccount(options.scope.account) },
         body,
       });
       if (response.status === 401) { options.onExpired(); return undefined; }
@@ -363,84 +404,78 @@ export function createPublishMenu(options: {
           const sent = submitted.find((draft) => draft.path === path);
           if (sent) refused.set(draftKey(options.scope, path), { path, baseSha: sent.baseSha, gone: gone.has(path) });
         }
-        options.onRefused?.();
+        // A refused file can settle by itself (the newer commit folds in): only what still waits after that is told away.
+        void Promise.resolve(options.onRefused?.()).catch(() => undefined).then(() => {
+          const notice = refusedNotice(options.scope);
+          if (notice) tellAway(notice);
+        });
         if (refusedNotice(options.scope)) return undefined;
       }
-      if (!response.ok) throw new Error(data.error ?? "Publishing failed. Your drafts are kept.");
+      if (!response.ok) throw accountChanged(data, options.scope.account) ?? new Error(data.error ?? "Publishing failed. Your drafts are kept.");
       return data as PublishResult;
     }
-    try {
-      const head = options.head?.();
-      // Everyone else whose changes these files carry is named in the commit (ticket am-26); once saved, those names go.
-      // A commit names only the authors of the files it holds.
-      const names = options.authors ?? saveAuthors();
-      const gather = (drafts: SavedDraft[]) =>
-        names.collect(drafts.map((draft) => ({ key: draftKey(options.scope, draft.path), baseSha: draft.baseSha })), options.scope.account);
-      const settle = (result: PublishResult, sent: SentAuthors) =>
-        names.settle(sent, new Map(result.files.map((file) => [draftKey(options.scope, file.path), file.sha])));
-      const files = publishFiles(chosen);
-      let data: PublishResult | undefined;
-      if (head === EMPTY_COMMIT) {
-        // An empty repository: GitHub makes its first commit from one text
-        // file (worker/publish.ts), the home page when it is chosen; the
-        // rest, uploads included, follow on top of it.
-        const first =
-          files.find((file) => file.path === "index.html" && !file.sha && !file.delete) ??
-          files.find((file) => !file.sha && !file.delete && file.baseSha === null);
-        if (!first) throw new Error("The first save to an empty repository needs a new text file, such as index.html. Select one too.");
-        const saved = chosen.filter((change) => change.path === first.path).flatMap((change) => change.drafts);
-        const firstNames = await gather(saved);
-        const started = await post([first], head, firstNames.authors);
-        if (!started) return;
-        const rest = files.filter((file) => file !== first);
-        // When the rest is not saved, the first commit stands: its file is GitHub's now.
-        const keepFirst = () => {
+    const head = options.head?.();
+    // Everyone else whose changes these files carry is named in the commit (ticket am-26); once saved, those names go.
+    // A commit names only the authors of the files it holds.
+    const names = options.authors ?? saveAuthors();
+    const gather = (drafts: SavedDraft[]) =>
+      names.collect(drafts.map((draft) => ({ key: draftKey(options.scope, draft.path), baseSha: draft.baseSha })), options.scope.account);
+    const settle = (result: PublishResult, sent: SentAuthors) =>
+      names.settle(sent, new Map(result.files.map((file) => [draftKey(options.scope, file.path), file.sha])));
+    const files = publishFiles(chosen);
+    let data: PublishResult | undefined;
+    if (head === EMPTY_COMMIT) {
+      // An empty repository: GitHub makes its first commit from one text
+      // file (worker/publish.ts), the home page when it is chosen; the
+      // rest, uploads included, follow on top of it.
+      const first =
+        files.find((file) => file.path === "index.html" && !file.sha && !file.delete) ??
+        files.find((file) => !file.sha && !file.delete && file.baseSha === null);
+      if (!first) throw new Error("The first save to an empty repository needs a new text file, such as index.html. Select one too.");
+      const saved = chosen.filter((change) => change.path === first.path).flatMap((change) => change.drafts);
+      const firstNames = await gather(saved);
+      const started = await post([first], head, firstNames.authors);
+      if (!started) return;
+      const rest = files.filter((file) => file !== first);
+      // When the rest is not saved, the first commit stands: its file is GitHub's now.
+      const keepFirst = () => {
+        settle(started, firstNames.sent);
+        options.onPublished(started, saved);
+      };
+      if (!rest.length) { settle(started, firstNames.sent); data = started; }
+      else {
+        try {
+          await sendUploads(uploadBytes(), options.scope, submitted, upload);
+          const restNames = await gather(submitted.filter((draft) => !saved.includes(draft)));
+          const after = await post(rest, started.commit, restNames.authors);
+          if (!after) { keepFirst(); return; }
           settle(started, firstNames.sent);
-          options.onPublished(started, saved);
-        };
-        if (!rest.length) { settle(started, firstNames.sent); data = started; }
-        else {
-          try {
-            await sendUploads(uploadBytes(), options.scope, submitted, upload);
-            const restNames = await gather(submitted.filter((draft) => !saved.includes(draft)));
-            const after = await post(rest, started.commit, restNames.authors);
-            if (!after) { keepFirst(); return; }
-            settle(started, firstNames.sent);
-            settle(after, restNames.sent);
-            data = { ...after, files: [...started.files, ...after.files], deleted: after.deleted ?? [] };
-          } catch (error) {
-            keepFirst();
-            throw error;
-          }
+          settle(after, restNames.sent);
+          data = { ...after, files: [...started.files, ...after.files], deleted: after.deleted ?? [] };
+        } catch (error) {
+          keepFirst();
+          throw error;
         }
-      } else {
-        // Uploaded files become GitHub blobs first; the commit names them.
-        const { authors, sent } = await gather(submitted);
-        await sendUploads(uploadBytes(), options.scope, submitted, upload);
-        data = await post(files, head, authors);
-        if (!data) return;
-        settle(data, sent);
       }
-      // Reconcile even if the user navigated away while the request was in flight.
-      options.onPublished(data as PublishResult, submitted);
-      if (disposed) return;
-      // Following the deploy (site-actions.ts) took over the status; else it is just Saved.
-      if (deployStatus()?.commit !== data.commit)
-        setDeployStatus({
-          repo: options.scope.repo, commit: data.commit, state: "saved", final: true,
-          link: { text: "View commit ↗", href: data.url, name: "View the commit on GitHub" },
-        });
-      showDeploy();
-    } catch (error) {
-      if ((error as { status?: number }).status === 401) { options.onExpired(); return; }
-      if (!disposed) message.textContent = error instanceof Error ? error.message : "Publishing failed. Your drafts are kept.";
-    } finally {
-      pending = false;
-      settled?.();
-      if (!disposed) {
-        refresh(false);
-      }
+    } else {
+      // Uploaded files become GitHub blobs first; the commit names them.
+      const { authors, sent } = await gather(submitted);
+      await sendUploads(uploadBytes(), options.scope, submitted, upload);
+      data = await post(files, head, authors);
+      if (!data) return;
+      settle(data, sent);
     }
+    // Reconcile even if the user navigated away while the request was in flight.
+    options.onPublished(data as PublishResult, submitted);
+    // Another file's menu says it when this one is gone.
+    if (disposed && !saveWatched(options.scope)) return;
+    // Following the deploy (site-actions.ts) took over the status; else it is just Saved.
+    if (deployStatus()?.commit !== data.commit)
+      setDeployStatus({
+        repo: options.scope.repo, commit: data.commit, state: "saved", final: true,
+        link: { text: "View commit ↗", href: data.url, name: "View the commit on GitHub" },
+      });
+    if (!disposed) showDeploy();
   }
   trigger.addEventListener("pointerenter", () => refresh());
   trigger.addEventListener("focus", () => refresh());
@@ -449,17 +484,18 @@ export function createPublishMenu(options: {
   // Disabled with nothing to publish, the button opens no menu; while a
   // deploy shows, hovering it still does, for the link to watch it.
   root.addEventListener("pointerenter", (event) => {
-    if (event.pointerType === "mouse" && trigger.disabled && !pending && deploy) dropdown.open(true);
+    if (event.pointerType === "mouse" && trigger.disabled && !pending() && deploy) dropdown.open(true);
   });
   root.addEventListener("pointerleave", () => { if (trigger.disabled) dropdown.scheduleClose(); });
   const unfollow = onDeployStatus((status) => {
     deploy = status?.repo === options.scope.repo ? status : undefined;
     // Each check of the deploy says it again: the list of changes stays as it is.
-    if (!pending && (showingDeploy || !message.textContent)) showDeploy();
+    if (!pending() && (showingDeploy || !message.textContent)) showDeploy();
     showState();
   });
+  const unwatch = watchSave(options.scope, () => refresh(false));
   refresh();
-  return { root, refresh, destroy() { disposed = true; unfollow(); if (dialog.open) dialog.close(); dropdown.destroy(); } };
+  return { root, refresh, destroy() { disposed = true; unfollow(); unwatch(); if (dialog.open) dialog.close(); dropdown.destroy(); } };
 }
 
 /** Text as gzip bytes. */
