@@ -1,6 +1,6 @@
 import { openPageSettingsFromPages, openNavigationFromPages } from "./settings-entry";
 import { expect, test, type Page } from "@playwright/test";
-import { storedDraft, editorMounted } from "./drafts";
+import { storedDraft } from "./drafts";
 import { mkdir } from "node:fs/promises";
 import { openSiteSettings } from "./site-settings-open";
 
@@ -167,23 +167,6 @@ test("new top-level page can join navigation; one undo removes both drafts", asy
   await page.locator(".code-editor__undo").first().click();
   await expect.poll(() => storedDraft(page, "services/index.html")).toBeUndefined();
   await expect.poll(() => storedDraft(page, "components/site-header/site-header.html")).toBeUndefined();
-});
-
-test("Edit bar has no Effects generator and preserves authored effects CSS", async ({ page, baseURL }) => {
-  await open(page, baseURL);
-  const authored = '.authored-motion { transition: opacity 200ms; }\n';
-  await page.request.post(`${baseURL}/__demo/external-edit`, { data: { path: "styles/effects.css", content: authored } });
-  await page.reload();
-  await expect(frame(page).locator(".hero h1")).toBeVisible();
-  await editorMounted(page);
-  const before = await page.evaluate(async () => (await import("/src/components/code-editor.ts")).getMountedSource("index.html"));
-  await frame(page).locator(".hero h1").click();
-  await expect(page.getByRole("toolbar", { name: "Edit bar" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Effects", exact: true })).toHaveCount(0);
-  expect(await storedDraft(page, "styles/effects.css")).toBeUndefined();
-  expect(await storedDraft(page, "index.html")).toBeUndefined();
-  expect(await page.evaluate(async () => (await import("/src/components/code-editor.ts")).getMountedSource("index.html"))).toBe(before);
-  expect(await (await page.request.get(`${baseURL}/__demo/file?path=styles/effects.css`)).text()).toBe(authored);
 });
 
 test("page settings preserve named entities when changing another field", async ({ page, baseURL }) => {

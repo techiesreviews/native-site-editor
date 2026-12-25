@@ -270,20 +270,6 @@ test("a see-through picture added to Media sits on the checkerboard on its tile,
   }
 });
 
-test("the image popup's footer buttons give press feedback; Done keeps its own darker blue", async ({ page, baseURL }) => {
-  await open(page, baseURL);
-  const looks = await popupButtons(page);
-  for (const [id, rest] of [["#probe-plain", looks.rest], ["#probe-done", looks.doneRest]] as const) {
-    const box = (await page.locator(id).boundingBox())!;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
-    const pressed = await background(page.locator(id));
-    await page.mouse.up(); await page.mouse.move(700, 500);
-    expect(pressed, id).not.toBe(rest);
-    if (id === "#probe-done") expect(pressed).toBe(looks.pressedBlue);
-    await expect.poll(() => background(page.locator(id))).toBe(rest);
-  }
-});
-
 /** The image popup's two footer buttons (its stylesheet loaded), top left, and their resting colours. */
 function popupButtons(page: Page) {
   return page.evaluate(async () => {

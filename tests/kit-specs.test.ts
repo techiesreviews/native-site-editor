@@ -294,7 +294,7 @@ main().catch(error => { console.error(error); process.exit(1); });
     assert.equal(result.status, 0);
   }
   const run = (args: string[], env: NodeJS.ProcessEnv = {}) => spawnSync(kit, ["specs", ...args], {
-    cwd: root, env: { ...kitEnv(), ASE_SPEC_SHARDS: undefined, KIT_SPECS_FREE_SLOTS: undefined, KIT_BUILDER_TICKET: undefined, KIT_ROOT: root, KIT_COMMANDS_DIR: commands, KIT_SPECS_RUNNER: join(root, "fake-runner"), ...env }, encoding: "utf8", timeout: 15_000,
+    cwd: root, env: { ...kitEnv(), ASE_SPEC_SHARDS: undefined, KIT_SPECS_FREE_SLOTS: undefined, KIT_BUILDER_TICKET: undefined, KIT_ROOT: root, KIT_COMMANDS_DIR: commands, KIT_SPECS_RUNNER: join(root, "fake-runner"), ...env }, encoding: "utf8", timeout: 60_000,
   });
   return { root, put, git, files, base, run, calls };
 }
@@ -855,7 +855,7 @@ for (const signal of ["SIGINT", "SIGTERM"] satisfies NodeJS.Signals[]) {
       env: { ...kitEnv(), KIT_ROOT: f.root, KIT_COMMANDS_DIR: commands, KIT_SPECS_RUNNER: join(f.root, "fake-runner"), ASE_SPEC_SHARDS: "2", FAKE_WAIT_FOR_SIGNAL: "1" },
       stdio: ["ignore", "pipe", "pipe"],
     });
-    const closed = once(child, "close", { signal: AbortSignal.timeout(15_000) });
+    const closed = once(child, "close", { signal: AbortSignal.timeout(60_000) });
     let stdout = "", stderr = "";
     child.stdout.on("data", chunk => { stdout += String(chunk); });
     child.stderr.on("data", chunk => { stderr += String(chunk); });

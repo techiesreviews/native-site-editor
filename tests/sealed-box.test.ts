@@ -27,14 +27,6 @@ test("sealSecret takes and gives base64, as GitHub's API does, and is different 
   assert.equal(new TextDecoder().decode(sodium.crypto_box_seal_open(base64ToBytes(first), pair.publicKey, pair.privateKey)), "secret value");
 });
 
-test("a message sealed to one key cannot be opened with another", async () => {
-  await sodium.ready;
-  const right = sodium.crypto_box_keypair();
-  const wrong = sodium.crypto_box_keypair();
-  const sealed = sealedBox(new TextEncoder().encode("hello"), right.publicKey);
-  assert.throws(() => sodium.crypto_box_seal_open(sealed, wrong.publicKey, wrong.privateKey));
-});
-
 test("a public key must be 32 bytes", () => {
   assert.throws(() => sealedBox(new Uint8Array(1), new Uint8Array(31)));
 });

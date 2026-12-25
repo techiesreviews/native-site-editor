@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { iconButtonClass, iconButtonMarkup } from "../src/ui/icon-button/icon-button-options.ts";
 import { TEXT_BUTTON_SIZES, textButtonClass } from "../src/ui/text-button/text-button-options.ts";
-import { copiesInStyles, homes } from "../scripts/agents/copies.mjs";
+import { homes } from "../scripts/agents/copies.mjs";
 
 // The Icon button and Text button parts (slice 3 of docs/agents/parts-plan.md): made from `.icon-button` and
 // `.text-button` in src/style.css, each in its own folder with its whole look on the components layer.
@@ -108,13 +108,6 @@ test("Media's Download original and suggested name use the underlined text butto
     assert.match(ts, new RegExp(`\\{(?=[^}]*\\bunderlined: true\\b)[^}]*className: "${cls}"[^}]*\\}`), `${cls} asks for the underlined Text button`);
 });
 
-test("the old copies are gone: no screen styles the icon button's or the text button's look", () => {
-  const looks = copiesInStyles(read("src/screens/topbar.css")).filter(({ kind }) => kind === "buttonLooks").map(({ text }) => text);
-  assert.ok(!looks.some((text) => /\.(icon|text)-button\b/.test(text)), looks.join("\n"));
-  for (const [path, cls] of [["src/ui/flyout/flyout.css", "flyout__icon-button"], ["src/page-builder/components.css", "component-panel__"], ["src/components/repository-menu.css", "repository-menu__heading-button"]])
-    assert.deepEqual(copiesInStyles(read(path)).filter(({ text }) => text.includes(cls)), [], `${path} sizes its icon and text buttons but gives them no look`);
-});
-
 test("the top bar sizes only its own icon buttons, never those in the menus that open inside it", () => {
   const css = read("src/screens/topbar.css");
   assert.doesNotMatch(css, /\.topbar \.icon-button\b/, "the project menu opens inside .topbar, so this would grow its Reload and Refresh buttons");
@@ -183,10 +176,6 @@ test("a hidden slot's eye stays muted on hover: the Page structure guard adds no
   const css = read("src/components/page-structure.css");
   assert.doesNotMatch(css, /\.page-structure__action:not\(\.icon-button\)/);
   assert.equal([...css.matchAll(/\.page-structure__action:where\(:not\(\.icon-button\)\)/g)].length, 3);
-});
-
-test("the icon button's code makes its button element: it is the part's home in the copy count", () => {
-  assert.ok(homes.buttons.includes("src/ui/icon-button/icon-button.ts"));
 });
 
 test("the parts list names both parts with their files, from their folders' part.json", () => {

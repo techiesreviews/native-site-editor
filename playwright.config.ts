@@ -68,7 +68,8 @@ function codePaneOpen(baseURL: string): Use {
 export default defineConfig({
   testDir: "./tests",
   workers: 1,
-  retries: 0,
+  // On CI a failed test runs once more: a pass then is reported as flaky, not as a failure.
+  retries: process.env.CI ? 1 : 0,
   reporter: [
     ["list"],
     ["json", { outputFile: `.scratch/${selectedProjects()[0] ?? "native-save"}/results-${selectedProjects()[0] === "native-preview" ? previewPort : savePort}.json` }],

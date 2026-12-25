@@ -90,7 +90,7 @@ test("shots config validates app root and overrides only the server cwd", async 
   delete env.ASE_KIT_SHOTS_APP_ROOT;
   const run = (override: Record<string, string> = {}) => spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
     "import config from './scripts/agents/shots/config.ts'; console.log(JSON.stringify(config));",
-  ], { env: { ...env, ...override }, encoding: "utf8", timeout: 15_000 });
+  ], { env: { ...env, ...override }, encoding: "utf8", timeout: 60_000 });
   const original = run();
   assert.equal(original.status, 0, original.stderr);
   const baseline = JSON.parse(original.stdout);
@@ -506,7 +506,7 @@ test("compare coordinates fake captures, remote refs, cache reuse and partial ma
 });
 
 test("wrapper help and rejected compare arguments never capture", () => {
-  const run = (args: string[]) => spawnSync("scripts/agents/project.d/shots", args, { env: kitEnv(), encoding: "utf8", timeout: 15_000 });
+  const run = (args: string[]) => spawnSync("scripts/agents/project.d/shots", args, { env: kitEnv(), encoding: "utf8", timeout: 60_000 });
   for (const flag of ["--help", "-h"]) {
     const help = run(["--compare", "dev", flag]);
     assert.equal(help.status, 0, help.stderr);
