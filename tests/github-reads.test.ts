@@ -191,13 +191,13 @@ test("a write refused for another account keeps the workspace, and offers the sw
 test("a failure with a way on carries it: a button clears the notice and runs, a link leads there", () => {
   const { reads } = setup();
   let opened = 0;
-  reads.errorMessage(new NoticeError("GitHub is unavailable.", { label: "Open index.html", to: () => { opened++; } }));
+  reads.errorMessage(new NoticeError("GitHub is unavailable.", [["Open index.html", () => { opened++; }]]));
   const open = notice().children[1];
   assert.equal(open.textContent, "Open index.html");
   open.click();
   assert.equal(opened, 1);
   assert.equal(notice().hidden, true);
-  reads.errorMessage(new NoticeError("That account's sign-in ended.", { label: "Reconnect GitHub", to: "/auth/login?add=1" }));
+  reads.errorMessage(new NoticeError("That account's sign-in ended.", [["Reconnect GitHub", "/auth/login?add=1"]]));
   assert.equal(notice().children[1].href, "/auth/login?add=1");
 });
 

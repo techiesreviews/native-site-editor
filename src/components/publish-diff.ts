@@ -1,11 +1,11 @@
 // The Save menu's comparison of one change, GitHub's version beside the draft (publish-menu.ts): loaded when
 // first opened, so it and its look (publish-diff.css) stay out of the editor's boot.
-import { node } from "../ui/dom";
+import { button, node } from "../ui/dom";
 import { diffHunks, sideBySideRows, type SideCell } from "../text-diff";
 import "./publish-diff.css";
 
 // GitHub's version on the left, the draft on the right.
-export function splitView(before: string, after: string) {
+function splitView(before: string, after: string) {
   const table = node("table", "publish-diff__split");
   const head = node("thead"), headRow = node("tr");
   const leftHead = node("th", "", "GitHub"), rightHead = node("th", "", "Draft");
@@ -37,7 +37,7 @@ export function splitView(before: string, after: string) {
   return table;
 }
 // The narrow fallback: the changed lines in one column.
-export function unifiedView(before: string, after: string) {
+function unifiedView(before: string, after: string) {
   const pre = node("pre", "publish-menu__diff publish-diff__unified");
   diffHunks(before, after, 3).forEach((hunk, index) => {
     if (index) pre.append(node("span", "publish-menu__diff-gap", "⋯\n"));
@@ -53,4 +53,38 @@ export function unifiedView(before: string, after: string) {
     }
   });
   return pre;
+}
+
+/** Fills the menu's empty `dialog`; the result shows one file's comparison in it, and focus goes back to its button in `list`. */
+export function comparisonIn(dialog: HTMLDialogElement, list: HTMLElement) {
+  dialog.setAttribute("aria-labelledby", "publish-diff-title");
+  const title = node("h2", "publish-diff__title");
+  title.id = "publish-diff-title";
+  const body = node("div", "publish-diff__body");
+  const header = node("header", "publish-diff__header");
+  header.append(title, button("Close", () => dialog.close(), "button secondary"));
+  dialog.append(header, body);
+  let opener: HTMLButtonElement | null = null;
+  // Escape closes the dialog only; the dropdown would otherwise close the panel too.
+  dialog.addEventListener("keydown", event => { if (event.key === "Escape") event.stopPropagation(); });
+  dialog.addEventListener("click", event => {
+    if (event.target !== dialog) return;
+    const box = dialog.getBoundingClientRect();
+    if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dialog.close();
+  });
+  dialog.addEventListener("close", () => {
+    body.replaceChildren();
+    // The list may have been rebuilt meanwhile: fall back to the same file's button.
+    const target = opener?.isConnected ? opener
+      : [...list.querySelectorAll<HTMLButtonElement>(".publish-menu__show-changes")].find(item => item.dataset.path === opener?.dataset.path);
+    opener = null;
+    target?.focus();
+  });
+  return (path: string, before: string, after: string, from: HTMLButtonElement) => {
+    opener = from;
+    title.textContent = path;
+    body.replaceChildren(splitView(before, after), unifiedView(before, after));
+    dialog.showModal();
+    body.scrollTop = 0;
+  };
 }

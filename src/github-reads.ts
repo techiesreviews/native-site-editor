@@ -17,10 +17,14 @@ export class ApiError extends Error {
   }
 }
 
-/** A failure whose notice carries where to go next (`way`: a link or a button; one that runs clears the notice). */
+/** Where to go next, as the notice offers it: a link, or a button that clears the notice and runs. */
+type Way = [label: string, to: string | (() => void)];
+/** A failure whose notice carries ways on. */
 export class NoticeError extends Error {
-  constructor(message: string, readonly way?: { label: string; to: string | (() => void) }) { super(message); }
+  constructor(message: string, readonly ways: Way[]) { super(message); }
 }
+/** GitHub asks which account to sign in with (`add`). */
+export const RECONNECT_OTHER: Way = ["Reconnect GitHub", "/auth/login?add=1"];
 
 /** A read whose tries all failed: no answer, or a 502/503 to the last (src/read-retry.ts). */
 export function unanswered(error: unknown) {
@@ -79,16 +83,11 @@ export function createGitHubReads(ports: GitHubReadsPorts) {
           : "The request failed.",
       ),
     );
-    if (signedOut) notice.append(link("Reconnect GitHub", "/auth/login", "text-link"));
-    if (error instanceof AccountChanged) notice.append(
-      button(`Switch to ${error.account}`, () => ports.switchTo(error.account), "button primary"),
-      // `add`: GitHub asks which account.
-      link("Reconnect GitHub", "/auth/login?add=1", "text-link"));
-    const way = error instanceof NoticeError ? error.way : undefined;
-    if (way) {
-      const { label, to } = way;
+    const ways: Way[] = signedOut ? [["Reconnect GitHub", "/auth/login"]]
+      : error instanceof AccountChanged ? [[`Switch to ${error.account}`, () => ports.switchTo(error.account)], RECONNECT_OTHER]
+      : error instanceof NoticeError ? error.ways : [];
+    for (const [label, to] of ways)
       notice.append(typeof to === "string" ? link(label, to, "text-link") : button(label, () => { clearError(); to(); }, "button primary"));
-    }
     notice.hidden = false;
     if (unanswered(error) && retry) {
       // The failed panel the caller drew carries the button, and so does the notice when the explorer is open (it covers

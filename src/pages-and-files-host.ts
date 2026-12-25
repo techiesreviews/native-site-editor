@@ -707,8 +707,7 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
   // the repository menu opens its Publish panel, which says why.
   function saveFailed(scope: DraftScope, path: string, message: string) {
     if (!holdsDraftScope(session.current().scope, scope)) { ports.finishedWork.add(scope, "failed"); return; }
-    const away = ports.appStore.openFile.value !== path;
-    notices.errorMessage(new NoticeError(message, away ? { label: `Open ${path}`, to: () => void openAfter(path).catch(notices.errorMessage) } : undefined));
+    notices.errorMessage(new NoticeError(message, ports.appStore.openFile.value === path ? [] : [[`Open ${path}`, () => void openAfter(path).catch(notices.errorMessage)]]));
   }
 
   function adopt(result: Snapshot) {

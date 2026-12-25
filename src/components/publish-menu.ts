@@ -10,7 +10,7 @@ import { deployStatus, onDeployStatus, setDeployStatus, type DeployStatus } from
 import { saveAuthors, type SaveAuthors, type SentAuthors } from "../save-authors";
 import { liveSaves } from "../live-saves";
 import { AccountChanged, accountChanged, forAccount } from "../account-writes";
-import { claimSave, forgetSaveFailure, saveFailure, saveRunning, saveWatched, stillPicked, watchSave, type SaveRun } from "../save-run";
+import { moveSave, saveRun, stillPicked } from "../save-run";
 import { lazyModule } from "../lazy-module";
 import "./publish-menu.css";
 
@@ -117,8 +117,8 @@ export function createPublishMenu(options: {
   const unticked = new Set<string>();
   let records: FileChange[] = [];
   let listed = false, disposed = false;
-  /** Whether a save of this branch is on its way, from this menu or another file's. */
-  const pending = () => saveRunning(options.scope) !== undefined;
+  // The save of this branch, from this menu or another file's: on its way while it is `doing` something.
+  const save = saveRun(options.scope);
   // The deploy of this repository's last save, if one is shown, and whether the message says it.
   let deploy: DeployStatus | undefined;
   let showingDeploy = false;
@@ -126,7 +126,7 @@ export function createPublishMenu(options: {
     !gone(change) && !unticked.has(change.path) && !(change.from !== undefined && unticked.has(change.from));
   function refresh(resetMessage = true) {
     // What a save on its way takes stays listed as it was.
-    if (pending() && listed) return showState();
+    if (save.doing && listed) return showState();
     listed = true;
     records = listChanges(drafts());
     list.replaceChildren();
@@ -153,21 +153,20 @@ export function createPublishMenu(options: {
     }
     updateTotal();
     // Nothing left to save again: the failure has been shown, and goes.
-    if (resetMessage && !records.length) forgetSaveFailure(options.scope);
+    if (resetMessage && !records.length) save.failed = undefined;
     // A refusal is said until every file it named is settled, another failure until the next save.
-    const waiting = refusedNotice(options.scope), notice = waiting || saveFailure(options.scope);
+    const waiting = refusedNotice(options.scope), notice = waiting || save.failed;
     if (notice) message.textContent = notice;
     else if (resetMessage || refusing || showingDeploy || message.textContent === pendingText) showDeploy();
     refusing = Boolean(waiting);
     showState();
   }
   function showState() {
-    const progress = saveRunning(options.scope);
-    if (progress !== undefined) {
+    if (save.doing) {
       lock();
       message.textContent = pendingText;
       showingDeploy = false;
-      showProgress(progress);
+      showProgress(save.doing);
       delete trigger.dataset.state;
       return;
     }
@@ -286,50 +285,19 @@ export function createPublishMenu(options: {
     return discard;
   }
   // The comparison dialog lives inside the panel, so the panel (an auto
-  // popover) is its popover ancestor and stays open while the modal shows.
+  // popover) is its popover ancestor and stays open while the modal shows. What it holds and does loads with the comparison.
   const dialog = node("dialog", "publish-diff");
-  dialog.setAttribute("aria-labelledby", "publish-diff-title");
-  const dialogTitle = node("h2", "publish-diff__title");
-  dialogTitle.id = "publish-diff-title";
-  const dialogBody = node("div", "publish-diff__body");
-  const closeDialog = button("Close", () => dialog.close(), "button secondary");
-  const dialogHeader = node("header", "publish-diff__header");
-  dialogHeader.append(dialogTitle, closeDialog);
-  dialog.append(dialogHeader, dialogBody);
   panel.append(dialog);
-  let opener: HTMLButtonElement | null = null;
-  // Escape closes the dialog only; the dropdown would otherwise close the panel too.
-  dialog.addEventListener("keydown", event => { if (event.key === "Escape") event.stopPropagation(); });
-  dialog.addEventListener("click", event => {
-    if (event.target !== dialog) return;
-    const box = dialog.getBoundingClientRect();
-    if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dialog.close();
-  });
-  dialog.addEventListener("close", () => {
-    dialogBody.replaceChildren();
-    // The list may have been rebuilt meanwhile: fall back to the same file's button.
-    const target = opener?.isConnected ? opener
-      : [...list.querySelectorAll<HTMLButtonElement>(".publish-menu__show-changes")].find(item => item.dataset.path === opener?.dataset.path);
-    opener = null;
-    target?.focus();
-  });
+  let compare: ReturnType<Awaited<ReturnType<typeof loadComparison>>["comparisonIn"]> | undefined;
   async function openComparison(path: string, before: string, after: string, from: HTMLButtonElement) {
     // The menu closed or its list changed while the comparison loaded: it no longer opens, nor says anything.
     const stale = () => disposed || !from.isConnected || !panel.matches(":popover-open");
-    let view: Awaited<ReturnType<typeof loadComparison>>;
     try {
-      view = await loadComparison();
+      const { comparisonIn } = await loadComparison();
+      if (!stale()) (compare ??= comparisonIn(dialog, list))(path, before, after, from);
     } catch {
       if (!stale()) message.textContent = "Couldn't open the comparison. Try again.";
-      return;
     }
-    if (stale()) return;
-    const { splitView, unifiedView } = view;
-    opener = from;
-    dialogTitle.textContent = path;
-    dialogBody.replaceChildren(splitView(before, after), unifiedView(before, after));
-    dialog.showModal();
-    dialogBody.scrollTop = 0;
   }
   /** While a save is on its way, what it takes can't be changed; `refresh` opens it again. */
   function lock() {
@@ -341,27 +309,25 @@ export function createPublishMenu(options: {
     if (disposed || !dropdown.isOpen()) options.onFailedAway?.(text);
   }
   async function send() {
-    if (pending()) return;
+    if (save.doing) return;
     // The files and renames chosen now are what goes out, with their newest content; nothing that comes later is added.
     const picked = listChanges(drafts()).filter(selected);
     if (!picked.length) { refresh(false); message.textContent = "Nothing selected to publish."; return; }
-    const run = claimSave(options.scope, "Publishing…");
-    if (!run) return;
+    moveSave(save, "Publishing…");
     let failed: string | undefined;
     try {
       // A page just opened again catches up with its live room first (at most about 5 s; Lex's choice A, ticket am-59), so
       // the room's copy notes the save; the button says so meanwhile. The drafts are read after: catching up can change them.
       const wait = liveSaves.ready?.(options.scope, picked.flatMap(change => change.drafts).map(draft => draft.path));
       if (wait) {
-        run.progress("Catching up…");
+        moveSave(save, "Catching up…");
         await wait;
-        run.progress("Publishing…");
+        moveSave(save, "Publishing…");
       }
       const chosen = stillPicked(picked, listChanges(drafts()), gone);
-      if (!chosen) throw new Error("The files you chose were moved, deleted or replaced before they were sent. Nothing was published: check the changes, then publish again.");
-      if (!chosen.length) throw new Error("Nothing was published: the files you chose have no changes left.");
+      if (!chosen?.length) throw new Error("The files you chose changed before they were sent. Check the changes, then publish again.");
       const settled = options.saving?.();
-      try { await publish(run, chosen); }
+      try { await publish(chosen); }
       finally { settled?.(); }
     } catch (error) {
       if ((error as { status?: number }).status === 401) options.onExpired();
@@ -371,17 +337,17 @@ export function createPublishMenu(options: {
         else tellAway(failed);
       }
     } finally {
-      run.end(failed);
+      moveSave(save, undefined, failed);
     }
   }
   /** Sends the changes `chosen`; throws what went wrong. A session that ended and files GitHub refused are said on the way. */
-  async function publish(run: SaveRun, chosen: FileChange[]) {
+  async function publish(chosen: FileChange[]) {
     const submitted: SavedDraft[] = chosen.flatMap(change => change.drafts);
     // Uploaded files go up first; the button says so, then goes back to saving.
     const upload = async (blob: Blob, sha: string) => {
-      run.progress("Uploading…");
+      moveSave(save, "Uploading…");
       try { return await postUpload(options.scope.account, options.scope.repo, blob, sha); }
-      finally { run.progress("Publishing…"); }
+      finally { moveSave(save, "Publishing…"); }
     };
     // One commit of `files` on top of `base`; resolves to nothing when the
     // session expired or GitHub changed files (said in the menu).
@@ -468,7 +434,7 @@ export function createPublishMenu(options: {
     // Reconcile even if the user navigated away while the request was in flight.
     options.onPublished(data as PublishResult, submitted);
     // Another file's menu says it when this one is gone.
-    if (disposed && !saveWatched(options.scope)) return;
+    if (disposed && !save.draws.size) return;
     // Following the deploy (site-actions.ts) took over the status; else it is just Saved.
     if (deployStatus()?.commit !== data.commit)
       setDeployStatus({
@@ -484,18 +450,19 @@ export function createPublishMenu(options: {
   // Disabled with nothing to publish, the button opens no menu; while a
   // deploy shows, hovering it still does, for the link to watch it.
   root.addEventListener("pointerenter", (event) => {
-    if (event.pointerType === "mouse" && trigger.disabled && !pending() && deploy) dropdown.open(true);
+    if (event.pointerType === "mouse" && trigger.disabled && !save.doing && deploy) dropdown.open(true);
   });
   root.addEventListener("pointerleave", () => { if (trigger.disabled) dropdown.scheduleClose(); });
   const unfollow = onDeployStatus((status) => {
     deploy = status?.repo === options.scope.repo ? status : undefined;
     // Each check of the deploy says it again: the list of changes stays as it is.
-    if (!pending() && (showingDeploy || !message.textContent)) showDeploy();
+    if (!save.doing && (showingDeploy || !message.textContent)) showDeploy();
     showState();
   });
-  const unwatch = watchSave(options.scope, () => refresh(false));
+  const draw = () => refresh(false);
+  save.draws.add(draw);
   refresh();
-  return { root, refresh, destroy() { disposed = true; unfollow(); unwatch(); if (dialog.open) dialog.close(); dropdown.destroy(); } };
+  return { root, refresh, destroy() { disposed = true; unfollow(); save.draws.delete(draw); if (dialog.open) dialog.close(); dropdown.destroy(); } };
 }
 
 /** POSTs an upload's bytes to the worker as `account`; resolves to the blob SHA. */
