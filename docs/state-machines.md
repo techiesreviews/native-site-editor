@@ -80,14 +80,15 @@ Keep this file up to date: a change that adds, removes or guards a move also cha
 
 Sends the drafts ticked at the click to GitHub as one commit and says how it went.
 
-Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, the kept failure, the files fixed at the click and changes made while it waits; tests/native-save/native-publish-run.spec.ts covers a file added after the click, a second press from another file, a failure told after another file or branch was opened, files GitHub refuses, and another account; tests/native-save/fake-github-publishing.spec.ts covers the press itself.
+Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, a save another tab holds, the kept failure, the files fixed at the click and changes made while it waits; tests/first-save.test.ts and tests/native-save/native-onboarding.spec.ts cover the first save to an empty repository; tests/native-save/native-publish-run.spec.ts covers a file added after the click, a second press from another file or tab, a failure told after another file or branch was opened and the file it leads to, a page from before an update, files GitHub refuses, and another account; tests/native-save/fake-github-publishing.spec.ts covers the press itself.
 
 **Kept in**
 
-- src/save-run.ts:17 - one save per account, repository and branch (`doing`, `failed`), read by every open Publish menu
-- src/components/publish-menu.ts:25 - refused (files GitHub refused, shared by the whole page)
-- src/components/publish-menu.ts:308 - picked (the changes chosen at the click)
-- src/components/publish-menu.ts:122 - deploy and showingDeploy (this menu's view of the deploy status)
+- src/save-run.ts:19 - one save per account, repository and branch (`doing`, `failed`), read by every open Publish menu
+- src/save-run.ts:59 - the same save as a Web Lock, for the browser's other tabs
+- src/components/publish-menu.ts:30 - refused (files GitHub refused, shared by the whole page)
+- src/components/publish-menu.ts:313 - picked (the changes chosen at the click)
+- src/components/publish-menu.ts:127 - deploy and showingDeploy (this menu's view of the deploy status)
 
 **States**
 
@@ -102,10 +103,12 @@ Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, the ke
 
 **Must always hold**
 
-- At most one save per account, repository and branch runs at a time, from any file's menu.
+- At most one save per account, repository and branch runs at a time in one browser: from any file's menu, and from any tab where the browser has Web Locks. A tab that closes or crashes lets go; one that hangs keeps it until it is closed.
+- Another browser or device, or a second tab without Web Locks, is not held back here. The server checks the branch again right before it moves it, so when two saves meet, the later one is refused and overwrites nothing.
 - The save is claimed before anything is waited for, and let go on every way out.
 - Only what was ticked at the click is sent, with its newest content. A pick that became another change is not sent; the user is asked again.
-- Every save ends with an outcome the user can see: in the open panel, else in the notice bar with a button to its file, else as "Save failed" in the repository menu.
+- While its tab stays open, a save that fails is told: in the open panel, else in the notice bar with a button to one of its files that is still there, or to the Publish menu when none is and it lists other changes, else as "Save failed" in the repository menu. An ended sign-in shows the sign-in page instead.
+- A tab closed during its save tells nothing. Its drafts are in the browser, and the next open compares them with GitHub.
 - The drafts sent are the drafts settled; text typed during the save stays a draft.
 - The save goes out for the account shown at the click.
 
@@ -113,18 +116,19 @@ Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, the ke
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
-| idle, refused or failed | press Publish | catching up | no save of this branch runs; at least one change is ticked; the page has a live room to wait for | `src/save-run.ts:47` |
-| idle, refused or failed | press Publish, nothing to wait for | sending | the same | `src/save-run.ts:43` |
-| catching up | the room caught up | sending | the picks are still the same changes | `src/save-run.ts:51` |
-| catching up | no pick is left, or one became another change | failed | - | `src/save-run.ts:52` |
-| sending | the drafts hold uploads | sending | what sends them has loaded before anything is saved | `src/components/publish-menu.ts:327` |
-| sending | server answers 409 with conflicts | refused | GitHub still differs after the branch was checked again | `src/components/publish-menu.ts:351` |
-| sending | server answers 401 | idle | the sign-in page says it expired | `src/components/publish-menu.ts:349` |
-| sending | another account is signed in | failed | nothing is written; the notice offers the way back | `src/components/publish-menu.ts:302` |
-| sending | commit made | published | reconciles also when another file is open by now | `src/components/publish-menu.ts:419` |
-| sending | the first commit of an empty repository is made, the rest fails | failed | the first file is settled, the rest stays drafts | `src/components/publish-menu.ts:391` |
-| sending | request fails | failed | - | `src/save-run.ts:61` |
-| any | another file is opened | the same | the next menu reads the same save | `src/components/publish-menu.ts:447` |
+| idle, refused or failed | press Publish | catching up | no save of this branch runs; at least one change is ticked; the page has a live room to wait for | `src/save-run.ts:50` |
+| idle, refused or failed | press Publish, nothing to wait for | sending | the same | `src/save-run.ts:45` |
+| idle, refused or failed | press Publish while another tab publishes this branch | failed | told once; it does not wait for that tab | `src/save-run.ts:47` |
+| catching up | the room caught up | sending | the picks are still the same changes | `src/save-run.ts:54` |
+| catching up | no pick is left, or one became another change | failed | - | `src/save-run.ts:55` |
+| sending | the drafts hold uploads | sending | what sends them has loaded before anything is saved | `src/components/publish-menu.ts:332` |
+| sending | server answers 409 with conflicts | refused | GitHub still differs after the branch was checked again | `src/components/publish-menu.ts:354` |
+| sending | server answers 401 | idle | the sign-in page says it expired | `src/components/publish-menu.ts:352` |
+| sending | another account is signed in | failed | this request writes nothing; the notice offers the way back | `src/components/publish-menu.ts:307` |
+| sending | commit made | published | reconciles also when another file is open by now | `src/components/publish-menu.ts:398` |
+| sending | the first commit of an empty repository is made, the rest fails | failed | the first file is settled, the rest stays drafts, and the notice says which | `src/first-save.ts:37` |
+| sending | request fails | failed | - | `src/save-run.ts:67` |
+| any | another file is opened | the same | the next menu reads the same save | `src/components/publish-menu.ts:426` |
 
 ## Publish on the server
 
@@ -344,7 +348,7 @@ Type: implicit. Tests: tests/uploads.test.ts covers holds and sweeps in one tab.
 | held by Undo | Undo | in a draft | the bytes must still be there | `src/guarded-edit/commit.ts:358` |
 | held by Undo | the step is dropped | unneeded | - | `src/uploads.ts:154` |
 | unneeded | any file change or save | gone | no draft names the bytes and nothing holds them | `src/uploads.ts:231` |
-| in a draft | published, then swept | gone | no other draft and no hold needs the bytes | `src/pages-and-files-host.ts:745` |
+| in a draft | published, then swept | gone | no other draft and no hold needs the bytes | `src/pages-and-files-host.ts:748` |
 
 ## File open in the editor, and its conflict with GitHub
 
@@ -1315,8 +1319,8 @@ Type: implicit. Tests: tests/finished-elsewhere.test.ts; tests/native-save/nativ
 
 **Kept in**
 
-- src/finished-elsewhere.ts:75 - notes (one per account, site and branch)
-- src/finished-elsewhere.ts:79 - opening (the note just clicked)
+- src/finished-elsewhere.ts:88 - notes (one per account, site and branch)
+- src/finished-elsewhere.ts:92 - opening (the note just clicked)
 
 **States**
 
@@ -1335,10 +1339,10 @@ Type: implicit. Tests: tests/finished-elsewhere.test.ts; tests/native-save/nativ
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
-| nothing noted | a save, a failed save or other work ends elsewhere | noted | that site and branch is not shown | `src/finished-elsewhere.ts:86` |
-| noted | click | opening | - | `src/finished-elsewhere.ts:121` |
-| opening | the site is shown | nothing noted | the Publish panel opens, and says why a save failed | `src/finished-elsewhere.ts:130` |
-| opening | another site loads | noted | - | `src/finished-elsewhere.ts:117` |
+| nothing noted | a save, a failed save or other work ends elsewhere | noted | that site and branch is not shown | `src/finished-elsewhere.ts:99` |
+| noted | click | opening | - | `src/finished-elsewhere.ts:134` |
+| opening | the site is shown | nothing noted | the Publish panel opens, and says why a save failed | `src/finished-elsewhere.ts:143` |
+| opening | another site loads | noted | - | `src/finished-elsewhere.ts:130` |
 
 ## Viewing and restoring an earlier version
 

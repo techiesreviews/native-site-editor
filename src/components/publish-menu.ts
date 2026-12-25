@@ -57,8 +57,8 @@ export function createPublishMenu(options: {
   currentPath: string;
   onPublished: (result: PublishResult, submitted: SavedDraft[]) => void;
   onExpired: () => void;
-  /** A save failed with this menu gone or its panel closed, so the panel does not show it. A refusal for another account (AccountChanged) closes the panel first. */
-  onFailed?: (error: unknown) => void;
+  /** A save failed with this menu gone or its panel closed, so the panel does not show it. A refusal for another account (AccountChanged) closes the panel first. `about`: its files. */
+  onFailed?: (error: unknown, about: readonly { path: string }[]) => void;
   /** Asks to discard every draft of the branch. */
   onDiscardAll?: () => void;
   /** Restores a deletion or moves a renamed file back (the caller also puts back what went with it). */
@@ -303,9 +303,9 @@ export function createPublishMenu(options: {
     panel.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, .publish-menu__discard").forEach(control => control.disabled = true);
   }
   /** Says a failure where the user is when this menu's panel does not show it. The way back to another account stands in the notice, which the panel would cover. */
-  function tellAway(error: unknown) {
+  function tellAway(error: unknown, about: readonly { path: string }[]) {
     if (error instanceof AccountChanged) dropdown.close();
-    if (disposed || !dropdown.isOpen()) options.onFailed?.(error);
+    if (disposed || !dropdown.isOpen()) options.onFailed?.(error, about);
   }
   async function send() {
     if (save.doing) return;
@@ -322,7 +322,7 @@ export function createPublishMenu(options: {
         try { await publish(chosen); }
         finally { settled?.(); }
       },
-      expired: () => options.onExpired(), tell: tellAway,
+      expired: () => options.onExpired(), tell: error => tellAway(error, picked),
     });
   }
   /** Sends the changes `chosen`; throws what went wrong. A session that ended and files GitHub refused are said on the way. */
@@ -359,7 +359,7 @@ export function createPublishMenu(options: {
         // A refused file can settle by itself (the newer commit folds in): only what still waits after that is told away.
         const tell = () => {
           const notice = refusedNotice(options.scope);
-          if (notice) tellAway(new Error(notice));
+          if (notice) tellAway(new Error(notice), refusedIn(options.scope));
         };
         void Promise.resolve(options.onRefused?.()).then(tell, tell);
         if (refusedNotice(options.scope)) return undefined;

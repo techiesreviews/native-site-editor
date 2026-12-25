@@ -1077,8 +1077,8 @@ its number unused.
 
 ### F-publish-01 Publish menu
 - Try: Open Publish in the top bar.
-- Good: The changes to publish by count, a side-by-side comparison of each, and Publish as one commit (L10). While a save is on its way, the button of every open file says so and is locked, with the file choices and Discard, and they open again when it finishes. The commit holds only the files ticked at the click, with their newest text; a file added later stays a draft.
-- Files: `src/components/publish-menu.ts`, `src/components/publish-menu.css`, `src/components/publish-diff.ts`, `src/save-run.ts`, `src/send-uploads.ts`, `src/controllers/save-publish-controller.ts`
+- Good: The changes to publish by count, a side-by-side comparison of each, and Publish as one commit (L10). While a save is on its way, the button of every open file says so and is locked, with the file choices and Discard, and they open again when it finishes. The commit holds only the files ticked at the click, with their newest text; a file added later stays a draft. In a second tab on the same branch, Publish says that another tab is publishing and saves nothing; press it again when that tab is done or closed.
+- Files: `src/components/publish-menu.ts`, `src/components/publish-menu.css`, `src/components/publish-diff.ts`, `src/save-run.ts`, `src/first-save.ts`, `src/send-uploads.ts`, `src/controllers/save-publish-controller.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-save.spec.ts`
 - Steps: `scripts/agents/shots/features/F-publish-01.json`
@@ -1133,7 +1133,7 @@ its number unused.
 
 ### F-publish-08 A save that did not go through is always told
 - Try: Publish, open another file while it runs, and let GitHub refuse the save. Do the same and switch to another branch.
-- Good: The notice bar says why, with one button that opens the file it began in. On another branch or site, the project menu counts it as Save failed there; a click goes there and opens the Publish menu, which says why. The reason stays in the Publish menu until the next save, and the drafts are kept.
+- Good: The notice bar says why, with one button that opens a file of that save, or Show changes, which opens the Publish menu, when those files are gone and other changes are left. On another branch or site, the project menu counts it as Save failed there; a click goes there and opens the Publish menu, which says why. The reason stays in the Publish menu until the next save, and the drafts are kept.
 - Files: `src/save-run.ts`, `src/components/publish-menu.ts`, `src/pages-and-files-host.ts`, `src/finished-elsewhere.ts`, `src/github-reads.ts`, `src/screens/notices.css`
 - Phone: yes
 - Spec: `tests/native-save/native-publish-run.spec.ts`
@@ -1141,7 +1141,7 @@ its number unused.
 
 ### F-publish-09 Changes go out with the account shown
 - Try: Open a site in two tabs, switch to another account in one, then publish, restore a version or make a site in the other.
-- Good: Nothing is written. The notice bar names both accounts and says the drafts are kept, with Switch to the account of this tab and Reconnect GitHub, both in view on a phone too. Making a site says it in the wizard, with Reconnect GitHub.
+- Good: Nothing is written. The notice bar names both accounts and says the drafts are kept; when the account changed halfway the first save to an empty repository, it names the file that is saved and says the others are still drafts, with Switch to the account of this tab and Reconnect GitHub, both in view on a phone too. Making a site says it in the wizard, with Reconnect GitHub.
 - Files: `shared/account.ts`, `src/account-writes.ts`, `src/github-reads.ts`, `src/repository-list.ts`, `src/version-view.ts`, `src/components/commit-history.ts`, `src/setup-actions.ts`, `src/components/setup-wizard.ts`, `worker/routes.ts`, `worker/app.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-publish-run.spec.ts`

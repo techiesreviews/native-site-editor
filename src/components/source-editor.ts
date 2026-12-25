@@ -42,7 +42,7 @@ export interface SourceFile {
   readOnly?: boolean;
   onSessionExpired?: () => void;
   /** A save begun in this file failed where its Publish panel does not show it, or for another account. */
-  onSaveFailed?: (error: unknown) => void;
+  onSaveFailed?: (error: unknown, about: readonly { path: string }[]) => void;
   scope?: DraftScope;
   baseSha?: string | null;
   onPublished?: (result: PublishResult, submitted: SavedDraft[]) => void;

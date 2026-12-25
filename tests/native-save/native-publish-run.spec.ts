@@ -202,6 +202,65 @@ test("a browser without Web Locks publishes as before", async ({ page, baseURL }
   expect(await (await page.request.get(`${baseURL}/__demo/file?path=index.html&branch=main`)).text()).toContain("<!-- no locks -->");
 });
 
+/** Takes the draft of `path` away, as Discard does. */
+async function discardFrom(page: Page, path: string) {
+  const { account, repoId, repo, branch } = (await storedDrafts(page))[0] as StoredDraft & DraftScope;
+  await page.evaluate(async ({ scope, path }) => {
+    const { draftStore } = await import("/src/drafts.ts");
+    draftStore().remove(scope, path);
+  }, { scope: { account, repoId, repo, branch }, path });
+}
+
+/** Publishes from the open file without `untick`; the save fails once `styles/sections.css` is open and the change `gone` is discarded. */
+async function failAfterLeaving(page: Page, untick: string | undefined, gone: string) {
+  const publish = await holdPublish(page, 502);
+  await showPublish(page);
+  if (untick) await page.locator(".publish-menu__file", { hasText: untick }).getByRole("checkbox").uncheck();
+  await publishButton(page).click();
+  await expect.poll(() => publish.sent.length).toBe(1);
+  await openFile(page, "styles/sections.css");
+  await discardFrom(page, gone);
+  publish.release();
+  await expect(notice(page)).toContainText("GitHub is unavailable.");
+  return publish.sent;
+}
+
+test("a failed save leads to a file it held, not to the one it was pressed in", async ({ page, baseURL }) => {
+  await openEditor(page, baseURL);
+  await edit(page, "index.html", "\n<!-- chosen -->\n");
+  await addDraft(page, "notes.txt");
+  await openFile(page, "notes.txt");
+  expect(await failAfterLeaving(page, "notes.txt", "notes.txt")).toEqual([["index.html"]]);
+  await expect(notice(page).getByRole("button")).toHaveText(["Open index.html"]);
+  await notice(page).getByRole("button").click();
+  await expect(page).toHaveURL(/file=index\.html/);
+});
+
+test("a failed save leads to its file also when that is back at its saved text, and nowhere when nothing is left", async ({ page, baseURL }) => {
+  await openEditor(page, baseURL);
+  await edit(page, "index.html", "\n<!-- put back -->\n");
+  await failAfterLeaving(page, undefined, "index.html");
+  await expect(notice(page).getByRole("button")).toHaveText(["Open index.html"]);
+  await page.unrouteAll();
+  await openFile(page, "index.html");
+  await edit(page, "index.html", "\n<!-- again -->\n");
+  await addDraft(page, "notes.txt");
+  await discardFrom(page, "index.html");
+  await failAfterLeaving(page, undefined, "notes.txt");
+  await expect(notice(page).getByRole("button")).toHaveCount(0);
+});
+
+test("a failed save whose files are all gone leads to the Publish menu", async ({ page, baseURL }) => {
+  await openEditor(page, baseURL);
+  await edit(page, "index.html", "\n<!-- waits -->\n");
+  await addDraft(page, "notes.txt");
+  expect(await failAfterLeaving(page, "index.html", "notes.txt")).toEqual([["notes.txt"]]);
+  await expect(notice(page).getByRole("button")).toHaveText(["Show changes"]);
+  await notice(page).getByRole("button").click();
+  await expect(page.locator("#publish-files")).toBeVisible();
+  await expect(page.locator(".publish-menu__message")).toContainText("GitHub is unavailable.");
+});
+
 test("a page from before an update is told to reload, and its drafts are there after it", async ({ page, baseURL }) => {
   await openEditor(page, baseURL);
   await edit(page, "index.html", "\n<!-- old page -->\n");
