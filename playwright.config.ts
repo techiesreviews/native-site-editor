@@ -70,7 +70,7 @@ export default defineConfig({
   workers: 1,
   // The full suite (browser-tests.yml) sets ASE_RETRIES=1: a failed test runs once more, and a pass then is
   // listed as flaky in the run summary instead of failing the run. Pull requests and local runs never retry.
-  retries: Number(process.env.ASE_RETRIES ?? 0),
+  retries: /^\d$/.test(process.env.ASE_RETRIES ?? "") ? Number(process.env.ASE_RETRIES) : 0,
   reporter: [
     ["list"],
     ["json", { outputFile: `.scratch/${selectedProjects()[0] ?? "native-save"}/results-${selectedProjects()[0] === "native-preview" ? previewPort : savePort}.json` }],
