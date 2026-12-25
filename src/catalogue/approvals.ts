@@ -1,7 +1,6 @@
 // Approvals on the catalogue board: Approve writes src/catalogue/approvals.json through the editor's own Save to
 // GitHub (/api/publish, worker/publish.ts), on the editor's repository and branch. That mark is the go-ahead for the
 // part's replacement slice; a part without it never replaces anything (atomic catalogue ticket 08's resolution).
-import { forAccount } from "../account-writes";
 import type { PublishResult, Snapshot, TreeEntry } from "../../shared/types";
 
 export const APPROVALS_PATH = "src/catalogue/approvals.json";
@@ -107,8 +106,9 @@ export async function saveApproval(id: string, target: Target, fetcher: Fetcher 
       if (current.kind !== "read") return current;
       const next = withApproval(current.approvals, id, login, now);
       if (next === current.approvals) return { kind: "saved", approvals: next };
+      // The account's header is written out: shared/account.ts would cost the editor's own start one more file.
       const response = await fetcher(`/api/publish?${new URLSearchParams({ repo: target.repo })}`, {
-        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", ...forAccount(login) },
+        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Editor-Account": login },
         body: JSON.stringify({ branch: target.branch, head: current.commit, files: [{ path: APPROVALS_PATH, baseSha: current.sha, content: serialiseApprovals(next) }] }),
       });
       if (response.status === 401) return { kind: "signed-out" };
