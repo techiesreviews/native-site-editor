@@ -8,7 +8,7 @@ import { uploadMimeTypes } from "../shared/media-kinds";
 // stay out of the draft record, in an IndexedDB database of their own,
 // keyed by the draft scope and the SHA; a moved
 // or copied upload keeps its SHA and so its bytes. Before a save, each
-// upload's bytes go to `/api/blob` (worker/blobs.ts), which makes them a
+// upload's bytes go to `/api/blob` (src/send-uploads.ts, worker/blobs.ts), which makes them a
 // GitHub blob; the commit then names the blob. Bytes no draft refers to any
 // more (discarded or saved) are swept away.
 import type { DraftScope, SavedDraft } from "./drafts";
@@ -238,28 +238,6 @@ export async function uploadDataUrl(bytes: UploadBytes, scope: DraftScope, draft
   if (!blob) return undefined;
   const type = uploadImageType(draft.path) ?? draft.upload.type;
   return `data:${type};base64,${base64Of(new Uint8Array(await blob.arrayBuffer()))}`;
-}
-
-/**
- * Before a save: each upload among `drafts` becomes a GitHub blob, by
- * `send` (a POST to `/api/blob`), which answers the blob's SHA. Throws when
- * bytes are missing or GitHub stored something else; nothing is committed then.
- */
-export async function sendUploads(
-  bytes: UploadBytes,
-  scope: DraftScope,
-  drafts: SavedDraft[],
-  send: (blob: Blob, sha: string) => Promise<string>,
-) {
-  const sent = new Set<string>();
-  for (const draft of uploadDrafts(drafts)) {
-    const sha = draft.sourceSha!;
-    if (sent.has(sha)) continue;
-    const blob = await bytes.get(uploadKey(scope, sha));
-    if (!blob) throw new Error(`${draft.path} is no longer in this browser's storage. Discard it and upload the file again.`);
-    if ((await send(blob, sha)) !== sha) throw new Error(`GitHub stored ${draft.path} differently. Your drafts are kept.`);
-    sent.add(sha);
-  }
 }
 
 /** Opens the browser's file picker; resolves to the files chosen (none when cancelled). */

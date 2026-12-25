@@ -33,11 +33,10 @@ export function moveSave(run: SaveRun, doing?: string, failed?: string) {
  * back by `gone`), which nobody chose: the user is asked again.
  */
 export function stillPicked(picked: readonly FileChange[], now: readonly FileChange[], gone: (change: FileChange) => boolean): FileChange[] | undefined {
-  const paths = (change: FileChange) => change.drafts.map(draft => draft.path);
-  const chosen = picked.flatMap(paths);
+  const chosen = picked.flatMap(change => change.drafts).map(draft => draft.path);
+  const left = now.filter(change => change.drafts.some(draft => chosen.includes(draft.path)));
   // An added file GitHub has by now is an edit of it: the same content goes to the same path.
-  const what = (change: FileChange) => [change.kind === "A" ? "M" : change.kind, change.path, change.from].join("\n");
-  const wanted = picked.map(what);
-  const left = now.filter(change => paths(change).some(path => chosen.includes(path)));
-  return left.every(change => wanted.includes(what(change)) && !gone(change)) ? left : undefined;
+  const same = (a: FileChange, b: FileChange) =>
+    a.path === b.path && a.from === b.from && (a.kind === "D") === (b.kind === "D");
+  return left.every(change => picked.some(pick => same(pick, change)) && !gone(change)) ? left : undefined;
 }

@@ -5,7 +5,7 @@ import { draftKey, draftStore, type DraftScope, type SavedDraft } from "../draft
 import { EMPTY_COMMIT, type PublishFile, type PublishResult, type SaveAuthor } from "../../shared/types";
 import { diffCounts } from "../text-diff";
 import { CHANGE_WORDS, listChanges, publishFiles, type FileChange } from "../file-changes";
-import { formatBytes, sendUploads, uploadBytes } from "../uploads";
+import { formatBytes, uploadBytes, uploadDrafts } from "../uploads";
 import { deployStatus, onDeployStatus, setDeployStatus, type DeployStatus } from "../deploy-status";
 import { saveAuthors, type SaveAuthors, type SentAuthors } from "../save-authors";
 import { liveSaves } from "../live-saves";
@@ -16,6 +16,7 @@ import "./publish-menu.css";
 
 // The comparison and its look load on first use: they stay out of the editor's boot.
 const loadComparison = lazyModule(() => import("./publish-diff"));
+const loadSendUploads = lazyModule(() => import("../send-uploads"));
 
 // Paths a save was refused for, by draft key: GitHub changed them (or
 // deleted them, `gone`) since their drafts began. Each is said until its
@@ -227,40 +228,34 @@ export function createPublishMenu(options: {
   function changes(change: FileChange) {
     const row = node("div", "publish-menu__changes");
     const [draft] = change.drafts;
+    const note = (text: string) => row.append(node("span", "publish-menu__note", text));
+    const back = (text: string, label: string) => {
+      if (options.onDiscardChange) row.append(discardButton(text, label, () => options.onDiscardChange?.(change)));
+    };
+    const isNew = draft.baseSha === null;
     if (gone(change)) {
-      row.append(node("span", "publish-menu__note", "Deleted on GitHub"));
+      note("Deleted on GitHub");
       if (options.onSettleDeleted) {
         row.append(
           discardButton("Discard draft", `Discard the draft of ${change.path}`, () => options.onSettleDeleted?.(change.path, false)),
           discardButton("Keep as new file", `Keep ${change.path} as a new file`, () => options.onSettleDeleted?.(change.path, true)),
         );
       }
-      return row;
+    } else if (change.kind === "D") {
+      note("Deleted");
+      back("Restore", `Restore ${change.path}`);
+    } else if (change.kind === "R") {
+      if (!draft.opaque && draft.content !== draft.original) row.append(showButton(change.path, draft.original, draft.content));
+      else note("Renamed, no other changes");
+      back("Move back", `Move ${change.path} back to ${change.from}`);
+    } else if (isNew && draft.upload) {
+      note(`Uploaded, ${formatBytes(draft.upload.size)}`);
+      back("Discard", `Discard ${change.path}`);
+    } else if (isNew && draft.opaque) note("New file, a copy");
+    else {
+      row.append(showButton(draft.path, isNew ? "" : draft.original, draft.content, isNew));
+      back("Discard", `Discard the changes to ${change.path}`);
     }
-    if (change.kind === "D") {
-      row.append(node("span", "publish-menu__note", "Deleted"));
-      if (options.onDiscardChange) row.append(discardButton("Restore", `Restore ${change.path}`, () => options.onDiscardChange?.(change)));
-      return row;
-    }
-    if (change.kind === "R") {
-      const edited = !draft.opaque && draft.content !== draft.original;
-      if (edited) row.append(showButton(change.path, draft.original, draft.content));
-      else row.append(node("span", "publish-menu__note", "Renamed, no other changes"));
-      if (options.onDiscardChange) row.append(discardButton("Move back", `Move ${change.path} back to ${change.from}`, () => options.onDiscardChange?.(change)));
-      return row;
-    }
-    const isNew = draft.baseSha === null;
-    if (isNew && draft.upload) {
-      row.append(node("span", "publish-menu__note", `Uploaded, ${formatBytes(draft.upload.size)}`));
-      if (options.onDiscardChange) row.append(discardButton("Discard", `Discard ${change.path}`, () => options.onDiscardChange?.(change)));
-      return row;
-    }
-    if (isNew && draft.opaque) {
-      row.append(node("span", "publish-menu__note", "New file, a copy"));
-      return row;
-    }
-    row.append(showButton(draft.path, isNew ? "" : draft.original, draft.content, isNew));
-    if (options.onDiscardChange) row.append(discardButton("Discard", `Discard the changes to ${change.path}`, () => options.onDiscardChange?.(change)));
     return row;
   }
   function showButton(path: string, before: string, after: string, isNew = false) {
@@ -323,7 +318,7 @@ export function createPublishMenu(options: {
         moveSave(save, "Publishing…");
       }
       const chosen = stillPicked(picked, listChanges(drafts()), gone);
-      if (!chosen?.length) throw new Error("The files you chose changed meanwhile. Check them, then publish again.");
+      if (!chosen?.length) throw new Error("The files you chose changed. Check them, then publish again.");
       const settled = options.saving?.();
       try { await publish(chosen); }
       finally { settled?.(); }
@@ -340,11 +335,13 @@ export function createPublishMenu(options: {
   /** Sends the changes `chosen`; throws what went wrong. A session that ended and files GitHub refused are said on the way. */
   async function publish(chosen: FileChange[]) {
     const submitted: SavedDraft[] = chosen.flatMap(change => change.drafts);
-    // Uploaded files go up first; the button says so, then goes back to saving.
-    const upload = async (blob: Blob, sha: string) => {
+    // Uploaded files go up first; the button says so, then goes back to saving. What sends them is there before anything is saved.
+    const sender = uploadDrafts(submitted).length ? await loadSendUploads() : undefined;
+    const upload = async () => {
+      if (!sender) return;
       moveSave(save, "Uploading…");
-      try { return await postUpload(options.scope.account, options.scope.repo, blob, sha); }
-      finally { moveSave(save, "Publishing…"); }
+      await sender.sendUploads(uploadBytes(), options.scope, submitted, sender.postUpload);
+      moveSave(save, "Publishing…");
     };
     // One commit of `files` on top of `base`; resolves to nothing when the
     // session expired or GitHub changed files (said in the menu).
@@ -361,11 +358,10 @@ export function createPublishMenu(options: {
       });
       if (response.status === 401) { options.onExpired(); return undefined; }
       const data = await response.json();
-      if (response.status === 409 && Array.isArray(data.conflicts) && data.conflicts.length) {
-        const gone = new Set<string>(Array.isArray(data.gone) ? data.gone : []);
+      if (response.status === 409 && data.conflicts?.length) {
         for (const path of data.conflicts as string[]) {
           const sent = submitted.find((draft) => draft.path === path);
-          if (sent) refused.set(draftKey(options.scope, path), { path, baseSha: sent.baseSha, gone: gone.has(path) });
+          if (sent) refused.set(draftKey(options.scope, path), { path, baseSha: sent.baseSha, gone: Boolean(data.gone?.includes(path)) });
         }
         // A refused file can settle by itself (the newer commit folds in): only what still waits after that is told away.
         void Promise.resolve(options.onRefused?.()).catch(() => undefined).then(() => {
@@ -408,7 +404,7 @@ export function createPublishMenu(options: {
       if (!rest.length) { settle(started, firstNames.sent); data = started; }
       else {
         try {
-          await sendUploads(uploadBytes(), options.scope, submitted, upload);
+          await upload();
           const restNames = await gather(submitted.filter((draft) => !saved.includes(draft)));
           const after = await post(rest, started.commit, restNames.authors);
           if (!after) { keepFirst(); return; }
@@ -423,7 +419,7 @@ export function createPublishMenu(options: {
     } else {
       // Uploaded files become GitHub blobs first; the commit names them.
       const { authors, sent } = await gather(submitted);
-      await sendUploads(uploadBytes(), options.scope, submitted, upload);
+      await upload();
       data = await post(files, head, authors);
       if (!data) return;
       settle(data, sent);
@@ -460,19 +456,6 @@ export function createPublishMenu(options: {
   save.draws.add(draw);
   refresh();
   return { root, refresh, destroy() { disposed = true; unfollow(); save.draws.delete(draw); if (dialog.open) dialog.close(); dropdown.destroy(); } };
-}
-
-/** POSTs an upload's bytes to the worker as `account`; resolves to the blob SHA. */
-async function postUpload(account: string, repo: string, blob: Blob, sha: string): Promise<string> {
-  const response = await fetch(`/api/blob?${new URLSearchParams({ repo, sha })}`, {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/octet-stream", ...forAccount(account) },
-    body: blob,
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw accountChanged(data, account) ?? Object.assign(new Error(data.error ?? "The upload failed. Your drafts are kept."), { status: response.status });
-  return data.sha;
 }
 
 /** Text as gzip bytes. */
