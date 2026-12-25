@@ -5,7 +5,7 @@ import { draftKey, draftStore, type DraftScope, type SavedDraft } from "../draft
 import { EMPTY_COMMIT, type PublishFile, type PublishResult, type SaveAuthor } from "../../shared/types";
 import { diffCounts } from "../text-diff";
 import { CHANGE_WORDS, listChanges, publishFiles, type FileChange } from "../file-changes";
-import { formatBytes, postUpload, sendUploads, uploadBytes } from "../uploads";
+import { formatBytes, sendUploads, uploadBytes } from "../uploads";
 import { deployStatus, onDeployStatus, setDeployStatus, type DeployStatus } from "../deploy-status";
 import { saveAuthors, type SaveAuthors, type SentAuthors } from "../save-authors";
 import { liveSaves } from "../live-saves";
@@ -496,6 +496,19 @@ export function createPublishMenu(options: {
   const unwatch = watchSave(options.scope, () => refresh(false));
   refresh();
   return { root, refresh, destroy() { disposed = true; unfollow(); unwatch(); if (dialog.open) dialog.close(); dropdown.destroy(); } };
+}
+
+/** POSTs an upload's bytes to the worker as `account`; resolves to the blob SHA. */
+async function postUpload(account: string, repo: string, blob: Blob, sha: string): Promise<string> {
+  const response = await fetch(`/api/blob?${new URLSearchParams({ repo, sha })}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/octet-stream", ...forAccount(account) },
+    body: blob,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw accountChanged(data, account) ?? Object.assign(new Error(data.error ?? "The upload failed. Your drafts are kept."), { status: response.status });
+  return data.sha;
 }
 
 /** Text as gzip bytes. */
