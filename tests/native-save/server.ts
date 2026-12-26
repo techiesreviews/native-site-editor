@@ -1657,7 +1657,9 @@ async function main() {
       demoBannerPlugin(),
     ],
     worker: { format: "es" },
-    optimizeDeps: { ...monaco.optimizeDeps, include: ["mediabunny", "pdfjs-dist"], exclude: ["@jsquash/webp", "@jsquash/avif"] },
+    // Bundled at startup, as in vite.config.ts: a package first seen mid-test is bundled then, and the module request
+    // that found it can hang (an added PNG stayed "Adding 1 file" while oxipng was bundled).
+    optimizeDeps: { ...monaco.optimizeDeps, include: ["mediabunny", "pdfjs-dist", "svgo/browser", "@jsquash/oxipng/codec/pkg/squoosh_oxipng.js"], exclude: ["@jsquash/webp", "@jsquash/avif"] },
     server: {
       host: "127.0.0.1",
       port: appPort,
