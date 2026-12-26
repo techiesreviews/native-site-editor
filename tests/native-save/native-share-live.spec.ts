@@ -840,7 +840,7 @@ test("a send that fails after delivery still puts the guest’s word on the page
     await anna.page.keyboard.press("Control+End");
     const word = " delivered" + "x".repeat(90);
     await anna.page.evaluate(() => {
-      const send = WebSocket.prototype.send;
+      const send = Object.getOwnPropertyDescriptor(WebSocket.prototype, "send")!.value as WebSocket["send"];
       WebSocket.prototype.send = function (data) {
         send.call(this, data);
         // Only the pasted text is this large. Fail after the browser has taken it.
