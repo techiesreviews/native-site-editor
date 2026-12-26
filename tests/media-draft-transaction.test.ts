@@ -401,3 +401,27 @@ for (const failure of ["store", "registration"]) test(`${failure} refusal releas
   h.records.clear(); await sweepUploads(h.bytes, h.host.scope, []);
   assert.equal(await h.bytes.get(key), undefined);
 });
+
+test("an agent holds the previous picture before the database commit until Undo takes over", async () => {
+  const h = harness(), path = "images/a.png", sourceSha = "old-agent-picture", key = uploadKey(h.host.scope, sourceSha);
+  h.records.set(path, { ...h.host.scope, version: 1, path, sourceSha, opaque: true, baseSha: null, original: "",
+    content: "", upload: { size: 3, type: "image/png" }, updatedAt: 1 });
+  await h.bytes.put(key, new Blob(["old"]));
+  h.batch.expectedPaths = [path];
+  h.batch.expectedAssets.set(path, sourceSha);
+  h.batch.overwrites = [path];
+  h.batch.agent = {
+    fence: async () => () => {},
+    async commit() {
+      await sweepUploads(h.bytes, h.host.scope, []);
+      assert.ok(await h.bytes.get(key));
+      return true;
+    },
+    publish: (_, apply) => apply(),
+    settle: async () => {},
+  };
+  await applyMediaWorkspaceBatch(h.batch, mediaDraftTransaction(h.host));
+  assert.equal(uploadKeyHeld(key), true);
+  h.dispose();
+  assert.equal(uploadKeyHeld(key), false);
+});
