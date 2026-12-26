@@ -32,8 +32,8 @@ export function createPublishMenu(options: {
   currentPath: string;
   onPublished: (result: PublishResult, submitted: SavedDraft[]) => void;
   onExpired: () => void;
-  /** A save failed with this menu gone or its panel closed, so the panel does not show it. A refusal for another account (AccountChanged) closes the panel first. `about`: its files. Without an error: what was told is over (the next save starts, or its refused files are settled). */
-  onFailed?: (error?: unknown, about?: readonly { path: string }[]) => void;
+  /** A save failed with this menu gone or its panel closed, so the panel does not show it. A refusal for another account (AccountChanged) closes the panel first. `about`: its files. Without an error, what was told is over: true when its notice was still there. */
+  onFailed?: (error?: unknown, about?: readonly { path: string }[]) => boolean;
   /** Asks to discard every draft of the branch. */
   onDiscardAll?: () => void;
   /** Restores a deletion or moves a renamed file back (the caller also puts back what went with it). */
@@ -136,7 +136,9 @@ export function createPublishMenu(options: {
     if (resetMessage && !records.length) save.failed = undefined;
     // A refusal is said until every file it named is settled, another failure until the next save.
     const waiting = refusals?.refusedNotice(options.scope), notice = [waiting, save.failed].filter(Boolean).join(" ");
-    if (refusing && !waiting) options.onFailed?.();
+    // The notice of a refusal follows its files: it names those left, and goes with the last one.
+    const now = refusals?.changed(options.scope);
+    if (now && options.onFailed?.() && now.about) options.onFailed(now, now.about);
     if (notice) message.textContent = notice;
     else if (resetMessage || refusing || showingDeploy || message.textContent === pendingText) showDeploy();
     refusing = Boolean(waiting);
@@ -290,6 +292,7 @@ export function createPublishMenu(options: {
     const picked = listChanges(drafts()).filter(selected);
     if (!picked.length) { refresh(false); message.textContent = "Nothing selected to publish."; return; }
     options.onFailed?.();
+    refusals?.start();
     await runSave(save, picked, {
       // A page just opened again catches up with its live room first (at most about 5 s; Lex's choice A, ticket am-59), so
       // the room's copy notes the save; the button says so meanwhile. The drafts are read after: catching up can change them.

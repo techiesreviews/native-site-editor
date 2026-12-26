@@ -706,18 +706,23 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
 
   // Said on the notice bar, with the way to one of its files that is still there, a draft first, else to the Publish panel
   // when it lists anything; for a site or branch not shown now, its note in the repository menu opens its Publish panel, which says why.
-  // Without an error, that is over: the notice goes, unless it says something else by now.
+  // Without an error, that is over: the notice goes, unless it says something else by now. True when a notice went or came.
   let told: ChildNode | null = null;
-  function saveFailed(scope: DraftScope, error?: unknown, about: readonly { path: string }[] = []) {
+  function saveFailed(scope: DraftScope, error?: unknown, about: readonly { path: string }[] = []): boolean {
     const notice = ports.element("notice");
-    if (!error) { if (told && told === notice.firstChild) notices.clearError(); return; }
-    if (!(error instanceof AccountChanged) && !holdsDraftScope(session.current().scope, scope)) { ports.finishedWork.add(scope, "failed"); return; }
+    if (!error) {
+      const stands = Boolean(told) && told === notice.firstChild && !notice.hidden;
+      if (stands) notices.clearError();
+      return stands;
+    }
+    if (!(error instanceof AccountChanged) && !holdsDraftScope(session.current().scope, scope)) { ports.finishedWork.add(scope, "failed"); return false; }
     const left = about.map(file => file.path).filter(path => pathNow(path) === "file");
     const to = left.find(path => draftStore().get(scope, path)) ?? left[0];
     notices.errorMessage(error instanceof AccountChanged || left.includes(ports.appStore.openFile.value!) ? error
       : new NoticeError((error as Error).message, to ? [[`Open ${to}`, () => void openAfter(to).catch(notices.errorMessage)]]
         : draftStore().list(scope).length && document.querySelector(".publish-menu__more") ? [["Show changes", () => showChanges(document)]] : []));
     told = notice.firstChild;
+    return true;
   }
 
   function adopt(result: Snapshot) {

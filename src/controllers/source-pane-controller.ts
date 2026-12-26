@@ -58,7 +58,7 @@ export interface SourcePanePorts {
     openAfter(path: string | undefined, keepExplorer?: boolean, quietStatus?: boolean): Promise<void>;
     discardedNewPages(paths: string[]): void;
     /** A save of `scope`, of the files `about`, failed where its Publish panel does not show it, or for another account. */
-    saveFailed: (scope: DraftScope, error?: unknown, about?: readonly { path: string }[]) => void;
+    saveFailed: (scope: DraftScope, error?: unknown, about?: readonly { path: string }[]) => boolean;
     discardFileChange: (change: FileChange) => Promise<void>;
   };
   /** The open site (src/native-site-runtime.ts): its site, read at call time, and GitHub's texts of its files. */

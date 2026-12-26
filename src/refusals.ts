@@ -7,6 +7,8 @@ import type { SaveError } from "./save-run";
 interface Refused { path: string; baseSha: string | null; gone: boolean; taken: boolean }
 
 const refused = new Map<string, Refused>();
+/** The files the last refusal named, until the next save starts. */
+let last: { key: string; about: Refused[] } | undefined;
 
 /** What `entries` need, in words; `most`: how many names each sentence lists. */
 function words(entries: readonly Refused[], most = Infinity) {
@@ -21,6 +23,9 @@ function words(entries: readonly Refused[], most = Infinity) {
     "Your drafts are kept.",
   ].filter(Boolean).join(" ");
 }
+
+/** The refusal of `about` as a save's error: its files are named by the menu while they wait, so nothing more is kept. */
+const refusal = (about: Refused[]): SaveError => Object.assign(new Error(words(about, 3)), { about, stays: "" });
 
 /**
  * GitHub refused the save of `sent` for the paths in `answer`, and its newer version has been looked up since. The error
@@ -39,7 +44,8 @@ export function refuse(scope: DraftScope, sent: readonly SavedDraft[], answer: {
     refused.set(key, entry);
     about.push(entry);
   }
-  return about.length ? Object.assign(new Error(words(about, 3)), { about, stays: "" }) : new Error("Publishing failed. Your drafts are kept.");
+  last = { key: draftKey(scope, ""), about };
+  return about.length ? refusal(about) : new Error("Publishing failed. Your drafts are kept.");
 }
 
 /**
@@ -55,6 +61,20 @@ export function refusedNotice(scope: DraftScope) {
     else waiting.push(entry);
   }
   return waiting.length ? words(waiting) : "";
+}
+
+/** What is left of the last refusal since it was told: an error naming the files that still wait, or one without any (`about`) when it is over. Undefined while nothing changed. */
+export function changed(scope: DraftScope): SaveError | undefined {
+  if (last?.key !== draftKey(scope, "")) return undefined;
+  const left = last.about.filter(entry => refused.get(draftKey(scope, entry.path)) === entry);
+  if (left.length === last.about.length) return undefined;
+  last.about = left;
+  return left.length ? refusal(left) : new Error();
+}
+
+/** The next save starts: what the last one was refused for is told no more. */
+export function start() {
+  last = undefined;
 }
 
 /** `sent` is on GitHub: nothing of it is refused any more. */

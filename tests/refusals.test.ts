@@ -11,7 +11,7 @@ for (const name of ["window", "document"]) Object.defineProperty(globalThis, nam
 // An open channel would keep the test process alive.
 Object.defineProperty(globalThis, "BroadcastChannel", { configurable: true, value: undefined });
 const { draftStore } = await import("../src/drafts");
-const { refuse, refusedNotice, settle } = await import("../src/refusals");
+const { changed: change, refuse, refusedNotice, settle, start } = await import("../src/refusals");
 type SavedDraft = import("../src/drafts").SavedDraft;
 
 const old = "a".repeat(40), newer = "b".repeat(40);
@@ -71,6 +71,25 @@ test("files discarded or kept as new while GitHub was looked up are not named, b
   assert.equal(error.message, "Publishing failed. Your drafts are kept.");
   assert.equal(error.about, undefined);
   assert.equal(refusedNotice(scope), "");
+});
+
+test("what was told follows the files that still wait, until the next save starts", () => {
+  const sent = [put("index.html"), put("a.css")], conflicts = ["index.html", "a.css"];
+  const left = () => { refusedNotice(scope); return change(scope); };
+  refuse(scope, sent, { conflicts });
+  assert.equal(left(), undefined, "nothing changed");
+  draftStore().remove(scope, "index.html");
+  const now = left()!;
+  assert.equal(now.message, `${changed("a.css")} ${safe}`);
+  assert.deepEqual(now.about!.map(file => file.path), ["a.css"]);
+  assert.equal(left(), undefined, "told once");
+  draftStore().remove(scope, "a.css");
+  assert.equal(left()!.about, undefined, "over");
+  assert.equal(left(), undefined);
+  refuse(scope, [put("b.css")], { conflicts: ["b.css"] });
+  start();
+  draftStore().remove(scope, "b.css");
+  assert.equal(left(), undefined, "the next save's own outcome is told by then");
 });
 
 test("an answer that names none of the files sent is left to its own words", () => {

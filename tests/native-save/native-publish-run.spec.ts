@@ -238,6 +238,44 @@ test("a refused save names its own file, not one that waited before", async ({ p
   await expect(page.locator(".publish-menu__message")).toContainText(deleted);
 });
 
+test("a refusal's notice names the files that are left, and a later failure keeps its own", async ({ page, baseURL }) => {
+  await openEditor(page, baseURL);
+  await edit(page, "index.html", "\n<!-- mine -->\n");
+  await addDraft(page, "a.txt");
+  await addDraft(page, "b.txt");
+  // Both text files are refused; the page is not chosen.
+  const refusal = await holdPublish(page, 409, { error: "Refused.", conflicts: ["a.txt", "b.txt"], gone: [] });
+  await showPublish(page);
+  await untick(page, "index.html");
+  await publishButton(page).click();
+  await expect.poll(() => refusal.sent.length).toBe(1);
+  await openFile(page, "styles/sections.css");
+  refusal.release();
+  await expect(notice(page)).toContainText("GitHub changed these files: a.txt, b.txt.");
+  const discard = async (path: string) => {
+    await showPublish(page);
+    await page.locator("#publish-files").getByRole("button", { name: `Discard the changes to ${path}` }).click();
+    await expect.poll(async () => (await storedDrafts(page)).map(draft => draft.path)).not.toContain(path);
+  };
+  await discard("a.txt");
+  await expect(notice(page)).toContainText("GitHub changed these files: b.txt.");
+  await expect(notice(page).getByRole("button")).toHaveText(["Open b.txt"]);
+
+  // b.txt goes while the page is on its way, and that save fails for a reason of its own.
+  await page.unrouteAll();
+  const failure = await holdPublish(page, 502);
+  await showPublish(page);
+  await untick(page, "b.txt");
+  await publishButton(page).click();
+  await expect.poll(() => failure.sent).toEqual([["index.html"]]);
+  await expect(notice(page)).toBeHidden();
+  await openFile(page, "index.html");
+  await discardFrom(page, "b.txt");
+  failure.release();
+  await expect(publishButton(page)).toBeEnabled();
+  await expect(notice(page)).toContainText("GitHub is unavailable.");
+});
+
 test("the notice of a failed save goes when the next one starts, and another notice stays", async ({ page, baseURL }) => {
   await openEditor(page, baseURL);
   await edit(page, "index.html", "\n<!-- mine -->\n");
