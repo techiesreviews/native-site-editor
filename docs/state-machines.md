@@ -129,7 +129,9 @@ Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, a save
 | sending | another account is signed in | failed | this request writes nothing; the notice offers the way back | `src/publish-request.ts:54` |
 | sending | commit made | reconciling | the request keeps its own list of submitted files | `src/publish-request.ts:86` |
 | reconciling | same picture | published | check the stored file in the transaction that removes its draft | `src/published-drafts.ts:26` |
-| reconciling | replaced, deleted, moved or renamed | published | keep the later change against the committed blob | `src/published-drafts.ts:8` |
+| reconciling | draft gone | published | leave the published picture in place | `src/published-drafts.ts:8` |
+| reconciling | replacement or explicit deletion | published | keep the later change against the committed blob | `src/published-drafts.ts:11` |
+| reconciling | picture storage fails | published | warn about storage and settle text | `src/published-drafts.ts:42` |
 | reconciling | text saved | published | keep edits made during the request | `src/published-drafts.ts:54` |
 | sending | the first commit of an empty repository is made, the rest fails | failed | the first file is settled, the rest stays drafts, and the notice says which | `src/first-save.ts:38` |
 | sending | server answers 409, and every refused file was discarded or kept as new meanwhile | failed | nothing was written; told without naming a file | `src/refusals.ts:48` |
@@ -257,7 +259,7 @@ Type: implicit. Tests: tests/drafts.test.ts and tests/drafts-converge.test.ts co
 
 - Checked writes compare change times in the same transaction. Each failure stays visible until that file’s latest revision is saved or discarded.
 - A closing page writes its last pending or unfinished change per file without waiting for a read. Each copy has its own key. The draft and discard keys, record formats and database version stay the same. Older editors ignore the extra keys.
-- Only a reader that compares both versions can promote a copy. It removes the copy in the same transaction. Different words stay available for review.
+- Only a reader that compares both versions can promote a copy. It removes the copy in the same transaction. Different words stay available for review on text files you can open. Equal words keep the newest base. A deletion cannot replace another tab's newer or different text.
 
 **Moves**
 
@@ -269,12 +271,14 @@ Type: implicit. Tests: tests/drafts.test.ts and tests/drafts-converge.test.ts co
 | in flight | another tab was newer | stale | - | `src/drafts.ts:552` |
 | in flight | storage refuses | failed | kept unless a newer change is waiting | `src/drafts.ts:561` |
 | failed | the next flush | in flight | checked against the stored change | `src/drafts.ts:514` |
-| pending, in flight or failed | pagehide | recovery copy | beforeunload does nothing | `src/drafts.ts:500` |
-| recovery copy | next load | clean | same version or based on the stored draft with no newer write | `src/leaving-drafts.ts:24` |
-| recovery copy | next load | two versions | the closing tab has different words | `src/leaving-drafts.ts:31` |
-| two versions | keep the reviewed draft | clean | flush edits first, then remove only that copy | `src/leaving-drafts.ts:38` |
-| clean | an agent's commit begins | fenced | all earlier writes must have landed | `src/drafts.ts:577` |
-| fenced | the agent's commit ends | clean | - | `src/drafts.ts:581` |
+| pending, in flight or failed | pagehide | recovery copy | beforeunload does nothing | `src/drafts.ts:501` |
+| recovery copy | next load | clean | same words or an edit based on the stored draft with no newer write | `src/leaving-drafts.ts:28` |
+| recovery copy | page returns | in flight | flush pending edits and retire copies only after a successful write | `src/drafts.ts:809` |
+| recovery copy | no text comparison possible | clean | keep the newest change and release the copy | `src/leaving-drafts.ts:38` |
+| recovery copy | next load | two versions | the file can open and the closing tab has different words | `src/leaving-drafts.ts:33` |
+| two versions | dismiss the other copy | clean | save this file first, then remove only that copy | `src/leaving-drafts.ts:47` |
+| clean | an agent's commit begins | fenced | all earlier writes must have landed | `src/drafts.ts:586` |
+| fenced | the agent's commit ends | clean | - | `src/drafts.ts:590` |
 
 ## Guarded edit commit
 
@@ -297,8 +301,6 @@ Type: implicit. Tests: tests/guarded-edit.test.ts, tests/parked-steps.test.ts, t
 | State | Meaning |
 | --- | --- |
 | planned | the texts read are remembered |
-| recovery copy | the closing tab committed its own last change separately |
-| two versions | the stored draft and the closing tab disagree |
 | fenced | an agent's change holds its drafts |
 | durable | the agent's commit is stored and will not be taken back |
 | applied | this tab holds the change |
@@ -365,11 +367,11 @@ Type: implicit. Tests: tests/uploads.test.ts, tests/media-draft-transaction.test
 | in a draft | a page change drops the draft | held by Undo | a hold is taken before the drafts change | `src/page-builder/media-draft-transaction.ts:217` |
 | held by Undo | Undo | in a draft | the bytes must still be there | `src/guarded-edit/commit.ts:358` |
 | held by Undo | the step is dropped | unneeded | - | `src/uploads.ts:126` |
-| unneeded | file change or save | checking | skip any busy key | `src/upload-sweep.ts:24` |
+| unneeded | file change or save | checking | skip any busy key | `src/upload-sweep.ts:29` |
 | staged | media change rolls back | checking | only bytes this change created | `src/page-builder/media-draft-transaction.ts:74` |
-| checking | stored draft or recovery copy found | in a draft | read shared storage again | `src/upload-sweep.ts:25` |
-| checking | a hold arrived during the read | held by Undo | skip pending locks | `src/upload-sweep.ts:28` |
-| checking | no owner remains | gone | delete before releasing the lock | `src/upload-sweep.ts:29` |
+| checking | stored draft or recovery copy found | in a draft | read shared storage again | `src/upload-sweep.ts:31` |
+| checking | a hold arrived during the read | held by Undo | skip pending locks | `src/upload-sweep.ts:33` |
+| checking | no owner remains | gone | delete before releasing the lock | `src/upload-sweep.ts:34` |
 
 ## File open in the editor, and its conflict with GitHub
 
