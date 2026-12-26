@@ -1,33 +1,32 @@
 import { button, link, node } from "../ui/dom";
 import { setIcon } from "../icons";
 import { mountDropdown } from "./dropdown";
-import { draftKey, draftStore, type DraftScope, type SavedDraft } from "../drafts";
-import { EMPTY_COMMIT, type PublishFile, type PublishResult, type SaveAuthor } from "../../shared/types";
+import { draftStore, type DraftScope, type SavedDraft } from "../drafts";
+import type { PublishResult } from "../../shared/types";
 import { diffCounts } from "../text-diff";
-import { CHANGE_WORDS, listChanges, publishFiles, type FileChange } from "../file-changes";
-import { formatBytes, uploadBytes, uploadDrafts } from "../uploads";
+import { CHANGE_WORDS, listChanges, type FileChange } from "../file-changes";
+import { formatBytes } from "../uploads";
 import { deployStatus, onDeployStatus, setDeployStatus, type DeployStatus } from "../deploy-status";
-import { saveAuthors, type SaveAuthors, type SentAuthors } from "../save-authors";
+import type { SaveAuthors } from "../save-authors";
 import { liveSaves } from "../live-saves";
-import { AccountChanged, accountChanged, forAccount } from "../account-writes";
-import { moveSave, runSave, saveRun, type SaveError } from "../save-run";
+import { AccountChanged } from "../account-writes";
+import { runSave, saveRun, type SaveError } from "../save-run";
 import { lazyModule } from "../lazy-module";
 import "./publish-menu.css";
 
 // The comparison and its look load on first use: they stay out of the editor's boot.
 const loadComparison = lazyModule(() => import("./publish-diff"));
-const loadSendUploads = lazyModule(() => import("../send-uploads"));
-const loadFirstSave = lazyModule(() => import("../first-save"));
+const loadPublish = lazyModule(() => import("../publish-request"));
 /** Part of a save that loads with it, before anything is saved. */
 const part = <T>(load: () => Promise<T>) => load().catch(() => {
   throw new Error("Publishing could not load. Reload this tab, then publish again. Your drafts are kept.");
 });
 
 // The files GitHub refused, once a save was: every menu of this page reads the same list.
-const loadRefusals = lazyModule(() => import("../refusals"));
-let refusals: Awaited<ReturnType<typeof loadRefusals>> | undefined;
+let refusals: typeof import("../refusals") | undefined;
 
 export function createPublishMenu(options: {
+  store: import("../draft-store").DraftTextStore;
   scope: DraftScope;
   currentPath: string;
   onPublished: (result: PublishResult, submitted: SavedDraft[]) => void;
@@ -306,73 +305,11 @@ export function createPublishMenu(options: {
       expired: () => options.onExpired(), tell: error => tellAway(error, (error as SaveError).about ?? picked),
     });
   }
-  /** Sends the changes `chosen`; throws what went wrong. A session that ended is said on the way. */
   async function publish(chosen: FileChange[]) {
-    const submitted: SavedDraft[] = chosen.flatMap(change => change.drafts);
-    // Uploaded files go up first; the button says so, then goes back to saving. What sends them is there before anything is saved.
-    const sender = uploadDrafts(submitted).length ? await part(loadSendUploads) : undefined;
-    const upload = async () => {
-      if (!sender) return;
-      moveSave(save, "Uploading…");
-      await sender.sendUploads(uploadBytes(), options.scope, submitted);
-      moveSave(save, "Publishing…");
-    };
-    // One commit of `files` on top of `base`; resolves to nothing when the
-    // session expired.
-    async function post(files: PublishFile[], base: string | undefined, authors: SaveAuthor[]): Promise<PublishResult | undefined> {
-      // A page typed on together notes the save in its live room's copy, and the commit names that copy (ticket am-59):
-      // the others in the room then take the commit as the room's own save, not as an outside change.
-      const liveCopies = liveSaves.note?.(options.scope, files) ?? [];
-      // Gzipped, a commit of many pages stays a small request.
-      const body = await gzip(JSON.stringify({ branch: options.scope.branch, ...(base ? { head: base } : {}), files, ...(authors.length ? { authors } : {}), liveCopies }));
-      const response = await fetch(`/api/publish?${new URLSearchParams({ repo: options.scope.repo })}`, {
-        method: "POST", credentials: "same-origin",
-        headers: { "Content-Type": "application/json", "Content-Encoding": "gzip", ...forAccount(options.scope.account) },
-        body,
-      });
-      if (response.status === 401) { options.onExpired(); return undefined; }
-      const data = await response.json();
-      let refusal: SaveError | undefined;
-      if (response.status === 409 && data.conflicts?.length) {
-        // A refused file can settle by itself (the newer commit folds in). The save goes on until that is looked into, so no
-        // other one starts in between, in this tab or another.
-        await options.onRefused?.();
-        refusals = await loadRefusals().catch(() => undefined); // Safe to drop: without the list, the server's own words are said below.
-        refusal = refusals?.refuse(options.scope, submitted, data);
-      }
-      if (!response.ok) throw refusal ?? accountChanged(data, options.scope.account) ?? new Error(data.error ?? "Publishing failed. Your drafts are kept.");
-      return data as PublishResult;
-    }
-    const head = options.head?.();
-    // Everyone else whose changes these files carry is named in the commit (ticket am-26); once saved, those names go.
-    // A commit names only the authors of the files it holds.
-    const names = options.authors ?? saveAuthors();
-    const gather = (drafts: SavedDraft[]) =>
-      names.collect(drafts.map((draft) => ({ key: draftKey(options.scope, draft.path), baseSha: draft.baseSha })), options.scope.account);
-    const settle = (result: PublishResult, sent: SentAuthors) =>
-      names.settle(sent, new Map(result.files.map((file) => [draftKey(options.scope, file.path), file.sha])));
-    const files = publishFiles(chosen);
-    let data: PublishResult | undefined;
-    if (head === EMPTY_COMMIT) {
-      data = await (await part(loadFirstSave)).saveFirst(chosen, files, {
-        account: options.scope.account, upload, published: options.onPublished,
-        async commit(files, base, drafts) {
-          const { authors, sent } = await gather(drafts);
-          const result = await post(files, base, authors);
-          return result && { result, settle: () => settle(result, sent) };
-        },
-      });
-    } else {
-      // Uploaded files become GitHub blobs first; the commit names them.
-      const { authors, sent } = await gather(submitted);
-      await upload();
-      data = await post(files, head, authors);
-      if (data) settle(data, sent);
-    }
+    const request = await part(loadPublish);
+    refusals = request.refusals;
+    const data = await request.publish(chosen, options, save);
     if (!data) return;
-    // Reconcile even if the user navigated away while the request was in flight.
-    refusals?.settle(options.scope, submitted);
-    options.onPublished(data, submitted);
     // Another file's menu says it when this one is gone.
     if (disposed && !save.draws.size) return;
     // Following the deploy (site-actions.ts) took over the status; else it is just Saved.
@@ -403,9 +340,4 @@ export function createPublishMenu(options: {
   save.draws.add(draw);
   refresh();
   return { root, refresh, destroy() { disposed = true; unfollow(); save.draws.delete(draw); if (dialog.open) dialog.close(); dropdown.destroy(); } };
-}
-
-/** Text as gzip bytes. */
-export function gzip(text: string): Promise<Blob> {
-  return new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).blob();
 }
