@@ -903,6 +903,7 @@ export function mountSourceEditor(
       const other = alternative();
       if (!deletedUpstream) {
         conflictBar.firstChild!.textContent = other ? "Another tab left a different draft." : "GitHub changed since this draft started.";
+        acceptLatest.textContent = other && !draftStore().get(scope, file.path) ? "Dismiss other tab's draft" : "Keep my draft over this version";
         reviewLatest.textContent = other ? "Review other draft" : "Review latest GitHub version";
       }
       conflictBar.hidden = !conflict && !deletedUpstream && !other;

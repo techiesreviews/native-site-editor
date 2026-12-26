@@ -9,8 +9,13 @@ async function stored(scope: DraftScope, key: string) {
   const uses = (draft: SavedDraft) => draft?.upload && draft.sourceSha && uploadKey(scope, draft.sourceSha) === key;
   await draftStore().flush();
   if (draftStore().list(scope).some(uses)) return true;
-  for (const name of Object.keys(localStorage))
-    if (name.startsWith(prefix) && uses(JSON.parse(localStorage.getItem(name)!))) return true;
+  try {
+    for (const name of Object.keys(localStorage))
+      if (name.startsWith(prefix) && uses(JSON.parse(localStorage.getItem(name)!))) return true;
+  } catch {
+    // An unreadable draft may still need these bytes. Let cleanup check the next key.
+    return true;
+  }
   // Check copies first. Promotion writes the draft and removes its copy together.
   if ((await database.load(leavingPrefix + prefix)).some(([, record]) => {
     const value = (record as LeavingDraft).value;
