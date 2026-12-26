@@ -80,15 +80,15 @@ Keep this file up to date: a change that adds, removes or guards a move also cha
 
 Sends the drafts ticked at the click to GitHub as one commit and says how it went.
 
-Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, a save another tab holds, the kept failure, the files fixed at the click and changes made while it waits; tests/refusals.test.ts covers which refused files are named and until when; tests/first-save.test.ts and tests/native-save/native-onboarding.spec.ts cover the first save to an empty repository; tests/native-save/native-publish-run.spec.ts covers a file added after the click, a second press from another file or tab, a failure told after another file or branch was opened and the file it leads to, a page from before an update, files GitHub refuses, and another account; tests/native-save/fake-github-publishing.spec.ts covers the press itself.
+Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, a save another tab holds, the kept failure, the files fixed at the click and changes made while it waits; tests/refusals.test.ts covers which refused files are named and until when; tests/first-save.test.ts and tests/native-save/native-onboarding.spec.ts cover the first save to an empty repository; tests/native-save/native-publish-run.spec.ts covers a file added after the click, a second press from another file or tab, a failure told after another file or branch was opened and the file it leads to, a page from before an update, files GitHub refuses, and another account; tests/native-save/fake-github-publishing.spec.ts covers the press itself. tests/published-drafts.test.ts and tests/native-save/native-two-tabs.spec.ts cover edits during a picture save.
 
 **Kept in**
 
 - src/save-run.ts:22 - one save per account, repository and branch (`doing`, `failed`), read by every open Publish menu
 - src/save-run.ts:62 - the same save as a Web Lock, for the browser's other tabs
-- src/refusals.ts:9 - refused (files GitHub refused, shared by the whole page; loaded by the first refusal)
-- src/components/publish-menu.ts:292 - picked (the changes chosen at the click)
-- src/components/publish-menu.ts:103 - deploy and showingDeploy (this menu's view of the deploy status)
+- src/refusals.ts:9 - refused (files GitHub refused, shared by the whole page; loaded when publishing)
+- src/components/publish-menu.ts:291 - picked (the changes chosen at the click)
+- src/components/publish-menu.ts:102 - deploy and showingDeploy (this menu's view of the deploy status)
 
 **States**
 
@@ -99,6 +99,7 @@ Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, a save
 | sending | claimed; uploads and the commit request are under way |
 | refused | the server answered 409; the files wait in the refused map, each as changed, deleted, or changed with the newer version already in its draft |
 | failed | `failed` holds the reason until the next press, for the menu of any file |
+| reconciling | the server accepted the files and the editor checks what changed since the click |
 | published | onPublished ran and the deploy status took over |
 
 **Must always hold**
@@ -110,7 +111,7 @@ Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, a save
 - While its tab stays open, a save that fails is told: in the open panel, else in the notice bar with a button to one of its files that is still there, or to the Publish menu when none is and it lists other changes, else as "Save failed" in the repository menu. An ended sign-in shows the sign-in page instead. That holds too when the newer commit that refused the save folds into its drafts by itself; the drafts then wait for another press.
 - A refused save names only its own files that still have a draft. The Publish menu names every refused file of the branch until it is saved, discarded or settled. The notice names what is left of them, and that of any failed save goes when the next one starts.
 - A tab closed during its save tells nothing. Its drafts are in the browser, and the next open compares them with GitHub.
-- The drafts sent are the drafts settled; text typed during the save stays a draft.
+- A save settles only the submitted version. Later text and pictures stay drafts based on the committed file. If the file moved, its new path stays and the old path has a deletion.
 - The save goes out for the account shown at the click.
 
 **Moves**
@@ -122,16 +123,19 @@ Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, a save
 | idle, refused or failed | press Publish while another tab publishes this branch | failed | told once; it does not wait for that tab | `src/save-run.ts:50` |
 | catching up | the room caught up | sending | the picks are still the same changes | `src/save-run.ts:57` |
 | catching up | no pick is left, or one became another change | failed | - | `src/save-run.ts:58` |
-| sending | the drafts hold uploads | sending | what sends them has loaded before anything is saved | `src/components/publish-menu.ts:313` |
+| sending | the drafts hold uploads | sending | what sends them has loaded before anything is saved | `src/publish-request.ts:29` |
 | sending | server answers 409 with conflicts | refused | GitHub was looked up again; a file of this save still has a draft | `src/refusals.ts:44` |
-| sending | server answers 401 | idle | the sign-in page says it expired | `src/components/publish-menu.ts:333` |
-| sending | another account is signed in | failed | this request writes nothing; the notice offers the way back | `src/components/publish-menu.ts:343` |
-| sending | commit made | published | reconciles also when another file is open by now | `src/components/publish-menu.ts:375` |
+| sending | server answers 401 | idle | the sign-in page says it expired | `src/publish-request.ts:45` |
+| sending | another account is signed in | failed | this request writes nothing; the notice offers the way back | `src/publish-request.ts:54` |
+| sending | commit made | reconciling | the request keeps its own list of submitted files | `src/publish-request.ts:86` |
+| reconciling | same picture | published | check the stored file in the transaction that removes its draft | `src/published-drafts.ts:26` |
+| reconciling | replaced, deleted, moved or renamed | published | keep the later change against the committed blob | `src/published-drafts.ts:8` |
+| reconciling | text saved | published | keep edits made during the request | `src/published-drafts.ts:54` |
 | sending | the first commit of an empty repository is made, the rest fails | failed | the first file is settled, the rest stays drafts, and the notice says which | `src/first-save.ts:38` |
 | sending | server answers 409, and every refused file was discarded or kept as new meanwhile | failed | nothing was written; told without naming a file | `src/refusals.ts:48` |
 | refused | each refused file is saved, discarded, or moves on from the blob it was refused with | idle | its notice goes, unless another one stands there | `src/refusals.ts:67` |
 | sending | request fails | failed | - | `src/save-run.ts:71` |
-| any | another file is opened | the same | the next menu reads the same save | `src/components/publish-menu.ts:403` |
+| any | another file is opened | the same | the next menu reads the same save | `src/components/publish-menu.ts:340` |
 
 ## Publish on the server
 
@@ -228,16 +232,13 @@ Type: implicit. Tests: tests/drafts.test.ts and tests/drafts-converge.test.ts co
 
 **Kept in**
 
-- src/drafts.ts:275 - pending
-- src/drafts.ts:276 - timer
-- src/drafts.ts:278 - failed
-- src/drafts.ts:279 - agentKeys
-- src/drafts.ts:280 - publishing
-- src/drafts.ts:284 - inFlight
-- src/drafts.ts:286 - checking
-- src/drafts.ts:288 - returned
-- src/drafts.ts:290 - deferred
-- src/drafts.ts:295 - clock
+- src/drafts.ts:279 - pending and timer
+- src/drafts.ts:282 - failures by file, upload holds and latest write by revision
+- src/drafts.ts:291 - agentKeys and publishing
+- src/drafts.ts:296 - inFlight
+- src/drafts.ts:298 - parents and alternatives
+- src/drafts.ts:302 - deferred
+- src/drafts.ts:307 - clock
 
 **States**
 
@@ -248,26 +249,32 @@ Type: implicit. Tests: tests/drafts.test.ts and tests/drafts-converge.test.ts co
 | in flight | a database write holds the key |
 | stale | another tab's change is newer, so it is read again |
 | failed | the write failed; the change is kept and tried again |
+| recovery copy | the closing tab committed its own last change separately |
+| two versions | the stored draft and the closing tab disagree |
 | fenced | an agent's commit holds the key, so every change is written at once |
 
 **Must always hold**
 
-- The newest change by time wins in every tab.
-- A change that failed to write is kept and tried again.
-- A closing page writes everything still waiting.
+- Checked writes compare change times in the same transaction. Each failure stays visible until that file’s latest revision is saved or discarded.
+- A closing page writes its last pending or unfinished change per file without waiting for a read. Each copy has its own key. The draft and discard keys, record formats and database version stay the same. Older editors ignore the extra keys.
+- Only a reader that compares both versions can promote a copy. It removes the copy in the same transaction. Different words stay available for review.
 
 **Moves**
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
-| clean | the user types | pending | - | `src/drafts.ts:458` |
-| pending | 200 ms pass, or the page hides | in flight | - | `src/drafts.ts:478` |
-| in flight | written | clean | - | `src/drafts.ts:515` |
-| in flight | another tab was newer | stale | - | `src/drafts.ts:526` |
-| in flight | storage refuses | failed | kept unless a newer change is waiting | `src/drafts.ts:534` |
-| failed | the next flush | in flight | checked against the stored change | `src/drafts.ts:483` |
-| clean | an agent's commit begins | fenced | all earlier writes must have landed | `src/drafts.ts:544` |
-| fenced | the agent's commit ends | clean | - | `src/drafts.ts:548` |
+| clean | the user types | pending | - | `src/drafts.ts:493` |
+| pending | 200 ms pass or visibility changes to hidden | in flight | - | `src/drafts.ts:527` |
+| in flight | written | clean | - | `src/drafts.ts:568` |
+| in flight | another tab was newer | stale | - | `src/drafts.ts:552` |
+| in flight | storage refuses | failed | kept unless a newer change is waiting | `src/drafts.ts:561` |
+| failed | the next flush | in flight | checked against the stored change | `src/drafts.ts:514` |
+| pending, in flight or failed | pagehide | recovery copy | beforeunload does nothing | `src/drafts.ts:500` |
+| recovery copy | next load | clean | same version or based on the stored draft with no newer write | `src/leaving-drafts.ts:24` |
+| recovery copy | next load | two versions | the closing tab has different words | `src/leaving-drafts.ts:31` |
+| two versions | keep the reviewed draft | clean | flush edits first, then remove only that copy | `src/leaving-drafts.ts:38` |
+| clean | an agent's commit begins | fenced | all earlier writes must have landed | `src/drafts.ts:577` |
+| fenced | the agent's commit ends | clean | - | `src/drafts.ts:581` |
 
 ## Guarded edit commit
 
@@ -290,6 +297,8 @@ Type: implicit. Tests: tests/guarded-edit.test.ts, tests/parked-steps.test.ts, t
 | State | Meaning |
 | --- | --- |
 | planned | the texts read are remembered |
+| recovery copy | the closing tab committed its own last change separately |
+| two versions | the stored draft and the closing tab disagree |
 | fenced | an agent's change holds its drafts |
 | durable | the agent's commit is stored and will not be taken back |
 | applied | this tab holds the change |
@@ -321,11 +330,13 @@ Type: implicit. Tests: tests/guarded-edit.test.ts, tests/parked-steps.test.ts, t
 
 Keeps a picture's data in this browser until it is published or no longer needed.
 
-Type: implicit. Tests: tests/uploads.test.ts covers holds and sweeps in one tab.
+Type: implicit. Tests: tests/uploads.test.ts, tests/media-draft-transaction.test.ts and tests/native-save/native-two-tabs.spec.ts cover staging, Undo, cleanup and closing a tab.
 
 **Kept in**
 
-- src/uploads.ts:149 - adding (holds)
+- src/uploads.ts:118 - adding (holds in this tab)
+- src/upload-lock.ts:12 - shared Web Lock for each held key
+- src/drafts.ts:283 - pending drafts keep their bytes until the write settles
 
 **States**
 
@@ -334,24 +345,31 @@ Type: implicit. Tests: tests/uploads.test.ts covers holds and sweeps in one tab.
 | staged | bytes stored, held, no draft yet |
 | in a draft | a draft names the bytes |
 | held by Undo | no draft names them, an Undo step does |
-| unneeded | no draft and no hold |
+| unneeded | no draft, recovery copy or hold |
+| checking | the sweep has the exclusive lock for these bytes |
 | gone | removed by a sweep |
 
 **Must always hold**
 
 - Bytes that a draft or any tab's Undo can bring back are never removed.
 - A draft never points at bytes that are not there.
+- A sweep needs exclusive access. Without Web Locks the browser keeps the bytes. A closed tab releases its locks.
 
 **Moves**
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
-| staged | draft saved | in a draft | - | `src/uploads.ts:213` |
-| in a draft | a page change drops the draft | held by Undo | a hold is taken before the drafts change | `src/page-builder/media-draft-transaction.ts:212` |
+| unneeded | staging begins | staged | wait for the shared lock before writing bytes | `src/add-upload.ts:65` |
+| staged | draft saved | in a draft | the draft takes its hold before staging lets go | `src/add-upload.ts:77` |
+| in a draft | an agent commits | held by Undo | hold the old picture through the database write | `src/page-builder/media-draft-transaction.ts:199` |
+| in a draft | a page change drops the draft | held by Undo | a hold is taken before the drafts change | `src/page-builder/media-draft-transaction.ts:217` |
 | held by Undo | Undo | in a draft | the bytes must still be there | `src/guarded-edit/commit.ts:358` |
-| held by Undo | the step is dropped | unneeded | - | `src/uploads.ts:154` |
-| unneeded | any file change or save | gone | no draft names the bytes and nothing holds them | `src/uploads.ts:231` |
-| in a draft | published, then swept | gone | no other draft and no hold needs the bytes | `src/pages-and-files-host.ts:748` |
+| held by Undo | the step is dropped | unneeded | - | `src/uploads.ts:126` |
+| unneeded | file change or save | checking | skip any busy key | `src/upload-sweep.ts:24` |
+| staged | media change rolls back | checking | only bytes this change created | `src/page-builder/media-draft-transaction.ts:74` |
+| checking | stored draft or recovery copy found | in a draft | read shared storage again | `src/upload-sweep.ts:25` |
+| checking | a hold arrived during the read | held by Undo | skip pending locks | `src/upload-sweep.ts:28` |
+| checking | no owner remains | gone | delete before releasing the lock | `src/upload-sweep.ts:29` |
 
 ## File open in the editor, and its conflict with GitHub
 
@@ -388,10 +406,13 @@ Type: implicit. Tests: tests/native-save/native-editor-features.spec.ts, tests/d
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
+| editing | a second draft is available | conflict | resolve a GitHub change first | `src/components/source-editor.ts:848` |
+| conflict | Review other draft | reviewing | show the other tab’s words beside the editable draft | `src/components/source-editor.ts:933` |
+| reviewing | keep my draft | editing | the reviewed copy is settled | `src/components/source-editor.ts:857` |
 | editing | opened over a changed file | conflict | - | `src/components/source-editor.ts:658` |
-| any | the pane closes | closed | - | `src/components/source-editor.ts:988` |
-| editing | published | editing | later typing stays a draft | `src/components/source-editor.ts:1015` |
-| closed | published | closed | the stored draft is settled instead | `src/components/source-editor.ts:1018` |
+| any | the pane closes | closed | - | `src/components/source-editor.ts:989` |
+| editing | published | editing | later typing stays a draft | `src/published-drafts.ts:54` |
+| closed | published | closed | the stored draft is settled instead | `src/published-drafts.ts:57` |
 
 ## Taking in a commit made elsewhere
 
@@ -1212,7 +1233,7 @@ Type: implicit. Tests: tests/drafts.test.ts.
 **Kept in**
 
 - src/drafts-recovery.ts:91 - recoverDrafts (its result stands in for the database until done)
-- src/drafts.ts:269 - recovery
+- src/drafts.ts:273 - recovery
 
 **States**
 
@@ -1232,7 +1253,7 @@ Type: implicit. Tests: tests/drafts.test.ts.
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
-| none | an old draft is found at load | recovering | - | `src/drafts.ts:351` |
+| none | an old draft is found at load | recovering | - | `src/drafts.ts:363` |
 | recovering | a record is stored in the database | recovered | the old copy goes only while it is unchanged | `src/drafts-recovery.ts:259` |
 | recovering | no database | kept in old storage | - | `src/drafts-recovery.ts:94` |
 
