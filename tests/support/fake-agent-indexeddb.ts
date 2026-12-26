@@ -133,5 +133,7 @@ export function fakeIndexedDB(legacy?: SavedDraft, beforeOpen?: () => Promise<vo
       return request;
     },
   });
-  return { factory, state, stores, versionChange() { for (const db of connections) db.onversionchange?.call(db, partial<IDBVersionChangeEvent>({})); } };
+  /** No transaction runs or waits: what the page started has ended. */
+  const idle = () => !busy && !transactions.length;
+  return { factory, state, stores, idle, versionChange() { for (const db of connections) db.onversionchange?.call(db, partial<IDBVersionChangeEvent>({})); } };
 }
