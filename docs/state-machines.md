@@ -740,6 +740,7 @@ Type: implicit. Tests: tests/live-room.test.ts.
 **Must always hold**
 
 - A message sent while dropped is reported as not sent.
+- A refused file room keeps the draft. Only the current file reports expired sign-in or lost access.
 - Whoever uses the room is told about a drop, so the user is not left typing into nothing.
 
 **Moves**
@@ -752,6 +753,7 @@ Type: implicit. Tests: tests/live-room.test.ts.
 | ready | socket closes with an ordinary code | dropped | `onDropped` is told | `src/live-room.ts:367` |
 | dropped | retry works and the room says welcome | ready | the key is known | `src/live-room.ts:371` |
 | dropped | send | dropped | answered as not sent | `src/live-room.ts:216` |
+| dropped | reconnect refused | closed | 401 asks for sign-in, 403 or 404 reports lost access | `src/live-room.ts:344`, `src/live-text.ts:377` |
 | any | room refused or ended | closed | - | `src/live-room.ts:370` |
 | any | close | closed | - | `src/live-room.ts:398` |
 

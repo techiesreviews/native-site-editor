@@ -77,6 +77,7 @@
 
 import { effect, untracked, type ReadonlySignal } from "@preact/signals-core";
 import type { DraftScope } from "./drafts";
+import { LIVE_ACCESS_ENDED } from "../shared/live-room";
 import { openLiveRoom, type LiveClock, type LivePeer, type LiveRoomOptions } from "./live-room";
 import { liveAuthor, type LiveAuthor } from "./live-author";
 import { agentKey } from "./participant";
@@ -103,6 +104,7 @@ export interface LiveGithub extends LiveVersion {
 }
 
 export interface LiveTextPorts {
+  refused?(status: 401 | 403 | 404): void;
   store: Store;
   /** The file on show; its draft store entry is the one shared. */
   openFile: ReadonlySignal<string | undefined>;
@@ -371,6 +373,11 @@ function shareFile(ports: LiveTextPorts, scope: DraftScope, path: string, ended:
       foldsReady();
     },
     onKey: () => copy?.again(),
+    onClosed(why) {
+      if (stopped || apart || discarded) return;
+      const status = why === LIVE_ACCESS_ENDED ? 403 : why;
+      if (status === 401 || status === 403 || status === 404) ports.refused?.(status);
+    },
     onPeers(next) { peers = next; caretsMoved(); copy?.nameAuthors(); },
     onPushed: commit => ports.onPushed?.(scope, commit),
   });

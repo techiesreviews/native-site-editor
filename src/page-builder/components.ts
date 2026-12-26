@@ -1,3 +1,4 @@
+import { ApiError } from "../github-reads";
 import { componentImageChoices } from "./component-model";
 import type { MediaPathPlacement } from "./media-picker";
 import { componentRenameStep, madeFiles, madeMessage, makeComponentStep, newComponentStep, slotChipPlan, templateRemovalPlan, type LoaderPlanner, type MadePlanned, type NewPlanned, type RenamePlanned, type SlotChipPlanned } from "./component-plans";
@@ -270,18 +271,20 @@ const LATE_MODE = `${new EnterTimeout().message} The template's code is open.`;
 // Live text loads here, not at boot: these tools come two frames and a beat after the first paint,
 // so the boot chunk carries only its ports. Yjs loads later still, once someone else has the file open.
 let liveText: Promise<unknown> | undefined;
-function startLiveText(live: NonNullable<ComponentDeps["live"]>) {
+function startLiveText(live: NonNullable<ComponentDeps["live"]>, error: ComponentDeps["error"]) {
   liveText ??= Promise.all([import("../live-text"), import("../live-github")])
     .then(([module, history]) => {
       const github = live.github;
-      return module.startLiveText({ ...live, github: github && history.liveGithub({ api: github.api, repo: () => github.app.repository.value?.full_name,
+      return module.startLiveText({ ...live,
+        refused: status => error(new ApiError(status, status === 401 ? "Your GitHub session expired. Connect again." : "Live editing stopped. Check your access to this repository.")),
+        github: github && history.liveGithub({ api: github.api, repo: () => github.app.repository.value?.full_name,
         snapshot: () => github.app.snapshot.value, base: path => github.runtime.base.sources.get(path) }) });
     })
     .catch(() => { liveText = undefined; });
 }
 
 export function createComponentTools(deps: ComponentDeps) {
-  if (deps.live) startLiveText(deps.live);
+  if (deps.live) startLiveText(deps.live, deps.error);
   // A refusal: said in #status and shown by `anchor` (the menu button it came from), else by the edit bar.
   const refuse = (reason: string, anchor?: HTMLElement) => { deps.announce(reason); showRefusal(reason, { anchor }); };
   const panel = node("section", "component-panel");

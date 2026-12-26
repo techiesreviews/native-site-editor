@@ -88,7 +88,7 @@ function keeper(): CopyKeeper & { copies: Map<string, KeptCopy | undefined> } {
   return { copies, read: async key => copies.get(key), write: (key, copy) => { copies.set(key, copy); } };
 }
 
-function tab(room: Pick<ReturnType<typeof fakeRoom>, "open">, text = base, options: { baseSha?: string; clock?: LiveClock; keeper?: CopyKeeper; race?: AwaitRace; persistence?: DraftPersistence; loadYjs?: () => Promise<typeof import("yjs")>; carets?: (share: CaretShare) => () => void; account?: string; authors?: SaveAuthors; base?: string; github?: LiveTextPorts["github"] } = {}) {
+function tab(room: Pick<ReturnType<typeof fakeRoom>, "open">, text = base, options: { refused?: LiveTextPorts["refused"]; baseSha?: string; clock?: LiveClock; keeper?: CopyKeeper; race?: AwaitRace; persistence?: DraftPersistence; loadYjs?: () => Promise<typeof import("yjs")>; carets?: (share: CaretShare) => () => void; account?: string; authors?: SaveAuthors; base?: string; github?: LiveTextPorts["github"] } = {}) {
   const own: DraftScope = options.account ? { ...scope, account: options.account } : scope;
   const authors = options.authors ?? createSaveAuthors();
   const store = createDraftStore(options.persistence ? { persistence: options.persistence } : {});
@@ -101,7 +101,7 @@ function tab(room: Pick<ReturnType<typeof fakeRoom>, "open">, text = base, optio
   let keptRead = false;
   const race = <Args extends unknown[], Value>(name: string, work: (...args: Args) => Promise<Value>) => options.race ? options.race.port(name, work) : work;
   const stop = startLiveText({
-    store, openFile, scope: () => own, on: true, authors, ...(options.clock ? { clock: options.clock } : {}), ...(options.github ? { github: options.github } : {}),
+    refused: options.refused, store, openFile, scope: () => own, on: true, authors, ...(options.clock ? { clock: options.clock } : {}), ...(options.github ? { github: options.github } : {}),
     keeper: { read: key => race("kept copy", (key: string) => kept.read(key))(key).finally(() => { keptRead = true; }), write: (key, copy) => kept.write(key, copy) },
     openRoom: roomOptions => { socket = room.open(roomOptions); sockets.push(socket.me.id); return socket; },
     loadYjs: race("Yjs", () => { yjsLoads++; return options.loadYjs ? options.loadYjs() : import("yjs"); }),
@@ -2554,4 +2554,23 @@ test("liveState(…).shared: a file is shared in a live room only while another 
   lex.stop();
   assert.equal(liveState(lex.store, key).shared, false);
   assert.equal(liveState(lex.store, "another").shared, false);
+});
+
+test("only the current file reports a refused room and keeps its draft", async () => {
+  for (const status of [401, 403, 404, 4403]) {
+    const errors: unknown[] = [];
+    const file = tab(fakeRoom(), base, { refused: status => errors.push(status) });
+    await until(() => Boolean(file.socket), "file room");
+    const room = file.socket.me.options;
+    file.type(0, "Draft");
+    room.onClosed?.(status);
+    assert.equal(file.text, "Draft" + base);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0], status === 4403 ? 403 : status);
+    file.openFile.value = undefined;
+    room.onClosed?.(401);
+    file.stop();
+    room.onClosed?.(403);
+    assert.equal(errors.length, 1);
+  }
 });
