@@ -46,7 +46,7 @@ export async function recoverLeaving(store: DraftStore, db: DraftDatabase, left:
       path: value.path, content: value.content,
       async settle() {
         await store.flush();
-        if (store.error) return;
+        if (store.waiting(key)) return;
         try { await db.write([[name, null]]); }
         catch {
           store.notice = "Browser storage could not be updated. An old copy of a draft is still stored in this browser.";
