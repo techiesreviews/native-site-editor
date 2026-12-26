@@ -709,3 +709,24 @@ test("a link asks for a name only when nothing names it: an empty label asks; a 
   assert.equal(nameFor(`<a href="/" aria-labelledby="x"></a>`), undefined);
   assert.equal(nameFor(`<a href="/"><img src="x" alt="Shop"></a>`, true), undefined);
 });
+
+test("a guest gets confirmation only for a written edit and a retry checks the source at the write", async () => {
+  const f = fixture();
+  let confirmed = 0;
+  const change = { path: PAGE, node: [0, 0], before: "A", after: "AB", live: true, confirmed: () => { confirmed++; } };
+  await f.controller.applyNativeTextEdit({ ...change, accepts: () => false });
+  assert.equal(f.page(), SOURCE);
+  assert.equal(confirmed, 0);
+  await f.controller.applyNativeTextEdit(change);
+  assert.equal(confirmed, 1);
+  await f.controller.applyNativeTextEdit({ ...change, before: "wrong", after: "different" });
+  assert.equal(confirmed, 1);
+});
+
+test("a guest retry accepts a change elsewhere but refuses a changed heading or its replacement", async () => {
+  const { recoveryCheck } = await import("../src/live-session");
+  const check = recoveryCheck(SOURCE, { path: PAGE, node: [0, 0], before: "A", after: "AB", live: true });
+  assert.equal(check(SOURCE.replace(">B<", ">Elsewhere<"), locateNativeElementRange), true);
+  assert.equal(check(SOURCE.replace(">A<", ">Another<"), locateNativeElementRange), false);
+  assert.equal(check(SOURCE.replace("<section>", '<section id="other">'), locateNativeElementRange), false);
+});

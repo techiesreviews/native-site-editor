@@ -565,3 +565,56 @@ test("the workspace to share is the GitHub branch shown while a site is open; sh
   change = "scope";
   assert.equal(stamp.holds(), false, "another project or branch ends it");
 });
+
+test("a guest drop cancels queued edits and the rest of an upload, even across a fast reconnect", async () => {
+  for (const cut of [0, 1, 2]) {
+    const sent: Uint8Array[] = [];
+    let lost = 0;
+    const wire = sessionWire(() => ({ send: async bytes => {
+      sent.push(bytes);
+      if (sent.length === cut) wire.reset();
+      return true;
+    } }), () => undefined, () => { lost++; });
+    wire.send({ data: "x".repeat(1_200_000) });
+    wire.send({ edit: "old" });
+    if (!cut) wire.reset();
+    await settle();
+    wire.send({ edit: "fresh" });
+    await settle();
+    assert.equal(sent.length, cut + 1);
+    assert.equal(lost, 0);
+  }
+});
+
+test("a failed guest send cancels the queued word even if the frame reached the host", async () => {
+  let sent = 0, drops = 0;
+  const wire = sessionWire(() => ({ send: async () => { sent++; return false; } }), () => undefined, () => { drops++; wire.reset(); });
+  wire.send({ edit: "one" });
+  wire.send({ edit: "two" });
+  await settle();
+  assert.deepEqual([sent, drops], [1, 1]);
+});
+
+test("a guest who lost the answer gets the same receipt on another socket without another write", async () => {
+  const room = heard();
+  const calls: string[] = [];
+  const session = await fakeSession({ ...rendering(), guestTextEdit: async change => { calls.push(change.after); return change.after === edit.after; }, refresh() {} }, () => true, { send: room.send });
+  const share = await session.started;
+  anna(session);
+  const message = { t: "edit", edit, seq: 1, session: 1, seen: 1 };
+  await session.deliver("p1", "guest", message);
+  await settle();
+  session.options.onPeers!(new Map([["p3", { access: "guest", state: { name: "Anna", guest: "a".repeat(32) } }]]));
+  await session.deliver("p3", "guest", { ...message, recover: true });
+  const second = { ...message, seq: 2, recover: true, edit: { ...edit, after: "other" } };
+  await session.deliver("p3", "guest", second);
+  await session.deliver("p3", "guest", second);
+  await session.deliver("p3", "guest", { ...second, seq: 3, seen: 999 });
+  await settle();
+  share.stop();
+  assert.deepEqual(calls, [edit.after, "other"]);
+  assert.deepEqual(room.messages.filter(m => m.t === "receipt").map(m => [m.seq, m.done]), [[1, true], [1, true], [2, false], [2, false], [3, false]]);
+  const pages = room.messages.filter(m => m.t === "render");
+  assert.equal(pages.length, 2);
+  assert.deepEqual(pages[1].results, { ["a".repeat(32)]: [[1, true]] });
+});

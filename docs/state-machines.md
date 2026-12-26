@@ -719,13 +719,13 @@ Type: implicit. Tests: tests/live-room.test.ts.
 
 **Kept in**
 
-- src/live-room.ts:165 - socket
-- src/live-room.ts:167 - closed, attempt
-- src/live-room.ts:168 - roomKey
-- src/live-room.ts:169 - request
-- src/live-room.ts:170 - waiting
-- src/live-room.ts:173 - members
-- src/live-room.ts:182 - heartbeat, sweep, retry, rerequest, ping
+- src/live-room.ts:166 - socket
+- src/live-room.ts:168 - closed, attempt
+- src/live-room.ts:169 - roomKey
+- src/live-room.ts:170 - request
+- src/live-room.ts:171 - waiting
+- src/live-room.ts:174 - members
+- src/live-room.ts:183 - heartbeat, sweep, retry, rerequest, ping
 
 **States**
 
@@ -747,15 +747,15 @@ Type: implicit. Tests: tests/live-room.test.ts.
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
-| connecting | welcome, first in or key known | ready | - | `src/live-room.ts:282` |
-| connecting | welcome, others hold the key | waiting for the key | - | `src/live-room.ts:286` |
-| waiting for the key | key handed over | ready | the same request | `src/live-room.ts:312` |
-| ready | socket closes with an ordinary code | dropped | `onDropped` is told | `src/live-room.ts:367` |
-| dropped | retry works and the room says welcome | ready | the key is known | `src/live-room.ts:371` |
-| dropped | send | dropped | answered as not sent | `src/live-room.ts:216` |
-| dropped | reconnect refused | closed | 401 asks for sign-in, 403 or 404 reports lost access | `src/live-room.ts:344`, `src/live-text.ts:377` |
-| any | room refused or ended | closed | - | `src/live-room.ts:370` |
-| any | close | closed | - | `src/live-room.ts:398` |
+| connecting | welcome, first in or key known | ready | - | `src/live-room.ts:283` |
+| connecting | welcome, others hold the key | waiting for the key | - | `src/live-room.ts:287` |
+| waiting for the key | key handed over | ready | the same request | `src/live-room.ts:313` |
+| ready | socket closes with an ordinary code | dropped | `onDropped` is told | `src/live-room.ts:368` |
+| dropped | retry works and the room says welcome | ready | the key is known | `src/live-room.ts:281` |
+| dropped | send | dropped | answered as not sent | `src/live-room.ts:217` |
+| dropped | reconnect refused | closed | 401 asks for sign-in, 403 or 404 reports lost access | `src/live-room.ts:347`, `src/live-text.ts:376` |
+| any | room refused or ended | closed | - | `src/live-room.ts:371` |
+| any | close | closed | - | `src/live-room.ts:399` |
 
 ## Room membership and key on the server
 
@@ -852,11 +852,12 @@ Type: implicit. Tests: tests/live-session.test.ts.
 
 **Kept in**
 
-- src/live-session.ts:131 - guests
-- src/live-session.ts:132 - ended
-- src/live-session.ts:133 - mirror
-- src/live-session.ts:135 - writing
-- src/live-session.ts:140 - resend
+- src/live-session.ts:132 - typed, receipts
+- src/live-session.ts:136 - guests
+- src/live-session.ts:137 - ended
+- src/live-session.ts:138 - mirror
+- src/live-session.ts:140 - writing
+- src/live-session.ts:145 - resend
 - src/share-control.ts:24 - state
 - src/share-control.ts:27 - run
 
@@ -872,7 +873,9 @@ Type: implicit. Tests: tests/live-session.test.ts.
 
 **Must always hold**
 
-- Guests' letters are written in order.
+- The sharing tab checks each numbered retry in the same queue as the original letter. A repeated number never writes twice.
+- A receipt confirms a successful write. The render number for typing also advances after a refusal so the frame can show the current page.
+- A retry needs the original page, the same element and the expected words at the moment of writing. If the check fails, the guest can copy the words.
 - After a drop every guest gets the whole page again.
 - A session ends when another site opens.
 
@@ -882,52 +885,54 @@ Type: implicit. Tests: tests/live-session.test.ts.
 | --- | --- | --- | --- | --- |
 | not sharing | Share | starting | a site is open, not starting already | `src/share-control.ts:51` |
 | starting | room ready | sharing | the site did not change | `src/share-control.ts:66` |
-| starting | no room in time | not sharing | - | `src/live-session.ts:331` |
-| sharing | socket drops | reconnecting | - | `src/live-session.ts:321` |
-| reconnecting | back | sharing | whole page sent again | `src/live-session.ts:320` |
+| starting | no room in time | not sharing | - | `src/live-session.ts:352` |
+| sharing | guest returns on a new socket | sharing | send the whole page even if the guest kept their name and id | `src/live-session.ts:328` |
+| sharing | numbered retry | sharing | answer a repeat from the saved result, check the place before writing a missing letter | `src/live-session.ts:217`, `src/live-session.ts:368` |
+| sharing | socket drops | reconnecting | - | `src/live-session.ts:344` |
+| reconnecting | back | sharing | whole page sent again | `src/live-session.ts:343` |
 | sharing | Stop, or another site | ended | - | `src/share-control.ts:30` |
 
 ## Edit together: the guest side
 
 Lets an invited person see and type on the shared page.
 
-Type: implicit. Tests: tests/live-session.test.ts and tests/guest-text-edits.test.ts.
+Type: implicit. Tests: tests/guest-recovery.test.ts, tests/live-session.test.ts and tests/native-save/native-share-live.spec.ts.
 
 **Kept in**
 
-- src/live-guest.ts:149 - room
-- src/live-guest.ts:150 - view
-- src/live-guest.ts:151 - left
-- src/live-guest.ts:233 - ready
-- src/live-guest.ts:238 - last
+- src/live-guest.ts:152 - room, view, left
+- src/live-guest.ts:262 - ready, last
+- src/guest-recovery.ts:14 - pending and refused letters, pause and render number
 
 **States**
 
 | State | Meaning |
 | --- | --- |
-| joining | trying to get in |
-| in | room is set and the page can be typed on |
-| host lost | the sharing tab dropped; the page is locked |
-| own line lost | this guest's own socket dropped; the room tries again |
-| ended | left is true |
+| joining | waiting for the room and the first page |
+| in | the guest can type |
+| reconnecting | either connection dropped or a send failed. The page takes no typing |
+| drawing | the frame has a fresh page to draw |
+| recovering | the sharing tab checks unconfirmed letters while typing stays paused |
+| ended | the guest can still copy unconfirmed words |
 
 **Must always hold**
 
-- A letter the guest sees is a letter the sharing tab got, or the guest is told.
-- The page takes no typing while it cannot be sent.
+- A socket opening cannot unlock typing. Only the frame can confirm it drew the fresh page.
+- A drop cancels queued sends, including unfinished uploads. The frame finishes a composed character and the guest keeps the words.
+- An older sharing tab gets no retries. The guest can copy words its page has not confirmed.
 
 **Moves**
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
-| joining | room ready | in | - | `src/live-guest.ts:180` |
-| joining | no answer in time | joining | the form comes back and waits for another press | `src/live-guest.ts:132` |
-| in | sharing tab drops | host lost | locked | `src/live-guest.ts:161` |
-| host lost | sharing tab back | in | - | `src/live-guest.ts:171` |
-| host lost | time runs out | ended | - | `src/live-guest.ts:175` |
-| in | own socket drops | own line lost | the room plans a retry | `src/live-room.ts:371` |
-| own line lost | reconnected | in | - | `src/live-room.ts:271` |
-| in | sharing stopped | ended | - | `src/live-guest.ts:162` |
+| joining | no answer in time | joining | the form offers Join again | `src/live-guest.ts:135` |
+| joining | first page | in | frame ready | `src/live-guest.ts:282` |
+| joining, in, drawing or recovering | socket drops or send fails | reconnecting | pause and forget old draws | `src/live-guest.ts:156`, `src/live-guest.ts:173` |
+| reconnecting | sharing tab lost | reconnecting | try again during its grace period | `src/live-guest.ts:186` |
+| reconnecting | whole page arrives | drawing | includes this guest | `src/live-guest.ts:323` |
+| drawing | frame confirms this draw | recovering | pending letters and a host that checks retries | `src/guest-recovery.ts:46` |
+| drawing or recovering | frame confirms this draw | in | the page covers every retry and the guest has each answer | `src/guest-recovery.ts:46` |
+| any | session ends or grace runs out | ended | finish typing and keep unconfirmed text in the end note | `src/live-guest.ts:165` |
 
 ## Typing on the page
 

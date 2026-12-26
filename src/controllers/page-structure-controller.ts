@@ -827,7 +827,7 @@ export function createPageStructureController(ports: PageStructurePorts) {
     return { start, end, text: to.slice(start, endTo) };
   }
 
-  function prepareNativeTextEdit({ path, node, before, after, live, group }: NativeTextEdit) {
+  function prepareNativeTextEdit({ path, node, before, after, live, group, accepts, confirmed }: NativeTextEdit) {
     if (!ports.nativePreview) return undefined;
     // The workspace when the text was committed: the same account, repository, branch and load.
     const opening = loadStamp();
@@ -841,7 +841,7 @@ export function createPageStructureController(ports: PageStructurePorts) {
     // The text change as one guarded edit of `path`'s bytes now; `select`: the element after it.
     const textPlan = (done: string, undone: string, select: boolean, from = before) => (r: Reads): PlanResult => {
       const source = r.source(path);
-      const edit = source === undefined ? undefined : nativeTextSourceEdit(source, node, from, after);
+      const edit = source === undefined || accepts && !accepts(source, ports.locateNativeElementRange) ? undefined : nativeTextSourceEdit(source, node, from, after);
       if (!edit) return { refuse: TEXT_UNPLACED };
       return { edits: new Map([[path, [edit]]]), ...select ? { select: { after: { path, node } } } : {}, done, undone };
     };
@@ -872,7 +872,8 @@ export function createPageStructureController(ports: PageStructurePorts) {
       }
       const label = ports.pagesAndFiles.pagesController.pageLabel(path);
       const outcome = await ports.edits.run(textPlan(`Text changed on ${label}.`, `Undid the text change on ${label}.`, false, unwritten()));
-      if (!outcome.ok) ports.notices.errorMessage(new Error(outcome.message));
+      if (outcome.ok) confirmed?.();
+      else ports.notices.errorMessage(new Error(outcome.message));
     };
     return async () => {
     // The click that selected the element may still be opening its file.
@@ -894,7 +895,7 @@ export function createPageStructureController(ports: PageStructurePorts) {
     // ends without having sent it as letters (a word cut short while being composed, or before Ctrl+B/I/K) selects
     // the element again after its render.
     const outcome = ports.edits.now(textPlan("Text changed", "Undid the text change", !live, unwritten()), { anchor: path, ...group ? { group } : {} });
-    if (outcome.ok) return;
+    if (outcome.ok) { confirmed?.(); return; }
     preview.refresh();
     ports.notices.errorMessage(new Error(outcome.message));
     }

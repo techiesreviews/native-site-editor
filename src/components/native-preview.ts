@@ -196,6 +196,9 @@ export interface NativeStructure {
 }
 
 export interface NativeTextEdit {
+  /** A guest retry checks the page at the write. Only a successful write confirms the letter. */
+  accepts?: (source: string, locate: (source: string, node: number[]) => import("../../shared/html-source").ElementRange | undefined) => boolean;
+  confirmed?: () => void;
   path: string;
   node: number[];
   before: string;
@@ -1469,12 +1472,13 @@ export function createNativePreview(host: HTMLElement, handlers: NativePreviewHa
      * here); `typing` names the guest's typing, whose letters stay one Undo step. Only text of the page on show
      * counts: false when it is not shown any more, or the change was not written.
      */
-    async guestTextEdit(edit: GuestTextEdit, typing: string) {
+    async guestTextEdit(edit: GuestTextEdit, typing: string, accepts?: NativeTextEdit["accepts"]) {
       if (!site || !mirrorable() || alone || edit.path !== site.routes[route] || !handlers.onTextEdit) return false;
       try {
-        await handlers.onTextEdit({ path: edit.path, node: [...edit.node], before: edit.before, after: edit.after, ...edit.live ? { live: true } : {}, group: `guest:${typing}` });
-        return true;
-      } catch { return false; }
+        let written = false;
+        await handlers.onTextEdit({ accepts, confirmed: () => { written = true; }, path: edit.path, node: [...edit.node], before: edit.before, after: edit.after, ...edit.live ? { live: true } : {}, group: `guest:${typing}` });
+        return written;
+      } catch { return false; /* The guest gets a refusal. */ }
     },
     /** Loads what guests' edit bars change beyond text (TOOLS-185), for the page `guestShown` names. */
     guestEdits() {
