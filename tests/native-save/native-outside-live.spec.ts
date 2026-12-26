@@ -178,18 +178,16 @@ test("Publish right after a reload goes out when the room never answers: the wai
         return send(input, init);
       };
     });
-    // The page's own clock stands still from here and moves only when the test moves it: the waits below run out when the
-    // test says, however slow the machine is. On the real clock a slow page could start its copy before Publish is pressed,
-    // or still wait for the room when the save's wait ran out.
+    // The page runs on a clock the test can stop: the waits below then run out when the test says, however slow the
+    // machine is. On the real clock a slow page could start its copy before Publish is pressed, or still wait for the room
+    // when the save's wait ran out.
     await lex.context.clock.install();
-    await lex.page.clock.pauseAt(await lex.page.evaluate(() => Date.now() + 500));
     await lex.page.reload();
-    // The page loads in steps of 100 ms of its time, until it is up to date and has asked the room to catch it up: so it
-    // presses Publish at most a step after its request, however long the machine took.
-    const status = lex.page.locator("#status");
-    for (let step = 0; step < 600 && !(asked > 0 && (await status.textContent())?.includes("Up to date with main")); step++) await lex.page.clock.runFor(100);
-    await expect(status).toContainText("Up to date with main", { timeout: 1 });
-    expect(asked).toBeGreaterThan(0);
+    await expect(lex.page.locator("#status")).toContainText("Up to date with main", { timeout: 30_000 });
+    await expect.poll(() => asked, { timeout: 20_000, intervals: [50] }).toBeGreaterThan(0);
+    // Its request is out, its wait for an answer (5 s) just started: the page's time stops a second on (the clock started
+    // at the test's own time), and moves only when the test moves it.
+    await lex.page.clock.pauseAt(Date.now() + 1_000);
     const before = await head(lex.page, baseURL);
     await publishButton(lex.page).click();
     const trigger = lex.page.locator(".publish-menu__trigger");
