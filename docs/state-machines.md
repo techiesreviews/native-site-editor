@@ -125,13 +125,13 @@ Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, a save
 | sending | the drafts hold uploads | sending | what sends them has loaded before anything is saved | `src/components/publish-menu.ts:313` |
 | sending | server answers 409 with conflicts | refused | GitHub was looked up again; a file of this save still has a draft | `src/refusals.ts:44` |
 | sending | server answers 401 | idle | the sign-in page says it expired | `src/components/publish-menu.ts:333` |
-| sending | another account is signed in | failed | this request writes nothing; the notice offers the way back | `src/components/publish-menu.ts:344` |
-| sending | commit made | published | reconciles also when another file is open by now | `src/components/publish-menu.ts:376` |
+| sending | another account is signed in | failed | this request writes nothing; the notice offers the way back | `src/components/publish-menu.ts:343` |
+| sending | commit made | published | reconciles also when another file is open by now | `src/components/publish-menu.ts:375` |
 | sending | the first commit of an empty repository is made, the rest fails | failed | the first file is settled, the rest stays drafts, and the notice says which | `src/first-save.ts:38` |
 | sending | server answers 409, and every refused file was discarded or kept as new meanwhile | failed | nothing was written; told without naming a file | `src/refusals.ts:48` |
 | refused | each refused file is saved, discarded, or moves on from the blob it was refused with | idle | its notice goes, unless another one stands there | `src/refusals.ts:67` |
 | sending | request fails | failed | - | `src/save-run.ts:71` |
-| any | another file is opened | the same | the next menu reads the same save | `src/components/publish-menu.ts:404` |
+| any | another file is opened | the same | the next menu reads the same save | `src/components/publish-menu.ts:403` |
 
 ## Publish on the server
 
