@@ -281,6 +281,7 @@ export class DraftStore {
   private writing: Promise<void> = Promise.resolve();
   private failures = new Map<string, string>();
   private holds = new Map<DraftChange, () => void>();
+  private copies = new Map<string, string>();
   private latestWrite = new Map<string, DraftChange>();
   private outcome(key: string, message?: string) {
     if (message) this.failures.set(key, message);
@@ -502,9 +503,10 @@ export class DraftStore {
     const tab = crypto.randomUUID();
     const records = [...this.latestWrite.values()].map(([key, value, savedAt]): [string, LeavingDraft] =>
       [leavingPrefix + key + tab, { key, value, savedAt, parents: this.parents.get(key) ?? [] }]);
+    for (const [name, record] of records) this.copies.set(name, record.key);
     return this.database!.write(records).catch(async () => {
       // If the page survives and the batch did not fit, smaller files may still fit.
-      for (const record of records) try { await this.database!.write([record]); }
+      for (const record of records) if (this.copies.has(record[0])) try { await this.database!.write([record]); }
       catch {
         this.outcome(record[1].key, SAVE_FAILED);
         this.onError?.(SAVE_FAILED);
@@ -569,6 +571,13 @@ export class DraftStore {
       }
     }
     if (failed.length && this.error) this.onError?.(this.error);
+    // A cached page can return. Only retire copies after this tab committed the latest change.
+    const retired = [...this.copies].filter(([, key]) => done.includes(key) && !this.latestWrite.has(key));
+    if (retired.length) {
+      for (const [name] of retired) this.copies.delete(name);
+      try { await this.database!.write(retired.map(([name]) => [name, null])); }
+      catch { this.notice = RECOVERY_INCOMPLETE; this.onNotice?.(); }
+    }
   }
   /** A publish reply must compare with the stored revision in the same transaction. */
   waiting(key: string) { return this.latestWrite.has(key); }
@@ -797,6 +806,7 @@ export function draftStore() {
     // often cancels it (unsaved edits), and a checked write started there would hold the store until the
     // page is gone, so pagehide's write behind it would be dropped too.
     window.addEventListener("pagehide", () => void store.flush(true));
+    window.addEventListener("pageshow", event => { if (event.persisted) void store.flush(); });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") void store.flush();
     });
