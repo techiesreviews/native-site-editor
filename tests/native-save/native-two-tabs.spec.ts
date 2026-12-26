@@ -123,3 +123,82 @@ test("closing a tab keeps the newer draft and offers the last words in the exist
   await expect(bar).toBeHidden();
   expect((await storedDraft(other, file.path))?.content).toContain("newer words");
 });
+
+test("only a closing copy owns the bytes until a newer discard settles it", async ({ page, baseURL }) => {
+  const other = await tabs(page, baseURL);
+  const key = await page.evaluate(async ({ scope, path }) => {
+    const { uploadBytes, uploadKey, gitBlobSha } = await import("/src/uploads.ts");
+    const { DraftStore, indexedDbDrafts } = await import("/src/drafts.ts");
+    const store = new DraftStore(localStorage, indexedDbDrafts());
+    await store.load(scope.account, () => import("/src/drafts-recovery.ts"));
+    const bytes = new Uint8Array([5, 6, 7]), sourceSha = await gitBlobSha(bytes);
+    const key = uploadKey(scope, sourceSha);
+    await uploadBytes().put(key, new Blob([bytes]));
+    store.save({ ...scope, path, sourceSha, version: 1, original: "", content: "", updatedAt: Date.now(),
+      baseSha: null, opaque: true, upload: { size: 3, type: "image/png" } });
+    await store.flush(true);
+    return key;
+  }, { scope, path });
+  await page.close();
+  expect(await storedDraft(other, path)).toBeUndefined();
+  expect(await sweep(other)).toContain(key);
+  await other.evaluate(async ({ scope, path }) => {
+    const store = (await import("/src/drafts.ts")).draftStore();
+    store.remove(scope, path);
+    await store.flush();
+  }, { scope, path });
+  await other.reload();
+  await expect(other.locator("#current-page")).toHaveAttribute("data-path", "index.html");
+  await expect.poll(() => sweep(other)).not.toContain(key);
+  expect(await storedDraft(other, path)).toBeUndefined();
+});
+
+test("a damaged legacy draft protects bytes without stopping cleanup", async ({ page, baseURL }) => {
+  await openEditor(page, baseURL);
+  const result = await page.evaluate(async scope => {
+    const { draftKey } = await import("/src/drafts.ts");
+    const { uploadBytes, uploadKey, sweepUploads } = await import("/src/uploads.ts");
+    const keys = ["b", "c"].map(letter => uploadKey(scope, letter.repeat(40)));
+    const broken = draftKey(scope, "broken.png"), bytes = uploadBytes();
+    for (const key of keys) await bytes.put(key, new Blob(["bytes"]));
+    localStorage.setItem(broken, "{");
+    let reads = 0;
+    const get = Object.getOwnPropertyDescriptor(Storage.prototype, "getItem")!.value as (key: string) => string | null;
+    Storage.prototype.getItem = function (key) {
+      if (key === broken) reads++;
+      return get.call(this, key);
+    };
+    try {
+      await sweepUploads(bytes, scope, []);
+      return { reads, kept: (await bytes.keys()).filter(key => keys.includes(key)).length };
+    } finally { Storage.prototype.getItem = get; localStorage.removeItem(broken); }
+  }, scope);
+  expect(result.kept).toBe(2);
+  expect(result.reads).toBeGreaterThanOrEqual(2);
+});
+
+test("review without a local draft can dismiss the closing tab's words", async ({ page, baseURL }) => {
+  await openEditor(page, baseURL);
+  await page.evaluate(async scope => {
+    const { DraftStore, indexedDbDrafts } = await import("/src/drafts.ts");
+    const store = new DraftStore(localStorage, indexedDbDrafts());
+    await store.load(scope.account, () => import("/src/drafts-recovery.ts"));
+    store.save({ ...scope, path: "index.html", version: 1, baseSha: "a".repeat(40),
+      original: "old", content: "closing", updatedAt: Date.now() });
+    await store.flush(true);
+  }, scope);
+  await page.evaluate(async scope => {
+    const { draftStore } = await import("/src/drafts.ts");
+    draftStore().remove(scope, "index.html");
+    await draftStore().flush();
+  }, scope);
+  await page.reload();
+  const bar = page.locator("#content .code-editor__conflict");
+  await bar.getByRole("button", { name: "Review other draft" }).click();
+  await bar.getByRole("button", { name: "Dismiss other tab's draft" }).click();
+  await expect(bar).toBeHidden();
+  await page.reload();
+  await expect(page.locator("#current-page")).toHaveAttribute("data-path", "index.html");
+  await expect(bar).toBeHidden();
+  expect(await storedDraft(page, "index.html")).toBeUndefined();
+});
