@@ -70,6 +70,7 @@ export function createPublishMenu(options: {
   /** The branch's head as the tab last saw it, sent so a lagging GitHub read is not taken for it. */
   head?: () => string | undefined;
   /** GitHub refused some files as changed or deleted since their drafts began; resolves once that is looked into. */
+  // It never rejects (checkHead, src/controllers/save-publish-controller.ts): a failed lookup is tried again later.
   onRefused?: () => Promise<unknown>;
   /** A save starts; the returned function runs once it ended, after `onPublished` when it went through (ticket am-32). */
   saving?: () => () => void;
@@ -126,6 +127,7 @@ export function createPublishMenu(options: {
   // The deploy of this repository's last save, if one is shown, and whether the message says it.
   let deploy: DeployStatus | undefined;
   let showingDeploy = false;
+  let said = ""; // What GitHub refused in this menu's last save.
   const selected = (change: FileChange) =>
     !gone(change) && !unticked.has(change.path) && !(change.from !== undefined && unticked.has(change.from));
   function refresh(resetMessage = true) {
@@ -159,7 +161,8 @@ export function createPublishMenu(options: {
     // Nothing left to save again: the failure has been shown, and goes.
     if (resetMessage && !records.length) save.failed = undefined;
     // A refusal is said until every file it named is settled, another failure until the next save.
-    const waiting = refusedNotice(options.scope), notice = waiting || save.failed;
+    // `said`: its files settled while the save looked GitHub up, so nothing waits, but the save was refused.
+    const waiting = refusedNotice(options.scope), notice = waiting || save.failed || (message.textContent === pendingText && said);
     if (notice) message.textContent = notice;
     else if (resetMessage || refusing || showingDeploy || message.textContent === pendingText) showDeploy();
     refusing = Boolean(waiting);
@@ -312,6 +315,7 @@ export function createPublishMenu(options: {
     // The files and renames chosen now are what goes out, with their newest content; nothing that comes later is added.
     const picked = listChanges(drafts()).filter(selected);
     if (!picked.length) { refresh(false); message.textContent = "Nothing selected to publish."; return; }
+    said = "";
     await runSave(save, picked, {
       // A page just opened again catches up with its live room first (at most about 5 s; Lex's choice A, ticket am-59), so
       // the room's copy notes the save; the button says so meanwhile. The drafts are read after: catching up can change them.
@@ -358,8 +362,8 @@ export function createPublishMenu(options: {
         }
         // A refused file can settle by itself (the newer commit folds in): only what still waits after that is told away.
         // The save goes on until then, so no other one starts in between, in this tab or another.
-        const said = refusedNotice(options.scope);
-        await options.onRefused?.().catch(() => {}); // Safe to drop: a lookup that fails changes nothing, and the refusal is told next.
+        said = refusedNotice(options.scope);
+        await options.onRefused?.();
         const left = refusedNotice(options.scope);
         if (left) tellAway(new Error(left), refusedIn(options.scope));
         if (said) return undefined;
