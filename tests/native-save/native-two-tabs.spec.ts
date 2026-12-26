@@ -1,0 +1,52 @@
+import { expect, test, type Page } from "@playwright/test";
+import { openEditor } from "../support/scenarios";
+
+const scope = { account: "native-demo-user", repoId: 501, repo: "native-demo-user/native-demo", branch: "main" };
+const path = "images/tabs.png";
+
+async function tabs(page: Page, baseURL?: string) {
+  const other = await page.context().newPage();
+  await openEditor(page, baseURL);
+  await openEditor(other, baseURL);
+  return other;
+}
+
+async function sweep(page: Page) {
+  return page.evaluate(async scope => {
+    const { uploadBytes, sweepUploads } = await import("/src/uploads.ts");
+    await sweepUploads(uploadBytes(), scope, []);
+    return uploadBytes().keys();
+  }, scope);
+}
+
+test("another tab's sweep respects staging, Undo, stored drafts and closing the holder", async ({ page, baseURL }) => {
+  const other = await tabs(page, baseURL);
+  const key = await page.evaluate(async ({ scope, path }) => {
+    const { uploadBytes, uploadKey, holdUploadKey, gitBlobSha } = await import("/src/uploads.ts");
+    const { draftStore } = await import("/src/drafts.ts");
+    const bytes = new Uint8Array([1, 2, 3]), sourceSha = await gitBlobSha(bytes);
+    const key = uploadKey(scope, sourceSha);
+    const release = holdUploadKey(key);
+    await uploadBytes().put(key, new Blob([bytes]));
+    Object.assign(window, { finishUpload: async () => {
+      draftStore().save({ ...scope, path, sourceSha, version: 1, original: "", content: "", updatedAt: Date.now(),
+        baseSha: null, opaque: true, upload: { size: 3, type: "image/png" } });
+      await draftStore().flush();
+      release();
+    } });
+    return key;
+  }, { scope, path });
+  expect(await sweep(other)).toContain(key);
+  await page.evaluate(() => (window as Window & { finishUpload(): Promise<void> }).finishUpload());
+  expect(await sweep(other)).toContain(key);
+  await page.evaluate(async ({ scope, path }) => {
+    const { holdUploadDrafts } = await import("/src/uploads.ts");
+    const store = (await import("/src/drafts.ts")).draftStore();
+    Object.assign(window, { releaseHistory: holdUploadDrafts(scope, store.list(scope)) });
+    store.remove(scope, path);
+    await store.flush();
+  }, { scope, path });
+  expect(await sweep(other)).toContain(key);
+  await page.close();
+  await expect.poll(() => sweep(other)).not.toContain(key);
+});
