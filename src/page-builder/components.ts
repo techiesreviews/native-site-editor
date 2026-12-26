@@ -634,7 +634,12 @@ export function createComponentTools(deps: ComponentDeps) {
       return [];
     }
     const instance = isComponent(selection.tag) ? instanceAt(selection.path, selection.node) : undefined;
-    const band = reader.isToneBand(elementChain(source, selection.node)?.map((element) => element.localName) ?? [], Object.values(current.routes).includes(selection.path), (tag) => templateOf(tag)?.source);
+    // A template not read yet counts as no band; reading it through the Variant files loads it and redraws the bar.
+    const templateSource = (tag: string) => {
+      const file = current.components[tag];
+      return file === undefined ? undefined : deps.variantFiles.read(file) ?? "";
+    };
+    const band = reader.isToneBand(elementChain(source, selection.node)?.map((element) => element.localName) ?? [], Object.values(current.routes).includes(selection.path), templateSource);
     if ((!button && !instance && !band) || !openingSourceSafe(source, range.tag)) return [];
     const at = { path: selection.path, node: selection.node, source, range, tag: selection.tag };
     // An instance inside a template takes the site styles of the page the preview shows.
