@@ -1453,8 +1453,8 @@ test("a failed older write of a file does not hold back the newer one still wait
 test("leaving the page flushes without the newest check; hiding it flushes with it; asking to leave flushes nothing", (t) => {
   const listeners = new Map<string, EventListenerOrEventListenerObject>();
   const listen = (name: string, listener: EventListenerOrEventListenerObject | null) => { if (listener) listeners.set(name, listener); };
-  const fire = (name: string) => {
-    const listener = listeners.get(name)!, event = new Event(name);
+  const fire = (name: string, persisted = false) => {
+    const listener = listeners.get(name)!, event = Object.assign(new Event(name), { persisted });
     if (typeof listener === "function") listener(event); else listener.handleEvent(event);
   };
   // Only the parts of the page that draftStore() uses: no IndexedDB or BroadcastChannel, so it keeps drafts in memory.
@@ -1473,7 +1473,9 @@ test("leaving the page flushes without the newest check; hiding it flushes with 
   fire("visibilitychange");
   visibility = "hidden";
   fire("visibilitychange");
-  assert.deepEqual(calls, [[true], []]);
+  fire("pageshow");
+  fire("pageshow", true);
+  assert.deepEqual(calls, [[true], [], []]);
   // A checked write started on beforeunload would hold the store, and pagehide's write behind it would be lost.
   assert.equal(listeners.has("beforeunload"), false);
 });
@@ -1555,4 +1557,40 @@ test("a draft checked before pagehide and its identical recovery copy settle onc
   assert.equal(next.get(draft, draft.path)?.content, draft.content);
   assert.equal(next.alternatives.size, 0);
   assert.equal(db.map.size, 2);
+});
+
+test("a surviving page retires its recovery copy only once its later words commit", async () => {
+  const db = memoryDrafts();
+  let full = true;
+  const store = new DraftStore(storage(), { ...db, async update(keys, decide) {
+    if (full) throw new Error("Quota exceeded");
+    return db.update(keys, decide);
+  } });
+  await store.load("lex", loadRecovery);
+  store.save(draft);
+  await store.flush(true);
+  store.save({ ...draft, content: "later" });
+  await store.flush();
+  assert.equal(db.map.size, 1);
+  assert.equal(draftKeys(db).length, 0);
+  full = false;
+  await store.flush();
+  assert.equal(db.map.size, 2);
+  const next = new DraftStore(storage(), db);
+  await next.load("lex", loadRecovery);
+  assert.equal(next.get(draft, draft.path)?.content, "later");
+  assert.equal(next.alternatives.size, 0);
+});
+
+test("a stale write on returning leaves the recovery copy for review", async () => {
+  const db = memoryDrafts(), store = new DraftStore(storage(), db);
+  await store.load("lex", loadRecovery);
+  store.save(draft);
+  await store.flush(true);
+  const key = draftKey(draft, draft.path);
+  await db.write([[key, { ...draft, content: "different" }], [discardRecordKey(key), { savedAt: Date.now() + 1000 }]]);
+  await store.flush();
+  const next = new DraftStore(storage(), db);
+  await next.load("lex", loadRecovery);
+  assert.equal(next.alternatives.get(key)?.[0].content, draft.content);
 });
