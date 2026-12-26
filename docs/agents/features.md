@@ -1132,8 +1132,8 @@ its number unused.
 - Steps: none yet (needs two browsers signed in at once)
 
 ### F-publish-08 A save that did not go through is always told
-- Try: Publish, open another file while it runs, and let GitHub refuse the save. Do the same and switch to another branch.
-- Good: The notice bar says why, with one button that opens a file of that save, or Show changes, which opens the Publish menu, when those files are gone and other changes are left. On another branch or site, the project menu counts it as Save failed there; a click goes there and opens the Publish menu, which says why. The reason stays in the Publish menu until the next save, and the drafts are kept.
+- Try: Publish, open another file while it runs, and let GitHub refuse the save. Do the same and switch to another branch, and once with a change on GitHub to another line of the file.
+- Good: The notice bar says why, also when the editor has taken GitHub's version in by itself, with one button that opens a file of that save, or Show changes, which opens the Publish menu, when those files are gone and other changes are left. On another branch or site, the project menu counts it as Save failed there; a click goes there and opens the Publish menu, which says why. The reason stays in the Publish menu until the next save, and the drafts are kept.
 - Files: `src/save-run.ts`, `src/components/publish-menu.ts`, `src/pages-and-files-host.ts`, `src/finished-elsewhere.ts`, `src/github-reads.ts`, `src/screens/notices.css`
 - Phone: yes
 - Spec: `tests/native-save/native-publish-run.spec.ts`
