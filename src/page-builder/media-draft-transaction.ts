@@ -195,6 +195,9 @@ export function mediaDraftTransaction(host: MediaDraftHost): MediaBatchTransacti
         && state.sources.isCurrent() && modelsCurrent(state) && host.historyCurrent();
       if (!current()) throw new Error("The files changed before image changes could be applied.");
       state.planned = plan(batch, state);
+      // Another tab can already see the changed records before this tab registers Undo.
+      const keep = holdUploadDrafts(scope, state.before.values()), unfence = state.releaseFence;
+      state.releaseFence = () => { keep(); unfence?.(); };
       const fresh = await agent.commit(new Map([...state.reads, ...state.before]), state.planned, current);
       state.committed = true;
       if (!fresh || !current()) {
