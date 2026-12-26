@@ -1,7 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { DraftStore, discardChange, draftKey, draftStore, indexedDbDrafts, memoryDrafts, type DraftDatabase, type SavedDraft } from "../src/drafts.ts";
+import { DraftStore, changeRecord, leavingPrefix, discardChange, draftKey, draftStore, indexedDbDrafts, memoryDrafts, type DraftDatabase, type SavedDraft } from "../src/drafts.ts";
 import { moveFile } from "../src/file-changes.ts";
 import { githubScope, holdsDraftScope } from "../src/workspace-session.ts";
 import { forEachAwait } from "./support/await-race.ts";
@@ -1593,4 +1593,77 @@ test("a stale write on returning leaves the recovery copy for review", async () 
   const next = new DraftStore(storage(), db);
   await next.load("lex", loadRecovery);
   assert.equal(next.alternatives.get(key)?.[0].content, draft.content);
+});
+
+const reviewKey = draftKey(draft, draft.path);
+async function recovered(copy: SavedDraft | null, current: SavedDraft | null, at: number) {
+  const db = memoryDrafts(), store = new DraftStore(storage(), db);
+  await store.load("lex", loadRecovery);
+  if (copy) store.save(copy);
+  else store.remove(draft, draft.path);
+  await store.flush(true);
+  await db.write([[reviewKey, current], changeRecord(reviewKey, current, at)]);
+  const next = new DraftStore(storage(), db);
+  await next.load("lex", loadRecovery);
+  assert.equal(next.otherDraftNotice?.(draft, "elsewhere"), undefined);
+  assert.equal(next.alternatives.size, 0);
+  assert.equal([...db.map.keys()].some(key => key.startsWith(leavingPrefix)), false);
+  return next.get(draft, draft.path);
+}
+
+const picture: SavedDraft = { ...draft, opaque: true, upload: { size: 2, type: "image/png" }, sourceSha: "b".repeat(40) };
+const later = Number.MAX_SAFE_INTEGER;
+test("a closing picture or opaque copy settles by time without a text review", async () => {
+  const changed = { ...picture, sourceSha: "c".repeat(40) };
+  assert.deepEqual(await recovered(picture, changed, later), changed);
+  assert.deepEqual(await recovered(picture, changed, 1), picture);
+  assert.equal(await recovered({ ...picture, upload: undefined }, null, later), undefined);
+});
+test("a discarded new file has no review, and a later new file returns", async () => {
+  const added = { ...draft, baseSha: null };
+  assert.equal(await recovered(added, null, later), undefined);
+  assert.deepEqual(await recovered(added, null, 1), added);
+});
+test("a closing deletion never replaces different text, even when the deletion is newer", async () => {
+  const deleted = { ...draft, deleted: true as const }, other = { ...draft, content: "other" };
+  for (const at of [1, later]) {
+    assert.deepEqual(await recovered(deleted, other, at), other);
+    assert.deepEqual(await recovered(null, other, at), other);
+  }
+  assert.deepEqual(await recovered(other, deleted, later), deleted);
+  assert.deepEqual(await recovered(other, deleted, 1), other);
+});
+test("equal words keep the newest base without a text review", async () => {
+  for (const changed of [{ ...draft, original: "published" }, { ...draft, baseSha: "f".repeat(40) }]) {
+    assert.deepEqual(await recovered(changed, draft, 1), changed);
+    assert.deepEqual(await recovered(changed, draft, later), draft);
+  }
+});
+
+test("settling a review at any await leaves a concurrent closing copy alone", async () => {
+  await forEachAwait(race => {
+    const db = memoryDrafts(), next = new DraftStore(storage(), db);
+    const other = new DraftStore(storage(), db);
+    const done = (async () => {
+      const first = new DraftStore(storage(), db);
+      await first.load("lex", loadRecovery);
+      await other.load("lex", loadRecovery);
+      first.save(draft);
+      await first.flush(true);
+      await db.write([[reviewKey, { ...draft, content: "stored" }]]);
+      await next.load("lex", loadRecovery);
+      next.flush = race.port("flush", next.flush.bind(next));
+      db.write = race.port("remove copy", db.write.bind(db));
+      await next.alternatives.get(reviewKey)![0].settle();
+    })();
+    return { done, db, other };
+  }, async ({ other }) => {
+    other.save({ ...draft, content: "concurrent" });
+    await other.flush(true);
+  }, async ({ db }) => {
+    const next = new DraftStore(storage(), db);
+    await next.load("lex", loadRecovery);
+    assert.equal(next.get(draft, draft.path)?.content, "stored");
+    assert.deepEqual(next.alternatives.get(reviewKey)?.map(item => item.content), ["concurrent"]);
+  });
 });
