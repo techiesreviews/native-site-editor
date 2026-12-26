@@ -1667,3 +1667,28 @@ test("settling a review at any await leaves a concurrent closing copy alone", as
     assert.deepEqual(next.alternatives.get(reviewKey)?.map(item => item.content), ["concurrent"]);
   });
 });
+
+test("a review waits for its own file to save, even while another file keeps failing", async () => {
+  const db = memoryDrafts(), first = new DraftStore(storage(), db);
+  await first.load("lex", loadRecovery);
+  first.save(draft);
+  await first.flush(true);
+  await db.write([[reviewKey, { ...draft, content: "stored" }]]);
+  const next = new DraftStore(storage(), db);
+  await next.load("lex", loadRecovery);
+  const review = next.alternatives.get(reviewKey)![0], update = db.update.bind(db);
+  let blocked = true;
+  db.update = async (keys, decide) => {
+    if (blocked || keys.includes(draftKey(aboutDraft, aboutDraft.path))) throw new Error("storage full");
+    await update(keys, decide);
+  };
+  next.save(aboutDraft);
+  next.save({ ...draft, content: "chosen" });
+  await review.settle();
+  assert.equal(next.alternatives.size, 1);
+  blocked = false;
+  await review.settle();
+  assert.ok(next.error);
+  assert.equal(db.map.get(reviewKey)?.content, "chosen");
+  assert.equal(next.alternatives.size, 0);
+});
