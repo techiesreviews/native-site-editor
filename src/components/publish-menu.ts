@@ -337,8 +337,7 @@ export function createPublishMenu(options: {
         // A refused file can settle by itself (the newer commit folds in). The save goes on until that is looked into, so no
         // other one starts in between, in this tab or another.
         await options.onRefused?.();
-        // Without the list, the answer's own words are said.
-        refusals = await loadRefusals().catch(() => undefined);
+        refusals = await loadRefusals().catch(() => undefined); // Safe to drop: without the list, the server's own words are said below.
         refusal = refusals?.refuse(options.scope, submitted, data);
       }
       if (!response.ok) throw refusal ?? accountChanged(data, options.scope.account) ?? new Error(data.error ?? "Publishing failed. Your drafts are kept.");
