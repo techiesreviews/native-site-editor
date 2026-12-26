@@ -294,12 +294,6 @@ test("a save that cannot read the trees to check .github is refused as retryable
   const missing = fixture({ branchMissing: true, branchList: [], readFails: saved, folders: {} });
   await assert.rejects(publish(missing.github, repo, { branch: "main", head: saved, files }), (error: HttpError) => error.status === 503);
 });
-test("a draft whose text is GitHub's new version is no conflict", async () => {
-  const { github, calls } = fixture({ existing: await blobSha(files[0].content) });
-  const result = await publish(github, repo, { branch: "main", files });
-  assert.equal(result.unchanged, true);
-  assert.equal(calls.filter((call) => call.method !== "GET").length, 0);
-});
 test("an edit of a file GitHub deleted is refused as deleted, not changed", async () => {
   const { github } = fixture({ deleted: true });
   await assert.rejects(

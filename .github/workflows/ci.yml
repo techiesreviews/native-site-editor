@@ -1,6 +1,8 @@
-# The required pull-request check "CI / checks": the same checks as
-# deploy-preview.yml (types, units, lint, byte budget, @smoke browser tests),
-# on every pull request and merge group into dev or main. A newer push to the
+# The required pull-request check "CI / checks": the checks deploy-preview.yml
+# runs one after another (types, units, lint, byte budget, @smoke browser tests),
+# on every pull request and merge group into dev or main. The checks run side
+# by side (static checks, units in 2 shards, smoke in 2 shards), and the job
+# "checks" passes only when every one of them passed. A newer push to the
 # same pull request cancels its older run; merge-group runs never cancel.
 # Never deploys. Branch settings that require it: docs/agents/github-settings.md.
 name: CI
@@ -19,9 +21,29 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  checks:
-    name: checks
+  # Types, specs, colours, lint and the cold-start byte budget (355 KB, tests/perf/byte-budget.ts).
+  static:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # The byte budget measures a cold start in a headless browser.
+      - run: npx playwright install chromium-headless-shell
+      - run: npm run check
+      - run: npm run lint
+      - name: Byte budget
+        run: npm run test:budget
+
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -31,22 +53,51 @@ jobs:
       - run: npm ci
       # One unit test (owner setup) drives a headless browser.
       - run: npx playwright install chromium-headless-shell
-      - run: npm run check
-      - run: npm test
-      - run: npm run lint
-      # Enforces the cold-start byte budget in tests/perf/byte-budget.ts (355 KB).
-      - name: Byte budget
-        run: npm run test:budget
-      # The @smoke browser slice (about 30 tests) over the fake GitHub server.
-      - name: Smoke browser tests
-        run: npm run test:browser:smoke -- --reporter=list,html
+      - name: Unit tests, shard ${{ matrix.shard }} of 2
+        run: npm test
+        env:
+          TEST_SHARD: ${{ matrix.shard }}/2
+
+  # The @smoke browser slice over the fake GitHub server.
+  smoke:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install chromium-headless-shell
+      - name: Smoke browser tests, shard ${{ matrix.shard }} of 2
+        run: npm run test:browser:smoke -- --shard=${{ matrix.shard }}/2 --reporter=list,html
       - name: Upload the smoke report
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: smoke-report
+          name: smoke-report-${{ matrix.shard }}
           path: |
             playwright-report/
             .scratch/*/results/
           include-hidden-files: true
           retention-days: 14
+
+  # The one check branch protection requires (docs/agents/github-settings.md).
+  # It runs even when a job above failed or was skipped, because GitHub counts
+  # a skipped required check as passed.
+  checks:
+    name: checks
+    needs: [static, unit, smoke]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every check passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "static, unit, smoke: $RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done

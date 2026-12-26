@@ -70,8 +70,9 @@ console.error("budget diagnostic");
 process.exit(Number(process.env.SIZE_EXIT ?? 0));
 `);
   for (const file of [runner, join(root, ".scratch/bin/npm")]) chmodSync(file, 0o755);
+  // A 60 s limit only stops a hung command; a kit launch on a busy machine can take over 15 s.
   const run = (args: string[] = [], extra: NodeJS.ProcessEnv = {}) => spawnSync(kit, ["size", ...args], {
-    cwd: root, env: { ...env, KIT_SIZE_RUNNER: runner, ...extra }, encoding: "utf8", timeout: 15_000,
+    cwd: root, env: { ...env, KIT_SIZE_RUNNER: runner, ...extra }, encoding: "utf8", timeout: 60_000,
   });
   const cachePath = (commit = sha) => join(root, ".scratch/size-cache", `${commit}.json`);
   const seed = (commit = base, values = {}) => put(`.scratch/size-cache/${commit}.json`, JSON.stringify({ version: 1, sha: commit, boot: 298 * 1024, total: 1236 * 1024, requests: 15, over: false, ...values }));

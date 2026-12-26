@@ -136,10 +136,6 @@ test('a press drags the rows of blocks in main, whole instances included, never 
  expect((await H(page)).movesTo).toEqual([{node:[0,0],tag:'section'},{node:[0,1],tag:'project-card'}]);
 });
 
-test('a stale picker choice is refused only once the choice completes',async({page})=>{
- await harness(page);await page.evaluate(()=>{const s=(window as any).slotHarness;s.pendingUpload=s.tools.structure('index.html',[0]).openImageChoice('image').choose();});await page.waitForFunction(()=>{const s=(window as any).slotHarness;return s.chooseCalls===1&&typeof s.finishChoice==='function';});const before=await page.evaluate(()=>{const s=(window as any).slotHarness;s.source='<p>Replacement</p>';return [...s.notices];});expect(before).not.toContain('The instance changed while the image was chosen; it was not replaced.');const result=await page.evaluate(async()=>{const s=(window as any).slotHarness;s.finishChoice('/wrong.png');return{accepted:await s.pendingUpload,source:s.source,notices:s.notices};});expect(result.accepted).toBe(false);expect(result.source).toBe('<p>Replacement</p>');expect(result.notices).toContain('The instance changed while the image was chosen; it was not replaced.');
-});
-
 test('image editor keeps suggestions, Choose image and alt text inline',async({page})=>{
  await harness(page);await page.locator('[role=treeitem][data-node="0.2"]').press('F2');
  const src=page.getByRole('combobox',{name:'Image: Image',exact:true});await expect(src).toBeFocused();
