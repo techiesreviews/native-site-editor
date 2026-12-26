@@ -601,7 +601,7 @@ test("a guest who lost the answer gets the same receipt on another socket withou
   const session = await fakeSession({ ...rendering(), guestTextEdit: async change => { calls.push(change.after); return change.after === edit.after; }, refresh() {} }, () => true, { send: room.send });
   const share = await session.started;
   anna(session);
-  const message = { t: "edit", edit, seq: 1, session: 1, seen: 1 };
+  const message = { t: "edit", edit, seq: 1, session: 1, seen: 1 } satisfies GuestMessage;
   await session.deliver("p1", "guest", message);
   await settle();
   session.options.onPeers!(new Map([["p3", { access: "guest", state: { name: "Anna", guest: "a".repeat(32) } }]]));
@@ -617,4 +617,20 @@ test("a guest who lost the answer gets the same receipt on another socket withou
   const pages = room.messages.filter(m => m.t === "render");
   assert.equal(pages.length, 2);
   assert.deepEqual(pages[1].results, { ["a".repeat(32)]: [[1, true]] });
+});
+
+test("the sharing tab answers every numbered refusal and advances the page past it", async () => {
+  const room = heard();
+  const shown = rendering();
+  const session = await fakeSession({ ...shown, guestTextEdit: async () => assert.fail("invalid retry"), refresh: shown.render }, () => true, { send: room.send });
+  const share = await session.started;
+  anna(session);
+  const changes = [{ ...edit, after: "x".repeat(100_001) }, { ...edit, node: [-1] }, { ...edit, path: "other.html" }];
+  for (const [i, change] of changes.entries()) {
+    await session.deliver("p1", "guest", { t: "edit", edit: change, seq: i + 1, session: 1, seen: 1, recover: true } satisfies GuestMessage);
+  }
+  await settle();
+  share.stop();
+  assert.deepEqual(room.messages.filter(m => m.t === "receipt").map(m => [m.seq, m.done]), [[1, false], [2, false], [3, false]]);
+  assert.deepEqual(room.messages.at(-1)?.typed, { ["a".repeat(32)]: 3 });
 });

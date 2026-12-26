@@ -1,3 +1,4 @@
+import type { ElementRange } from "../../shared/html-source";
 import { runtimeDoc } from "./preview-frame-doc";
 import { validImageSize, validImageStyle } from "./preview-protocol";
 import { imageResult } from "../page-builder/image-sizes";
@@ -197,7 +198,7 @@ export interface NativeStructure {
 
 export interface NativeTextEdit {
   /** A guest retry checks the page at the write. Only a successful write confirms the letter. */
-  accepts?: (source: string, locate: (source: string, node: number[]) => import("../../shared/html-source").ElementRange | undefined) => boolean;
+  accepts?: (source: string, locate: (source: string, node: number[]) => ElementRange | undefined) => boolean;
   confirmed?: () => void;
   path: string;
   node: number[];

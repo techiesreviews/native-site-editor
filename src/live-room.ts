@@ -24,7 +24,7 @@ export interface LiveRoomSocket {
   addEventListener(type: "close", listener: (event: { code?: number }) => void): void;
 }
 /** What `connect` throws when the room refuses this participant for good, so it stops instead of retrying: an agent
- * while no tab has the room open (409), or a tab signed out (401) or without access to the repository (403). */
+ * while no tab has the room open (409), or a tab signed out (401) or without access to the repository (403 or 404). */
 export class LiveRoomClosed extends Error {
   /** `status`: the refusal's HTTP status, when the room answered one (410: a synced session that ended). */
   constructor(message = "No tab has this room open.", readonly status?: number) { super(message); }

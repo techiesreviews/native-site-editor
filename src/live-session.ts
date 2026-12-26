@@ -216,15 +216,16 @@ export async function startSharing(ports: SharePorts) {
     : undefined;
   const written = (message: Extract<GuestMessage, { t: "edit" }>, sender: Sender) => {
     const from = guestOf(sender);
-    if (!from || !message.edit || typeof message.seq !== "number" || typeof message.session !== "number") return;
-    const edit = message.edit;
-    if (typeof edit.path !== "string" || !Array.isArray(edit.node) || !edit.node.every((step) => Number.isInteger(step) && step >= 0) ||
-      typeof edit.before !== "string" || typeof edit.after !== "string" || edit.after.length > 100_000) return;
+    if (!from || !Number.isSafeInteger(message.seq) || message.seq <= 0) return;
+    const { edit, seq } = message;
+    const numbered = message.seen !== undefined || message.recover === true;
+    const valid = edit && typeof message.session === "number" && typeof edit.path === "string" &&
+      Array.isArray(edit.node) && edit.node.every(step => Number.isInteger(step) && step >= 0) &&
+      typeof edit.before === "string" && typeof edit.after === "string" && edit.after.length <= 100_000;
+    if (!numbered && !valid) return;
     writing = writing.then(async () => {
       if (ended || !ports.holds()) return;
       const preview = ports.preview();
-      const seq = message.seq;
-      const numbered = Number.isSafeInteger(message.seen) && Number.isSafeInteger(seq) && seq > 0;
       const results = receipts.get(from.id) ?? new Map<number, boolean>();
       const answer = (done: boolean) => {
         if (numbered) wire.send({ t: "receipt", to: from.id, seq, done } satisfies HostMessage);
@@ -232,7 +233,7 @@ export async function startSharing(ports: SharePorts) {
       };
       if (numbered && seq <= (typed[from.id] ?? 0)) { answer(results.get(seq) === true); return; }
       const page = message.recover && numbered && message.seen !== undefined ? shown.get(message.seen) : undefined;
-      const done = Boolean((!message.recover || page?.path === edit.path) && await preview?.guestTextEdit(
+      const done = Boolean(valid && (!message.recover || page?.path === edit.path) && await preview?.guestTextEdit(
         { path: edit.path, node: edit.node, before: edit.before, after: edit.after, live: edit.live === true },
         `${from.id}:${message.session}`, page ? recoveryCheck(page.source, edit) : undefined));
       if (ended || !ports.holds()) return;
@@ -361,7 +362,6 @@ export async function startSharing(ports: SharePorts) {
 }
 
 export type SyncedSession = Awaited<ReturnType<typeof startSharing>>;
-
 
 /** After a disconnect, only the same place with the exact preceding words can take a missing letter.
  * Earlier letters may have changed the inside of the element since the render the guest saw. */
