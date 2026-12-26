@@ -309,8 +309,8 @@ its number unused.
 
 ### F-pages-11 Upload files into a folder
 - Try: Choose Upload files… on a folder, or drop files onto it.
-- Good: Each file shows its progress in place and can be cancelled; a big PDF gets a Large download note.
-- Files: `src/page-builder/media-files-adding.ts`, `src/page-builder/media-files-adding-runs.ts`, `src/uploads.ts`
+- Good: Each file shows its progress in place and can be cancelled; a big PDF gets a Large download note. Undo can restore a picture even after another tab cleans up files.
+- Files: `src/page-builder/media-files-adding.ts`, `src/page-builder/media-files-adding-runs.ts`, `src/uploads.ts`, `src/upload-lock.ts`, `src/upload-sweep.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-upload.spec.ts`
 - Steps: `scripts/agents/shots/features/F-pages-11.json`
@@ -1059,8 +1059,8 @@ its number unused.
 
 ### F-history-05 Drafts survive a reload
 - Try: Edit, reload the tab. Reload with a damaged old browser draft beside healthy drafts.
-- Good: Every healthy unsaved change is still there, even past 5 MB. A damaged old draft never hides the others. One the editor can repair comes back as a normal draft, and one whose text is already saved (in a newer draft of the file, or on GitHub) goes, both without a word. Only a damaged copy that may still hold unsaved work makes the code pane say some drafts could not be recovered, and that copy stays kept.
-- Files: `src/drafts.ts`, `src/drafts-recovery.ts`, `src/main.ts`, `src/draft-store.ts`, `src/browser-storage.ts`, `src/components/source-editor.ts`
+- Good: Every healthy unsaved change is still there, even past 5 MB. A damaged old draft never hides the others. One the editor can repair comes back as a normal draft, and one whose text is already saved (in a newer draft of the file, or on GitHub) goes, both without a word. Only a damaged copy that may still hold unsaved work makes the code pane say some drafts could not be recovered, and that copy stays kept. If a closing tab left different words, the newer draft stays. Review other draft shows both versions side by side. Keep my draft over this version clears the reviewed copy. A storage warning stays until each failed file is saved or discarded.
+- Files: `src/drafts.ts`, `src/drafts-recovery.ts`, `src/leaving-drafts.ts`, `src/main.ts`, `src/draft-store.ts`, `src/browser-storage.ts`, `src/components/source-editor.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-draft-storage.spec.ts`
 - Steps: none yet (needs a reload)
@@ -1077,8 +1077,8 @@ its number unused.
 
 ### F-publish-01 Publish menu
 - Try: Open Publish in the top bar.
-- Good: The changes to publish by count, a side-by-side comparison of each, and Publish as one commit (L10). While a save is on its way, the button of every open file says so and is locked, with the file choices and Discard, and they open again when it finishes. The commit holds only the files ticked at the click, with their newest text; a file added later stays a draft. In a second tab on the same branch, Publish says that another tab is publishing and saves nothing; press it again when that tab is done or closed.
-- Files: `src/components/publish-menu.ts`, `src/components/publish-menu.css`, `src/components/publish-diff.ts`, `src/save-run.ts`, `src/first-save.ts`, `src/send-uploads.ts`, `src/controllers/save-publish-controller.ts`
+- Good: The changes to publish by count, a side-by-side comparison of each, and Publish as one commit (L10). While a save is on its way, the button of every open file says so and is locked, with the file choices and Discard, and they open again when it finishes. The commit holds only the files ticked at the click, with their newest text; a file added later stays a draft. In a second tab on the same branch, Publish says that another tab is publishing and saves nothing; press it again when that tab is done or closed. A picture replaced, deleted, moved or renamed while Publish waits stays changed after the reply.
+- Files: `src/components/publish-menu.ts`, `src/components/publish-menu.css`, `src/components/publish-diff.ts`, `src/save-run.ts`, `src/publish-request.ts`, `src/published-drafts.ts`, `src/first-save.ts`, `src/send-uploads.ts`, `src/controllers/save-publish-controller.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-save.spec.ts`
 - Steps: `scripts/agents/shots/features/F-publish-01.json`
