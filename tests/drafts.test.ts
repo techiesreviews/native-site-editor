@@ -1366,8 +1366,16 @@ async function leavingStore(t: TestContext) {
   const checked = { count: 0 };
   const store = new DraftStore(storage(), { ...db, update: (keys, decide) => { checked.count++; return db.update(keys, decide); } });
   await store.load("lex", loadRecovery);
-  // The fake runs each request on its own setImmediate turn: 20 ms is many times what a few transactions take.
-  const settle = () => new Promise((done) => setTimeout(done, 20));
+  // The fake runs each request on its own setImmediate turn: settled once it has been idle for two turns in a row
+  // (a transaction a failure starts is queued within the turn that failed). Counted in turns, not milliseconds, so a
+  // busy machine does not cut it short.
+  const settle = async () => {
+    for (let turn = 0, quiet = 0; quiet < 2; turn++) {
+      assert.ok(turn < 10_000, "the fake database never settled");
+      await new Promise((done) => setImmediate(done));
+      quiet = fake.idle() ? quiet + 1 : 0;
+    }
+  };
   /** The page leaves: the store flushes as on pagehide, and no answer from the database reaches it again. */
   const leave = async () => { void store.flush(true); fake.state.pageGone = true; await settle(); };
   return { fake, store, leave, settle, checked };
