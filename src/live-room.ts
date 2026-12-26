@@ -131,6 +131,7 @@ const refusals: Record<number, string> = {
   400: "This live room's address is not valid.",
   401: "Sign in again to join this live room.",
   403: "This live room is not open to you.",
+  404: "This live room is unavailable.",
   410: "This edit link has ended.",
 };
 /** A failed upgrade hides its status, so one plain request (same check, no socket) tells a refusal from a network
