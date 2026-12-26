@@ -82,7 +82,7 @@ test("full storage: the agent edit is refused, agent edits stop with a plain err
       db.close();
       const { account, repoId, repo, branch } = saved[0], scope = { account, repoId, repo, branch };
       for (const [name, bytes] of [["kept.png", [1, 2, 3]], ["lost.png", [4, 5, 6]]] as const) {
-        const result = await uploads.addUpload({ drafts: store, bytes: uploads.uploadBytes(), scope, folder: "media/images", file: new File([new Uint8Array(bytes)], name, { type: "image/png" }), taken: () => false });
+        const result = await (await import("/src/add-upload.ts")).addUpload({ drafts: store, bytes: uploads.uploadBytes(), scope, folder: "media/images", file: new File([new Uint8Array(bytes)], name, { type: "image/png" }), taken: () => false });
         if (!result.ok) throw new Error(result.error);
       }
       await store.flush();
