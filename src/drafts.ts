@@ -104,7 +104,7 @@ export const changedAt = (key: string, record: unknown) => {
   return typeof time === "number" && Number.isFinite(time) ? time : -Infinity;
 };
 /** The change record of a change made at `at`. */
-const changeRecord = (key: string, value: SavedDraft | null, at: number): [string, SavedDraft | SaveStamp] =>
+export const changeRecord = (key: string, value: SavedDraft | null, at: number): [string, SavedDraft | SaveStamp] =>
   value ? [changeKey(key), { savedAt: at }] : discardChange(key, at) as [string, SavedDraft];
 /**
  * Writes `changes`, each with its change record, in one transaction that first reads every draft's stored
@@ -556,6 +556,8 @@ export class DraftStore {
     }
     if (failed.length && this.error) this.onError?.(this.error);
   }
+  /** A publish reply must compare with the stored revision in the same transaction. */
+  get publishedDatabase() { return this.db && this.database; }
   /** Agent-only boundary: manual writes queued meanwhile immediately enter IndexedDB. */
   async fenceAgent(scope: DraftScope, paths: string[]) {
     if (!this.db) throw new Error("Agent edits are paused: this browser could not save the change in IndexedDB.");

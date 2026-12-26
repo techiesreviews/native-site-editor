@@ -14,7 +14,7 @@ export async function saveFirst(chosen: FileChange[], files: PublishFile[], port
   account: string;
   commit(files: PublishFile[], base: string, drafts: SavedDraft[]): Promise<{ result: PublishResult; settle(): void } | undefined>;
   upload(): Promise<void>;
-  published(result: PublishResult, drafts: SavedDraft[]): void;
+  published(result: PublishResult, drafts: SavedDraft[]): void | Promise<void>;
 }): Promise<PublishResult | undefined> {
   const first =
     files.find((file) => file.path === "index.html" && !file.sha && !file.delete) ??
@@ -33,7 +33,7 @@ export async function saveFirst(chosen: FileChange[], files: PublishFile[], port
   } catch (error) {
     // Its file is GitHub's now; an ended sign-in has its own page.
     started.settle();
-    ports.published(started.result, saved);
+    await ports.published(started.result, saved);
     if ((error as { status?: number }).status === 401) throw error;
     const said = `${first.path} is saved on GitHub. The other files are still drafts`;
     if (error instanceof AccountChanged) throw new AccountChanged(`${said}: this browser is no longer signed in as ${ports.account}.`, ports.account);
@@ -42,7 +42,7 @@ export async function saveFirst(chosen: FileChange[], files: PublishFile[], port
     throw Object.assign(new Error(`${said}. ${error instanceof Error ? error.message : ""}`.trim()), about && { about, stays: `${said}.` });
   }
   started.settle();
-  if (!after) { ports.published(started.result, saved); return; }
+  if (!after) { await ports.published(started.result, saved); return; }
   after.settle();
   return { ...after.result, files: [...started.result.files, ...after.result.files], deleted: after.result.deleted ?? [] };
 }

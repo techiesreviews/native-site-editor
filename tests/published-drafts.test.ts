@@ -1,0 +1,42 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DraftStore, memoryDrafts, type SavedDraft } from "../src/drafts";
+import { deleteFile, listChanges, moveFile, publishFiles } from "../src/file-changes";
+import { reconcilePublished } from "../src/published-drafts";
+
+const sha = "a".repeat(40), second = "b".repeat(40), path = "hero.png";
+const upload: SavedDraft = { version: 1, repoId: 7, account: "test", repo: "test/site", branch: "main", path, content: "",
+  original: "", opaque: true, sourceSha: sha, baseSha: null, updatedAt: 1, upload: { size: 2, type: "image/png" } };
+const disk = { length: 0, key: () => null, getItem: () => null, setItem() {}, removeItem() {} };
+const result = { files: [{ path, sha }], branch: "main", commit: "commit", unchanged: false, url: "" };
+const models = { get: () => undefined, markSaved() {} };
+
+for (const baseSha of [null, "c".repeat(40)]) for (const action of ["replace", "delete", "rename", "move", "unchanged"]) {
+  test(`late save of a ${baseSha ? "replacement" : "new upload"} after ${action}`, async () => {
+    const db = memoryDrafts(), sent = { ...upload, baseSha };
+    const open = async () => {
+      const store = new DraftStore(disk, db);
+      await store.load(sent.account, () => import("../src/drafts-recovery"));
+      return store;
+    };
+    const one = await open();
+    one.save(sent);
+    await one.flush();
+    const two = await open();
+    const to = action === "rename" ? "renamed.png" : "folder/hero.png";
+    if (action === "replace") two.save({ ...sent, sourceSha: second });
+    if (action === "delete") deleteFile(two, sent, { path });
+    if (action === "move" || action === "rename") moveFile(two, sent, { path }, to);
+    await two.flush();
+    await reconcilePublished(result, [sent], one, models);
+    await one.flush();
+    const saved = await open();
+    const files = publishFiles(listChanges(saved.list(sent)));
+    if (action === "unchanged") assert.equal(files.length, 0);
+    else if (action === "replace") assert.deepEqual(files, [{ path, sha: second, baseSha: sha, content: "" }]);
+    else {
+      assert.deepEqual(files.find(file => file.path === path), { path, baseSha: sha, delete: true, content: "" });
+      if (action !== "delete") assert.equal(files.find(file => file.path === to)?.sha, sha);
+    }
+  });
+}

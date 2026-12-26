@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openEditor } from "../support/scenarios";
 
+import { storedDraft } from "./drafts";
+import { publishButton } from "./publish";
 const scope = { account: "native-demo-user", repoId: 501, repo: "native-demo-user/native-demo", branch: "main" };
 const path = "images/tabs.png";
 
@@ -49,4 +51,41 @@ test("another tab's sweep respects staging, Undo, stored drafts and closing the 
   expect(await sweep(other)).toContain(key);
   await page.close();
   await expect.poll(() => sweep(other)).not.toContain(key);
+});
+
+async function replace(page: Page, contents: string) {
+  return page.evaluate(async ({ scope, path, contents }) => {
+    const { uploadBytes, uploadKey, gitBlobSha } = await import("/src/uploads.ts");
+    const { draftStore } = await import("/src/drafts.ts");
+    const { refreshDrafts } = await import("/src/components/source-editor.ts");
+    const bytes = new TextEncoder().encode(contents), sourceSha = await gitBlobSha(bytes);
+    await uploadBytes().put(uploadKey(scope, sourceSha), new Blob([bytes]));
+    draftStore().save({ ...scope, path, sourceSha, version: 1, original: "", content: "", updatedAt: Date.now(),
+      baseSha: null, opaque: true, upload: { size: bytes.length, type: "image/png" } });
+    await draftStore().flush();
+    refreshDrafts();
+    return sourceSha;
+  }, { scope, path, contents });
+}
+
+test("a late Publish reply keeps the picture another tab put at the same path", async ({ page, baseURL }) => {
+  const other = await tabs(page, baseURL);
+  const first = await replace(page, "first");
+  const release = Promise.withResolvers<void>(), sent = Promise.withResolvers<void>();
+  await page.route("**/api/publish?*", async route => {
+    sent.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  let second: string;
+  try {
+    await publishButton(page).click();
+    await sent.promise;
+    second = await replace(other, "second");
+    await expect.poll(() => page.evaluate(async ({ scope, path }) =>
+      (await import("/src/drafts.ts")).draftStore().get(scope, path)?.sourceSha, { scope, path })).toBe(second);
+  } finally { release.resolve(); }
+  await expect.poll(async () => (await storedDraft(page, path))?.baseSha).toBe(first);
+  expect((await storedDraft(page, path))?.sourceSha).toBe(second);
+  expect(await sweep(other)).toContain(JSON.stringify([scope.account, scope.repoId, scope.branch, second]));
 });
