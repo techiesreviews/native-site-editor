@@ -845,13 +845,17 @@ export function mountSourceEditor(
   notice.setAttribute("role", "status");
   const conflictBar = node("div", "code-editor__conflict");
   conflictBar.setAttribute("role", "status");
+  const alternative = () => !conflict && !deletedUpstream ? draftStore().alternatives.get(key)?.[0] : undefined;
   const reviewLatest = textButton("Review latest GitHub version", () => {
     reviewingLatest = true;
     render("review");
     acceptLatest.hidden = false;
   });
-  const acceptLatest = textButton("Keep my draft over this version", () => {
-    store.acceptBase(scope, file.path, { text: file.source, baseSha: file.baseSha });
+  const acceptLatest = textButton("Keep my draft over this version", async () => {
+    const other = alternative();
+    acceptLatest.hidden = true;
+    if (other) await other.settle();
+    else store.acceptBase(scope, file.path, { text: file.source, baseSha: file.baseSha });
     conflict = false;
     reviewingLatest = false;
     update();
@@ -896,7 +900,12 @@ export function mountSourceEditor(
         conflict = false;
         reviewingLatest = false;
       }
-      conflictBar.hidden = !conflict && !deletedUpstream;
+      const other = alternative();
+      if (!deletedUpstream) {
+        conflictBar.firstChild!.textContent = other ? "Another tab left a different draft." : "GitHub changed since this draft started.";
+        reviewLatest.textContent = other ? "Review other draft" : "Review latest GitHub version";
+      }
+      conflictBar.hidden = !conflict && !deletedUpstream && !other;
       publisher?.refresh();
       if (changes) refusal = undefined;
       refreshControls();
@@ -906,7 +915,7 @@ export function mountSourceEditor(
     }
   }
   function refreshControls() {
-    const message = file.readOnly ? "Read only" : draftStore().error ?? refusal ?? draftStore().notice;
+    const message = file.readOnly ? "Read only" : draftStore().error ?? refusal ?? draftStore().notice ?? draftStore().otherDraftNotice?.(scope, file.path);
     notice.hidden = !message;
     notice.textContent = message ?? "";
     undo.disabled = !!file.readOnly || !store.canUndo(session);
@@ -921,8 +930,8 @@ export function mountSourceEditor(
     view.render({
       mode,
       version,
-      original: reviewingLatest ? file.source : base(),
-      originalLabel: baseSha() === null ? "New file" : "GitHub snapshot · read only",
+      original: reviewingLatest ? alternative()?.content ?? file.source : base(),
+      originalLabel: reviewingLatest && alternative() ? "Other tab · read only" : baseSha() === null ? "New file" : "GitHub snapshot · read only",
     });
   }
   const paneHost: PaneHost = {

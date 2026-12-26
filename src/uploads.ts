@@ -1,3 +1,4 @@
+import { reserveUpload, uploadKey } from "./upload-lock";
 import { uploadMimeTypes } from "../shared/media-kinds";
 // Uploaded files (images and other binary files) as publishable drafts.
 //
@@ -92,8 +93,7 @@ export interface UploadBytes {
   keys(): Promise<string[]>;
 }
 
-export const uploadKey = (scope: DraftScope, sha: string) =>
-  JSON.stringify([scope.account.toLowerCase(), scope.repoId, scope.branch, sha]);
+export { uploadKey };
 
 export function memoryUploadBytes(): UploadBytes & { map: Map<string, Blob> } {
   const map = new Map<string, Blob>();
@@ -150,16 +150,7 @@ const adding = new Map<string, number>();
 /** Keep bytes from a sweep while an operation or history step owns them. */
 export function holdUploadKey(key: string) {
   adding.set(key, (adding.get(key) ?? 0) + 1);
-  // Queue the shared lock before a synchronous caller can drop the draft.
-  // Staging waits for it too, so a deletion already under way finishes before the put.
-  let unlock!: () => void, acquired!: () => void;
-  const released = new Promise<void>(resolve => { unlock = resolve; });
-  const ready = new Promise<void>(resolve => { acquired = resolve; });
-  if (navigator.locks) void navigator.locks.request("upload:" + key, { mode: "shared" }, () => {
-    acquired();
-    return released;
-  }).catch(acquired); // Storage can still be used when the browser denies locks.
-  else acquired();
+  const unlock = reserveUpload(key);
   let held = true;
   return Object.assign(() => {
     if (!held) return;
@@ -167,7 +158,7 @@ export function holdUploadKey(key: string) {
     unlock();
     const left = (adding.get(key) ?? 1) - 1;
     if (left) adding.set(key, left); else adding.delete(key);
-  }, { ready });
+  }, { ready: unlock.ready });
 }
 export const uploadKeyHeld = (key: string) => adding.has(key);
 

@@ -1,4 +1,4 @@
-import { holdUploadKey, uploadKey } from "./uploads";
+import { reserveUpload, uploadKey } from "./upload-lock";
 import type { DraftRecovery } from "./drafts-recovery";
 
 export interface DraftScope {
@@ -42,6 +42,13 @@ export interface SavedDraft extends DraftScope {
 export const replacedBytes = (draft: Pick<SavedDraft, "baseSha" | "opaque" | "sourceSha">) =>
   Boolean(draft.baseSha !== null && draft.opaque && draft.sourceSha && draft.sourceSha !== draft.baseSha);
 const prefix = "astro-site-editor:draft:v1:";
+export const leavingPrefix = "astro-site-editor:leaving:v1:";
+export interface LeavingDraft extends SaveStamp {
+  key: string;
+  value: SavedDraft | null;
+  parents: (SavedDraft | null)[];
+}
+export interface Alternative { path: string; content: string; settle(): Promise<void> }
 export const draftKey = (scope: DraftScope, path: string) =>
   prefix +
   JSON.stringify([
@@ -66,6 +73,7 @@ const valid = (key: string, value: unknown): SavedDraft | undefined => {
   )
     return draft;
 };
+export { valid as validDraftRecord };
 const discardPrefix = "astro-site-editor:discard:v1:";
 /**
  * A draft's change record, stored beside it under the discard prefix: when the draft last changed, in any
@@ -111,13 +119,8 @@ export const changeRecord = (key: string, value: SavedDraft | null, at: number):
  * change record: a change older than the stored one (another tab changed the draft after this one did) is
  * left out. Resolves, once committed, to the keys left out. Queued before it returns when the database is open.
  * `see` is told each stored change time it reads.
- *
- * `leaving`: the page is going (pagehide), and a transaction that still waits for a read's
- * answer then never commits (the browser drops it with the page). The changes are written in one transaction
- * committed at once instead, without the check: this tab's last changes are stored, even over a newer one.
  */
-export const writeNewest = (database: Pick<DraftDatabase, "update" | "write">, changes: DraftChange[], see?: (time: number) => void, leaving = false): Promise<string[]> => {
-  if (leaving) return database.write(changes.flatMap(([key, value, at]) => [[key, value], changeRecord(key, value, at)])).then(() => []);
+export const writeNewest = (database: Pick<DraftDatabase, "update">, changes: DraftChange[], see?: (time: number) => void): Promise<string[]> => {
   const stale: string[] = [];
   return database.update(changes.flatMap(([key]) => [key, changeKey(key)]), (records) => {
     stale.length = 0;
@@ -196,7 +199,7 @@ const guardDiscards = (database: DraftDatabase, prune: boolean): StoreDatabase =
     },
     // The draft with its discard record, as one transaction left them: no save or discard falls between the two.
     get: async (key) => kept(key, ...await database.pair(key, changeKey(key))),
-    write: (changes, leaving) => writeNewest(database, changes, see, leaving),
+    write: changes => writeNewest(database, changes, see),
     latest: () => latest,
   };
 };
@@ -245,11 +248,11 @@ export interface DraftDatabase {
 }
 /**
  * What a store writes through once loaded: the recovery, or its stand-in. `write` writes the newest
- * changes (`writeNewest`, `leaving` as there) and resolves to the keys another tab changed later; `save`
+ * changes (`writeNewest`) and resolves to the keys another tab changed later; `save`
  * is told each change as it is queued.
  */
 interface StoreDatabase extends Pick<DraftDatabase, "load" | "get"> {
-  write(changes: DraftChange[], leaving?: boolean): Promise<string[]>;
+  write(changes: DraftChange[]): Promise<string[]>;
   save?(key: string, value: SavedDraft | null, at: number): void;
   /** The latest change time read from the database (any draft, any tab): this tab's next change is no older. */
   latest(): number;
@@ -291,10 +294,10 @@ export class DraftStore {
   private announced?: Set<string>;
   /** Keys a write of this tab holds now, with how many writes hold each. */
   private inFlight = new Map<string, number>();
-  /** Per key, the change a checked write (`writeNewest`) holds until it settles: a leaving page writes it again. */
-  private checking = new Map<string, DraftChange>();
-  /** Changes a failed write gave back: they may be older than another tab's, so never written unchecked. */
-  private returned = new WeakSet<DraftChange>();
+  /** The stored version and any earlier writes a closing page may still be waiting for. */
+  private parents = new Map<string, (SavedDraft | null)[]>();
+  readonly alternatives = new Map<string, Alternative[]>();
+  otherDraftNotice?: (scope: DraftScope, path: string) => string | undefined;
   /** Keys to read again once no write of this tab holds them: the write decides first what is newest. */
   private deferred = new Set<string>();
   private writes = new Set<Promise<void>>();
@@ -372,6 +375,13 @@ export class DraftStore {
       }
       this.from = from;
       this.db = db;
+      try {
+        const left = await database.load(leavingPrefix + from);
+        if (left.length) {
+          await (await import("./leaving-drafts")).recoverLeaving(this, database, left, valid);
+          for (const [, record] of left) announced.add((record as LeavingDraft).key);
+        }
+      } catch { this.notice = RECOVERY_INCOMPLETE; }
       for (const key of this.deleted) this.queue(key, null);
       this.deleted.clear();
     } catch {}
@@ -426,6 +436,7 @@ export class DraftStore {
         (!value.opaque && !value.upload && this.baseline?.(value, value.path) === value.content)))
       return this.drop(value, value.path);
     this.deleted.delete(key);
+    this.remember(key);
     this.memory.set(key, value);
     if (this.db) {
       this.queue(key, { ...value });
@@ -447,6 +458,7 @@ export class DraftStore {
     const key = draftKey(scope, path);
     this.changed(key);
     if (this.publishing?.get(key) === null) return this.publishRecord(key);
+    this.remember(key);
     this.memory.delete(key);
     if (this.db) {
       this.queue(key, null);
@@ -459,6 +471,9 @@ export class DraftStore {
     } catch {
       return this.outcome(key, REMOVE_FAILED);
     }
+  }
+  private remember(key: string) {
+    if (this.db && !this.parents.has(key)) this.parents.set(key, [this.memory.get(key) ?? null]);
   }
   private unhold(change: DraftChange) {
     this.holds.get(change)?.();
@@ -473,59 +488,56 @@ export class DraftStore {
     this.db?.save?.(key, value, at);
     const change: DraftChange = [key, value, at];
     const old = this.pending.get(key);
-    if (value?.upload && value.sourceSha) this.holds.set(change, holdUploadKey(uploadKey(value, value.sourceSha)));
+    if (value?.upload && value.sourceSha) this.holds.set(change, reserveUpload(uploadKey(value, value.sourceSha)));
     if (old) this.unhold(old);
     this.pending.set(key, change);
     this.latestWrite.set(key, change);
     if (this.agentKeys.has(key)) { void this.flush(); return; }
     this.timer ??= setTimeout(() => void this.flush(), FLUSH_DELAY);
   }
-  /**
-   * Writes pending changes now (the page is hidden or leaving); resolves once the last write it started
-   * committed or failed (or the one already running, when it starts none).
-   * `leaving`: the page is going and gets no answers, so a checked write (`writeNewest`) would never commit.
-   * This tab's changes go without the check then, even over another tab's newer change, with those of a
-   * checked write still waiting for its answer (written twice if that write commits too). A change a failed
-   * write gave back stays checked: it may be older than another tab's. A page that stays after all (the
-   * back/forward cache) keeps what it wrote unchecked.
-   */
+  /** pagehide gets no answers. Commit a private copy immediately, including any
+   * checked write still waiting. Only a reader that can compare may change the draft. */
+  private leave() {
+    if (!this.latestWrite.size) return this.writing;
+    const tab = crypto.randomUUID();
+    const records = [...this.latestWrite.values()].map(([key, value, savedAt]): [string, LeavingDraft] =>
+      [leavingPrefix + key + tab, { key, value, savedAt, parents: this.parents.get(key) ?? [] }]);
+    return this.database!.write(records).catch(async () => {
+      // If the page survives and the batch did not fit, smaller files may still fit.
+      for (const record of records) try { await this.database!.write([record]); }
+      catch {
+        this.outcome(record[1].key, SAVE_FAILED);
+        this.onError?.(SAVE_FAILED);
+      }
+    });
+  }
   flush(leaving = false): Promise<void> {
     clearTimeout(this.timer);
     this.timer = undefined;
     const db = this.db;
     if (!db) return this.writing;
+    if (leaving) return this.leave();
     const batch = [...this.pending.values()];
     this.pending.clear();
-    const keys = new Set(batch.map(([key]) => key));
-    const waiting = leaving ? [...this.checking.values()].filter(([key]) => !keys.has(key)) : [];
-    const sure = (change: DraftChange) => leaving && !this.returned.has(change);
-    const checked = batch.filter((change) => !sure(change)), unchecked = [...batch, ...waiting].filter(sure);
-    if (checked.length) this.start(db, checked, false);
-    if (unchecked.length) this.start(db, unchecked, true);
-    return this.writing;
-  }
-  private start(db: StoreDatabase, batch: DraftChange[], leaving: boolean) {
-    for (const change of batch) {
-      this.inFlight.set(change[0], (this.inFlight.get(change[0]) ?? 0) + 1);
-      if (!leaving) this.checking.set(change[0], change);
+    if (!batch.length) return this.writing;
+    for (const [key, value] of batch) {
+      this.inFlight.set(key, (this.inFlight.get(key) ?? 0) + 1);
+      this.parents.get(key)?.push(value);
     }
-    // The transaction starts now, so a later read (another tab, a reload) sees it.
-    const written = db.write(batch, leaving);
-    const settled = this.settle(db, batch, written, leaving);
+    const settled = this.settle(db, batch, db.write(batch));
     this.writes.add(settled);
     void settled.finally(() => this.writes.delete(settled));
-    this.writing = settled;
+    return this.writing = settled;
   }
-  private async settle(db: StoreDatabase, batch: DraftChange[], written: Promise<string[]>, leaving: boolean) {
+  private async settle(db: StoreDatabase, batch: DraftChange[], written: Promise<string[]>) {
     const failed: DraftChange[] = [], stale: string[] = [];
     try {
       stale.push(...await written);
     } catch {
       // A transaction is all or nothing: one at a time, the rest may still fit.
       if (batch.length === 1) failed.push(batch[0]);
-      else for (const change of batch) await db.write([change], leaving).then((keys) => stale.push(...keys), () => failed.push(change));
+      else for (const change of batch) await db.write([change]).then((keys) => stale.push(...keys), () => failed.push(change));
     }
-    for (const change of batch) if (this.checking.get(change[0]) === change) this.checking.delete(change[0]);
     const done = batch.filter((change) => !failed.includes(change) && !stale.includes(change[0])).map(([key]) => key);
     if (done.length) this.announce?.(done);
     const again = new Set(stale);
@@ -544,19 +556,22 @@ export class DraftStore {
       if (!failed.includes(change) || latest !== change) this.unhold(change);
       if (!latest) continue;
       if (failed.includes(change)) {
+        const parents = this.parents.get(key);
+        if (parents && parents.lastIndexOf(value) > 0) parents.splice(parents.lastIndexOf(value), 1);
         this.outcome(key, value ? SAVE_FAILED : REMOVE_FAILED);
         if (latest === change) {
-          this.returned.add(change);
           this.pending.set(key, change);
         }
       } else if (latest === change) {
         this.latestWrite.delete(key);
+        this.parents.delete(key);
         this.outcome(key);
       }
     }
     if (failed.length && this.error) this.onError?.(this.error);
   }
   /** A publish reply must compare with the stored revision in the same transaction. */
+  waiting(key: string) { return this.latestWrite.has(key); }
   get publishedDatabase() { return this.db && this.database; }
   /** Agent-only boundary: manual writes queued meanwhile immediately enter IndexedDB. */
   async fenceAgent(scope: DraftScope, paths: string[]) {
@@ -636,6 +651,8 @@ export class DraftStore {
   release() {
     void this.flush();
     this.memory.clear();
+    this.alternatives.clear();
+    this.otherDraftNotice = undefined;
     this.recovery?.release();
     this.recovery = undefined;
     this.deleted.clear();
@@ -772,7 +789,7 @@ export function draftStore() {
     } catch {}
     const store = (instance = new DraftStore(storage, database));
     // Pending writes go before the page may be gone. Only pagehide surely leaves, and that page gets no
-    // answers, so it writes unchecked; a hidden page still gets them. beforeunload writes nothing: the editor
+    // answers, so it commits a recovery copy; a hidden page still gets them. beforeunload writes nothing: the editor
     // often cancels it (unsaved edits), and a checked write started there would hold the store until the
     // page is gone, so pagehide's write behind it would be dropped too.
     window.addEventListener("pagehide", () => void store.flush(true));

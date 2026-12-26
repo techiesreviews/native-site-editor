@@ -1,4 +1,4 @@
-import { changedAt, draftKey, isSaveStamp, writeNewest, type DraftChange, type DraftDatabase, type DraftStore, type SavedDraft } from "./drafts";
+import { changeRecord, discardChange, discardHides, validDraftRecord, type SaveStamp, changedAt, draftKey, isSaveStamp, writeNewest, type DraftChange, type DraftDatabase, type DraftStore, type SavedDraft } from "./drafts";
 import { gitBlobSha } from "./uploads";
 
 /**
@@ -43,9 +43,9 @@ export interface DraftRecovery extends Omit<DraftDatabase, "pair" | "update" | "
    * time). Once the transaction has committed, the legacy bytes of the
    * drafts it wrote are removed; a removal that fails is the store's notice
    * (never its error: the change itself was saved) until a later write
-   * removes every copy it tries to. `leaving`: as `writeNewest`'s `leaving`.
+   * removes every copy it tries to.
    */
-  write(changes: DraftChange[], leaving?: boolean): Promise<string[]>;
+  write(changes: DraftChange[]): Promise<string[]>;
   /** The latest change time read from any change record (any draft, any tab): the store's next change is no older. */
   latest(): number;
   /**
@@ -295,7 +295,7 @@ export function recoverDrafts(
       const draft = validDraft(key, record);
       return draft && discard && draft.updatedAt <= discard.updatedAt ? undefined : record;
     },
-    async write(changes, leaving) {
+    async write(changes) {
       /** Legacy bytes no newer than their change: removed once it has committed. */
       const before = new Map<string, string>();
       for (const [key, value, at] of changes) {
@@ -306,7 +306,7 @@ export function recoverDrafts(
         } catch {}
       }
       // The transaction is queued when this returns (the database is open once the store has loaded).
-      const stale = database ? await writeNewest(database, changes, see, leaving) : [];
+      const stale = database ? await writeNewest(database, changes, see) : [];
       for (const key of stale) before.delete(key);
       let failed = false;
       for (const [key, raw] of before) try {
@@ -328,4 +328,25 @@ export function recoverDrafts(
     latest: () => latest,
     release() { released = true; },
   };
+}
+
+/** Decide against each current draft, optionally consuming its recovery copy atomically.
+ * Undefined keeps the draft. Null removes it. A missing copy means another reader settled it. */
+export function reviseDrafts(db: DraftDatabase, keys: string[], decide: (current: SavedDraft | undefined, at: number, index: number) =>
+  { value?: SavedDraft | null; at?: number } | undefined, copy?: string) {
+  const reads = keys.flatMap(key => [key, discardChange(key)[0]]);
+  if (copy) reads.push(copy);
+  return db.update(reads, rows => {
+    if (copy && !rows.at(-1)) return;
+    return keys.flatMap((key, index): [string, SavedDraft | SaveStamp | null][] => {
+      const row = rows[2 * index], stamp = rows[2 * index + 1], at = changedAt(key, stamp);
+      const current = validDraftRecord(key, row);
+      if (row && !current) throw new Error(RECOVERY_INCOMPLETE);
+      const action = decide(discardHides(key, row, stamp) ? undefined : current, at, index);
+      if (!action) return [];
+      const changes: [string, SavedDraft | SaveStamp | null][] = copy ? [[copy, null]] : [];
+      if (action.value !== undefined) changes.push([key, action.value], changeRecord(key, action.value, Math.max(at, action.at ?? Date.now())));
+      return changes;
+    });
+  });
 }
