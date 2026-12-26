@@ -135,6 +135,37 @@ test("a save GitHub refuses for its files after another file was opened is told 
   expect((await storedDrafts(page)).map(draft => draft.path)).toEqual(["index.html"]);
 });
 
+test("a refused save is told after another file was opened, also when GitHub's newer version folds in by itself", async ({ page, baseURL }) => {
+  await openEditor(page, baseURL);
+  const onGitHub = async () => (await page.request.get(`${baseURL}/__demo/file?path=index.html&branch=main`)).text();
+  const before = await onGitHub();
+  await edit(page, "index.html", "\n<!-- mine -->\n");
+  const base = (await storedDrafts(page))[0].baseSha;
+  const publish = await holdPublish(page);
+  await showPublish(page);
+  await publishButton(page).click();
+  await expect.poll(() => publish.sent.length).toBe(1);
+  await openFile(page, "styles/sections.css");
+  await page.request.post(`${baseURL}/__demo/external-edit`, { data: { path: "index.html", content: `<!-- theirs -->\n${before}` } });
+  publish.release();
+  await expect(notice(page)).toContainText("GitHub changed these files: index.html.");
+  await expect(publishButton(page)).toBeEnabled();
+  // Nothing waits: the draft holds both changes, on GitHub's newer version.
+  const [draft] = await storedDrafts(page);
+  expect(draft.baseSha).not.toBe(base);
+  expect(draft.content).toContain("<!-- theirs -->");
+  expect(draft.content).toContain("<!-- mine -->");
+  expect(await onGitHub()).not.toContain("<!-- mine -->");
+  // The reason stays in the Publish menu of the file it leads to, and the next press saves.
+  await notice(page).getByRole("button", { name: "Open index.html", exact: true }).click();
+  await expect(page).toHaveURL(/file=index\.html/);
+  await showPublish(page);
+  await expect(page.locator(".publish-menu__message")).toContainText("GitHub changed these files: index.html.");
+  await publishButton(page).click();
+  await expect.poll(onGitHub).toContain("<!-- mine -->");
+  expect(await onGitHub()).toContain("<!-- theirs -->");
+});
+
 test("a save that fails while another branch is shown is counted in the menu, and its click shows why", async ({ page, baseURL }) => {
   await openEditor(page, baseURL);
   await edit(page, "index.html", "\n<!-- lost? -->\n");
