@@ -64,7 +64,7 @@ test("a hero whose template is not read yet gets Tone once the bar's read of it 
         },
       };
       const tools = variantReadTools({ site: () => site, edits: variantReadEdits(m.workspace), sources: () => sources,
-        editor: () => editor as SourceEditor, // The one cast: a structure read reaches only the ports above.
+        editor: () => editor as SourceEditor, // A structure read reaches only the ports above.
         currentPath: () => path, selection: () => undefined, previewPage: () => path,
         preview: () => ({ selectAfterUpdate() {}, selectNode() {} }),
         openFile: async () => true, announce() {}, error(error) { throw error; }, images: () => [], prefix: () => "",
@@ -80,13 +80,14 @@ test("a hero whose template is not read yet gets Tone once the bar's read of it 
       await next;
       next = redrawn();
       const first = labels();
-      // At most one more redraw: the template's load.
+      // At most one more redraw: the template's load. The timeout only ends a test that gets none.
       await Promise.race([next, new Promise(resolve => setTimeout(resolve, 200))]);
       return { first, asked, after: labels(), redraws };
     });
     assert.deepEqual(result.first, ["Layout"], "before the template is read, the hero offers no Tone");
     assert.deepEqual(result.asked, ["components/section-hero/section-hero.html"], "the bar asks for the hero's template");
     assert.deepEqual(result.after, ["Layout", "Tone"], "once it is read, the redrawn bar offers Tone");
+    assert.equal(result.redraws, 2, "one redraw for the Variants reader, one for the template");
   } finally {
     await browser.close();
   }

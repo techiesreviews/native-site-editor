@@ -636,8 +636,8 @@ export function createComponentTools(deps: ComponentDeps) {
     const instance = isComponent(selection.tag) ? instanceAt(selection.path, selection.node) : undefined;
     // A template not read yet counts as no band; reading it through the Variant files loads it and redraws the bar.
     const templateSource = (tag: string) => {
-      const file = current.components[tag];
-      return file === undefined ? undefined : deps.variantFiles.read(file) ?? "";
+      if (!Object.hasOwn(current.components, tag)) return undefined;
+      return deps.variantFiles.read(current.components[tag]) ?? "";
     };
     const band = reader.isToneBand(elementChain(source, selection.node)?.map((element) => element.localName) ?? [], Object.values(current.routes).includes(selection.path), templateSource);
     if ((!button && !instance && !band) || !openingSourceSafe(source, range.tag)) return [];
