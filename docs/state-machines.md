@@ -361,8 +361,8 @@ Type: implicit. Tests: tests/uploads.test.ts, tests/media-draft-transaction.test
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
-| unneeded | staging begins | staged | wait for the shared lock before writing bytes | `src/add-upload.ts:65` |
-| staged | draft saved | in a draft | the draft takes its hold before staging lets go | `src/add-upload.ts:77` |
+| unneeded | staging begins | staged | wait for the shared lock before writing bytes | `src/add-upload.ts:66` |
+| staged | draft saved | in a draft | the draft takes its hold before staging lets go | `src/add-upload.ts:83` |
 | in a draft | an agent commits | held by Undo | hold the old picture through the database write | `src/page-builder/media-draft-transaction.ts:199` |
 | in a draft | a page change drops the draft | held by Undo | a hold is taken before the drafts change | `src/page-builder/media-draft-transaction.ts:217` |
 | held by Undo | Undo | in a draft | the bytes must still be there | `src/guarded-edit/commit.ts:358` |

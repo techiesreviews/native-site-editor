@@ -55,6 +55,7 @@ export async function addUpload(options: {
   const problem = uploadProblem(file);
   if (problem) return { ok: false, error: problem };
   const path = options.exact ? file.name : await uploadPath(options.folder, file.name, options.taken);
+  const before = options.drafts.get(scope, path)?.updatedAt;
   const data = new Uint8Array(await file.arrayBuffer());
   const sha = await gitBlobSha(data);
   const type = file.type || uploadImageType(path) || "application/octet-stream";
@@ -67,6 +68,11 @@ export async function addUpload(options: {
   } catch {
     release();
     return { ok: false, error: `${file.name} could not be kept in this browser. Free some browser storage and try again.` };
+  }
+  // Something else was put at this path while the bytes were stored: it stays.
+  if (options.drafts.get(scope, path)?.updatedAt !== before) {
+    release();
+    return { ok: false, error: `${path} changed while ${file.name} was being added, so it was left as it is. Try again.` };
   }
   const draft: SavedDraft = {
     account: scope.account, repoId: scope.repoId, repo: scope.repo, branch: scope.branch, version: 1,
