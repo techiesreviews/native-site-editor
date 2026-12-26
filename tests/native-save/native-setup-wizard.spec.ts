@@ -445,3 +445,17 @@ test("an editor with a private owner setup link keeps the locked sign-in, with n
 async function toFinishedStarter(page: Page) {
   await expect(page.locator("#status")).toHaveText(/Added \d+ files as drafts\. Publish to keep them\./, { timeout: 30_000 });
 }
+
+test("a site asked for as another account than the one signed in is not made: the form stays, with the way back", async ({ page, baseURL }) => {
+  await startSignedOut(page, baseURL!);
+  // The browser moved on to another account: to the Worker, this wizard's account is not the one signed in.
+  await page.route(url => url.pathname === "/api/repositories", route => route.request().method() === "POST"
+    ? route.continue({ headers: { ...route.request().headers(), "x-editor-account": "someone-else" } }) : route.continue());
+  await page.getByLabel("Repository name").fill("my-site");
+  await page.getByRole("button", { name: "Create site" }).click();
+  const message = page.locator(".wizard-form .wizard-message");
+  await expect(message).toContainText("Nothing was written to GitHub, and your work here is kept.");
+  await expect(message.getByRole("link", { name: "Reconnect GitHub" })).toHaveAttribute("href", "/auth/login?add=1");
+  await expect(page.getByLabel("Repository name")).toHaveValue("my-site");
+  await expect(page.getByRole("button", { name: "Create site" })).toBeEnabled();
+});

@@ -13,7 +13,6 @@ import {
   holdUploadDrafts,
   uploadKeyHeld,
   memoryUploadBytes,
-  sendUploads,
   sweepUploads,
   uploadDataUrl,
   uploadFileName,
@@ -22,6 +21,8 @@ import {
   uploadProblem,
   uploadWarning,
 } from "../src/uploads.ts";
+import { postUpload, sendUploads } from "../src/send-uploads.ts";
+import { AccountChanged } from "../src/account-writes.ts";
 import { GitHub, HttpError } from "../worker/github.ts";
 import { base64Bytes, requestBytes, uploadBlob } from "../worker/blobs.ts";
 import { blobSha } from "../worker/publish.ts";
@@ -147,7 +148,7 @@ test("before a save, each upload's bytes are sent once; missing bytes stop the s
   duplicateFile(drafts, scope, { path: "img/a.png" }, "img/b.png");
   const sent: string[] = [];
   const all = drafts.list(scope);
-  await sendUploads(bytes, scope, all, async (blob, sha) => {
+  await sendUploads(bytes, scope, all, async (_, blob, sha) => {
     assert.equal(gitSha(new Uint8Array(await blob.arrayBuffer())), sha);
     sent.push(sha);
     return sha;
@@ -155,7 +156,7 @@ test("before a save, each upload's bytes are sent once; missing bytes stop the s
   assert.deepEqual(sent, [gitSha(png)]);
   await assert.rejects(sendUploads(bytes, scope, all, async () => "0".repeat(40)), /differently/);
   bytes.map.clear();
-  await assert.rejects(sendUploads(bytes, scope, all, async (_, sha) => sha), /no longer in this browser/);
+  await assert.rejects(sendUploads(bytes, scope, all, async (_scope, _blob, sha) => sha), /no longer in this browser/);
   // Text drafts send nothing.
   const text: SavedDraft = { ...scope, version: 1, updatedAt: 0, path: "a.html", baseSha: null, original: "", content: "<p>" };
   await sendUploads(bytes, scope, [text], async () => { throw new Error("not sent"); });
@@ -204,4 +205,16 @@ test("history upload holds share keys, keep a deletion's replaced bytes, ignore 
     second();
     await sweepUploads(bytes, scope, []); assert.equal(await bytes.get(key), undefined);
   } finally { first(); second(); }
+});
+
+test("an upload names the account it is for, and is refused when another is signed in", async () => {
+  const realFetch = globalThis.fetch, named: (string | null)[] = [];
+  globalThis.fetch = async (_url, init) => {
+    named.push(new Headers(init?.headers).get("X-Editor-Account"));
+    return Response.json({ error: "Another account is signed in.", code: "account-changed" }, { status: 409 });
+  };
+  try {
+    await assert.rejects(postUpload(scope, new Blob(["x"]), "sha"), error => error instanceof AccountChanged && error.account === scope.account);
+    assert.deepEqual(named, [scope.account]);
+  } finally { globalThis.fetch = realFetch; }
 });

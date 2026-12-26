@@ -4,6 +4,7 @@
 // workspace session, the drafts, the preview and the editor, and hands them
 // in as live ports.
 
+import { AccountChanged } from "./account-writes";
 import type { FileRevision, HistoryCommit, RestoreResult } from "../shared/types";
 import type { AppStore } from "./app-store";
 import type { createCommitHistory } from "./components/commit-history";
@@ -34,7 +35,7 @@ export interface VersionViewPorts {
   loadHistory(): Promise<{ createCommitHistory: typeof createCommitHistory }>;
   loadConfirmDialog(): Promise<{ createConfirmDialog: (id: string) => ConfirmDialog }>;
   api<T>(path: string, params?: Record<string, string>): Promise<T>;
-  postApi<T>(path: string, params: Record<string, string>, body: unknown): Promise<T>;
+  postApi<T>(path: string, params: Record<string, string>, body: unknown, account: string): Promise<T>;
   restoreFile(path: string, at: SessionStamp, options: { keepExplorer: boolean }): Promise<void>;
   loadSnapshot(path: string): Promise<void>;
   status(message: string): void;
@@ -50,7 +51,7 @@ export function createVersionView(ports: VersionViewPorts) {
       const at = ports.workspaceSession.begin(), path = ports.appStore.openFile.value;
       return {
         key: JSON.stringify([at.load, scope.account, scope.repoId, snapshot.commit, scope.branch, path]),
-        repo: scope.repo, branch: scope.branch, path, empty: Boolean(snapshot.empty),
+        account: scope.account, repo: scope.repo, branch: scope.branch, path, empty: Boolean(snapshot.empty),
         isCurrent: site => at.holds() && (site || ports.appStore.openFile.value === path),
         hasDraft: () => Boolean(path && ports.draftStore().get(scope, path)),
         viewing: () => { const view = versionView; return view && view.path === path && view.key === versionKey() ? view.commit.sha : undefined; },
@@ -159,8 +160,8 @@ export function createVersionView(ports: VersionViewPorts) {
 
   async function restoreVersion(view: VersionView) {
     const scope = ports.draftScope();
-    if (!ports.appStore.repository.value || !ports.appStore.snapshot.value || versionView !== view) return;
-    if (scope && ports.draftStore().get(scope, view.path)) {
+    if (!scope || !ports.appStore.repository.value || !ports.appStore.snapshot.value || versionView !== view) return;
+    if (ports.draftStore().get(scope, view.path)) {
       ports.refuse("Publish or discard this file’s draft before restoring. Other files’ drafts are kept.");
       return;
     }
@@ -184,11 +185,12 @@ export function createVersionView(ports: VersionViewPorts) {
     try {
       const result = await ports.postApi<RestoreResult>("restore", { repo: ports.appStore.repository.value.full_name }, {
         branch: ports.appStore.snapshot.value.branch, path: view.path, target: view.commit.sha, expectedHead: view.head,
-      });
+      }, scope.account);
       if (versionView !== view) return;
       endVersionView(false);
       await afterRestore(view.path, result);
     } catch (error) {
+      if (error instanceof AccountChanged) ports.errorMessage(error);
       if (versionView === view) ports.status(error instanceof Error ? error.message : "Restore failed. Your files are unchanged.");
     }
   }

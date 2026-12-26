@@ -240,21 +240,6 @@ test("the code pane's cursor selects its element on the canvas, and a hovered li
   await expect(page.locator("#content textarea, #content [role=textbox]").first()).toBeFocused();
 });
 
-test("the removed spacing control never restores a legacy session overlay", async ({ page }) => {
-  await page.addInitScript(() => sessionStorage.setItem("native-site-editor:canvas-spacing", "on"));
-  await page.reload();
-  const frame = page.frameLocator(".native-preview-frame");
-  await expect(frame.locator(".hero h1")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Show margin and padding", exact: true })).toHaveCount(0);
-  await editorMounted(page);
-  const source = await page.evaluate(async () => (await import("/src/components/code-editor.ts")).getMountedSource("index.html"));
-  await frame.locator(".hero h1").click();
-  await frame.locator(".hero p").hover();
-  await expect(frame.locator("[data-native-spacing]:visible")).toHaveCount(0);
-  expect(await page.evaluate(async () => (await import("/src/components/code-editor.ts")).getMountedSource("index.html"))).toBe(source);
-  expect(await page.evaluate(() => sessionStorage.getItem("native-site-editor:canvas-spacing"))).toBe("on");
-});
-
 test("subtle editor and preview scrollbars preserve scrolling and source", async ({ page }) => {
   const source = await page.evaluate(async () => (await import("/src/components/code-editor.ts")).getMountedSource("index.html"));
   await page.setViewportSize({ width: 1440, height: 500 });

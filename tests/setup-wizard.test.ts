@@ -12,7 +12,7 @@ import {
   stepNumber,
   writeWizard,
 } from "../src/setup-wizard.ts";
-import { GITHUB_INSTALL_MEDIA, GITHUB_SCREENSHOTS, VIDEO_REPLACES_SCREENSHOT } from "../src/onboarding-media/names.ts";
+import { GITHUB_SCREENSHOTS, VIDEO_REPLACES_SCREENSHOT } from "../src/onboarding-media/names.ts";
 
 function memoryStore() {
   const data = new Map<string, string>();
@@ -85,15 +85,6 @@ test("the session's onboarding says which connection the wizard starts from", ()
   assert.equal(connectionFromOnboarding("create"), "installed");
   assert.equal(connectionFromOnboarding(null), undefined);
   assert.equal(connectionFromOnboarding(undefined), undefined);
-});
-
-test("the recording's file names are kept in one place", () => {
-  assert.deepEqual(
-    GITHUB_INSTALL_MEDIA.video.map((video) => video.file),
-    ["github-install.mp4", "github-install.webm"],
-  );
-  assert.equal(GITHUB_INSTALL_MEDIA.poster, "poster.jpg");
-  assert.equal(GITHUB_INSTALL_MEDIA.captions.file, "github-install.vtt");
 });
 
 test("the screenshots are named in one place, with alt text, and the recording replaces the install one", () => {

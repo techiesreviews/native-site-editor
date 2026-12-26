@@ -58,6 +58,8 @@ One call for the Publish panel to poll. Everything is read from GitHub at the br
 
 `.editor/config.json` may carry the workers.dev address the editor learned from verifying a token: `{ "hosting": { "cloudflare": { "url": "https://site.lex.workers.dev" } } }` (only `https://….workers.dev` is read). The client writes it as a draft.
 
+Every `POST` below is a write for one account and names it in the `X-Editor-Account` header ([shared/account.ts](../shared/account.ts)): the account its tab shows. Without the header the answer is 410 `editor-updated`; when another account is signed in it is 409 `account-changed`. Nothing is written either way.
+
 ## GitHub Pages
 
 ### `POST /api/publish/pages` `{ repo, branch }`

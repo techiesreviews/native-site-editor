@@ -29,9 +29,11 @@ import type { createPagesController } from "./controllers/pages-controller";
 import { createPagesState, explorerTabNames, NATIVE_HOME_UNREAD, type ExplorerTab, type PagesPorts, pageOnBranchHere } from "./controllers/pages-state";
 import type { PreviewSelectionController } from "./controllers/preview-selection-controller";
 import { createSavePublishController } from "./controllers/save-publish-controller";
+import { AccountChanged } from "./account-writes";
+import { NoticeError } from "./github-reads";
 import { draftKey, draftStore, type DraftScope, type SavedDraft } from "./drafts";
 import { duplicateFile, listChanges, restoreFile as restoreDraftFile, type FileChange } from "./file-changes";
-import type { createFinishedElsewhere } from "./finished-elsewhere";
+import { showChanges, type createFinishedElsewhere } from "./finished-elsewhere";
 import type { GuardedEdits, Reads } from "./guarded-edit";
 import { setIcon } from "./icons";
 import type { createNativeSiteRuntime } from "./native-site-runtime";
@@ -702,6 +704,27 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
     else if (savePublish.discard([change.path])) notices.announce(`Discarded the changes to ${change.path}.`);
   }
 
+  // Said on the notice bar, with the way to one of its files that is still there, a draft first, else to the Publish panel
+  // when it lists anything; for a site or branch not shown now, its note in the repository menu opens its Publish panel, which says why.
+  // Without an error, that is over: the notice goes, unless it says something else by now. True when a notice went or came.
+  let told: ChildNode | null = null;
+  function saveFailed(scope: DraftScope, error?: unknown, about: readonly { path: string }[] = []): boolean {
+    const notice = ports.element("notice");
+    if (!error) {
+      const stands = Boolean(told) && told === notice.firstChild && !notice.hidden;
+      if (stands) notices.clearError();
+      return stands;
+    }
+    if (!(error instanceof AccountChanged) && !holdsDraftScope(session.current().scope, scope)) { ports.finishedWork.add(scope, "failed"); return false; }
+    const left = about.map(file => file.path).filter(path => pathNow(path) === "file");
+    const to = left.find(path => draftStore().get(scope, path)) ?? left[0];
+    notices.errorMessage(error instanceof AccountChanged || left.includes(ports.appStore.openFile.value!) ? error
+      : new NoticeError((error as Error).message, to ? [[`Open ${to}`, () => void openAfter(to).catch(notices.errorMessage)]]
+        : draftStore().list(scope).length && document.querySelector(".publish-menu__more") ? [["Show changes", () => showChanges(document)]] : []));
+    told = notice.firstChild;
+    return true;
+  }
+
   function adopt(result: Snapshot) {
     ports.appStore.snapshot.value = result;
     ports.repositoryIndex.seed(ports.appStore.repository.value!, result);
@@ -803,6 +826,6 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
     get nativeResyncDone() { return nativeResyncDone; },
     loadPagesActions, loadFileOps, pagePorts, filePorts, pagesController, savePublish, filesTreeController,
     mountExplorer, ensureExplorer, openCreate, treeState, pathNow, nativePathExists, nativeSiteReadForCreate,
-    branchText, branchPathProblem, discardedNewPages, afterFileChanges, openAfter, undoFileChanges, discardFileChange,
+    branchText, branchPathProblem, discardedNewPages, afterFileChanges, openAfter, undoFileChanges, discardFileChange, saveFailed,
   };
 }

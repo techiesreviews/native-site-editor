@@ -334,6 +334,31 @@ test("an empty repository starts from a blank page and the first save makes the 
   expect(await (await page.request.get(`${baseURL}/api/snapshot?repo=${owner}/blank-repo&branch=main`)).json()).toMatchObject({ branch: "main" });
 });
 
+test("a first save whose account changed after its first commit says what is saved and what is still a draft", async ({ page, baseURL }) => {
+  await control(page, baseURL, { repositories: "none", add: [{ name: "blank-repo", kind: "empty" }] });
+  await openRepository(page, baseURL, "blank-repo");
+  await expect(page.getByText("Empty repository")).toBeVisible({ timeout: 30_000 });
+  await startSiteWith(page, "Blank page");
+  await expect(frame(page).locator("a.site-name")).toBeVisible({ timeout: 30_000 });
+  // The second request, with the rest of the files, comes after the browser moved on to another account.
+  let sent = 0;
+  await page.route(url => url.pathname === "/api/publish", route => ++sent === 2
+    ? route.continue({ headers: { ...route.request().headers(), "x-editor-account": "someone-else" } }) : route.continue());
+  await listChanges(page);
+  await publishButton(page).click();
+  const notice = page.locator("#notice");
+  await expect(notice).toContainText(`index.html is saved on GitHub. The other files are still drafts: this browser is no longer signed in as ${owner}.`);
+  await expect(notice.getByRole("button", { name: `Switch to ${owner}` })).toBeVisible();
+  await expect(notice.getByRole("link", { name: "Reconnect GitHub" })).toBeVisible();
+  expect((await file(page, baseURL, "blank-repo", "index.html")).status()).toBe(200);
+  expect((await file(page, baseURL, "blank-repo", "styles/site.css")).status()).toBe(404);
+  // The pointer still rests on Publish: the panel opens on the way in.
+  await page.mouse.move(0, 0);
+  const panel = await listChanges(page);
+  await expect(panel.locator(".publish-menu__path").filter({ hasText: "styles/site.css" })).toBeVisible();
+  await expect(panel.locator(".publish-menu__path").filter({ hasText: /^index\.html$/ })).toHaveCount(0);
+});
+
 test("a repository without index.html offers the Starter site and leaves its README alone", async ({ page, baseURL }) => {
   await control(page, baseURL, { repositories: "none", add: [{ name: "notes", kind: "no-site" }] });
   await openRepository(page, baseURL, "notes");

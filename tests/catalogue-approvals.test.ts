@@ -36,6 +36,8 @@ function fakeApi(fake: Fake) {
     }
     if (url.pathname === "/api/file") return json(200, { content: file });
     if (url.pathname === "/api/publish") {
+      // The Worker takes a write only for the account it names (worker/routes.ts `write`).
+      if (new Headers(init?.headers).get("X-Editor-Account") !== "lex") return json(409, { error: "Another account.", code: "account-changed" });
       const answer = publishes.shift()?.(body) ?? json(200, { commit: "e".repeat(40), branch: "dev", url: "", files: [], unchanged: false });
       if (answer.ok) file = body.files[0].content;
       return answer;

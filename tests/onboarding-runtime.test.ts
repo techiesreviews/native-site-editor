@@ -70,7 +70,7 @@ async function onboardingWorker(github: { installations: number; create: number;
 const post = (worker: Miniflare, cookie: string, body: unknown, headers: Record<string, string> = { Origin: origin }) =>
   worker.dispatchFetch(`${origin}/api/repositories`, {
     method: "POST",
-    headers: { Cookie: cookie, "Content-Type": "application/json", ...headers },
+    headers: { Cookie: cookie, "X-Editor-Account": "lex", "Content-Type": "application/json", ...headers },
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
 

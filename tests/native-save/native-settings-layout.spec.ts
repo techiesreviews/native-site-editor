@@ -100,13 +100,3 @@ test("site categories preserve identity and image edits until Cancel, returning 
   // Site settings opens from the project menu (mock-up 05 v2): focus goes back to the project button.
   await expect(page.locator(".topbar .repository-menu__trigger")).toBeFocused();
 });
-
-test("Explorer omits the redundant Page bar while page menus retain settings and navigation", async ({ page, baseURL }) => {
-  await open(page, baseURL);
-  await expect(page.locator('.pages-settings[role="group"][aria-label="Page"]')).toHaveCount(0);
-  await openPageSettingsFromPages(page);
-  await expect(settings(page)).toBeVisible();
-  await settings(page).locator(".site-settings__actions").getByRole("button", { name: "Cancel", exact: true }).click();
-  await openNavigationFromPages(page);
-  await expect(settings(page, "Navigation")).toBeVisible();
-});

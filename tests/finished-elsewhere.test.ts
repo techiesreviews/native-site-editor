@@ -54,12 +54,19 @@ test("work on one workspace adds up in one note, the latest workspace first", ()
   assert.equal(list.notes().length, 2);
   const [first, second] = list.notes();
   assert.deepEqual(first.scope, main);
-  assert.deepEqual(first.done, { saved: 1, added: 3, agent: 0, media: 0 });
+  assert.deepEqual(first.done, { saved: 1, failed: 0, added: 3, agent: 0, media: 0 });
   assert.equal(first.commit, commit);
   assert.equal(noteWords(first), "Saved, 3 files added");
   assert.equal(noteWords(second), "Agent changes waiting");
   assert.equal(noteCount(list.notes()), 5);
   assert.equal(drawn.length, 3);
+});
+
+test("a save that failed there is counted and named", () => {
+  const { list } = notes();
+  list.add(main, "failed");
+  assert.equal(noteWords(list.notes()[0]), "Save failed");
+  assert.equal(noteCount(list.notes()), 1);
 });
 
 test("words for one and many", () => {
@@ -213,7 +220,7 @@ test("an agent's write is noted only when it changed the draft there", async () 
   // Finished on show (nothing elsewhere), or with no scope read.
   await list.agent(main, { id: "d", path: "index.html" }, draft, async () => { drafts.set("index.html", { updatedAt: 3 }); return undefined; })();
   await list.agent(undefined, { id: "e", path: "index.html" }, draft, async () => { drafts.set("index.html", { updatedAt: 4 }); return outcome; })();
-  assert.deepEqual(list.notes().map((note) => note.done), [{ saved: 0, added: 0, agent: 1, media: 0 }]);
+  assert.deepEqual(list.notes().map((note) => note.done), [{ saved: 0, failed: 0, added: 0, agent: 1, media: 0 }]);
 });
 
 test("work that finished on the workspace open now leaves no note", () => {

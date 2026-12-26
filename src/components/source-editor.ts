@@ -41,6 +41,8 @@ export interface SourceFile {
   source: string;
   readOnly?: boolean;
   onSessionExpired?: () => void;
+  /** A save begun in this file failed where its Publish panel does not show it, or for another account. */
+  onSaveFailed?: (error?: unknown, about?: readonly { path: string }[]) => boolean;
   scope?: DraftScope;
   baseSha?: string | null;
   onPublished?: (result: PublishResult, submitted: SavedDraft[]) => void;
@@ -64,7 +66,7 @@ export interface SourceFile {
   /** A save starts; the returned function runs once it ended (src/components/publish-menu.ts `saving`). */
   publishSaving?: () => () => void;
   /** A save was refused for files GitHub changed or deleted meanwhile. */
-  onRefused?: () => void;
+  onRefused?: () => Promise<unknown>;
   /** Restores a deletion or moves a renamed file back, from the Save panel. */
   onDiscardChange?: (change: FileChange) => void;
   /** Whether a draft is an edit of a file GitHub deleted since it began (this file's too). */
@@ -818,6 +820,7 @@ export function mountSourceEditor(
           // Save sends what the draft store holds.
           drafts: () => store.drafts(file.scope!, () => draftStore().list(file.scope!)),
           onExpired: () => file.onSessionExpired?.(),
+          onFailed: file.onSaveFailed,
           onPublished: (result, submitted) => {
             reconcilePublished(result, submitted);
             file.onPublished?.(result, submitted);

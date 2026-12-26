@@ -33,10 +33,11 @@ export function main(files) {
         const status = { expected: "passed", unexpected: "failed", skipped: "skipped", flaky: "flaky" }[test.status];
         if (!status) throw new Error(`Unknown test status: ${test.status}`);
         counts[status]++;
-        if (status !== "failed") continue;
-        const known = knownFailure({ ...spec, file: spec.file ?? suite.file }, entries);
-        const label = known ? (known.status === "flaky" ? "known flaky" : "known failing on dev") : undefined;
-        if (label) knownCounts[label]++;
+        if (status !== "failed" && status !== "flaky") continue;
+        // A flaky test failed and then passed on CI's retry: it is listed, so a retry never hides it, but it fails nothing.
+        const known = status === "failed" && knownFailure({ ...spec, file: spec.file ?? suite.file }, entries);
+        const label = status === "flaky" ? "flaky: passed on retry" : known ? (known.status === "flaky" ? "known flaky" : "known failing on dev") : undefined;
+        if (label && label in knownCounts) knownCounts[label]++;
         const result = test.results?.find((attempt) => attempt.status !== test.expectedStatus && attempt.status !== "skipped");
         const error = result?.errors?.[0] ?? result?.error;
         const first = stripAnsi(error?.message ?? error?.value ?? "No error recorded").split(/\r?\n/).find((line) => line.trim()) ?? "No error recorded";

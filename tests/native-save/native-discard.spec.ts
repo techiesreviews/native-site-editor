@@ -106,7 +106,7 @@ test("Discard changes asks, then drops every draft, the agent's too: edits, a ne
     await externalEdit(page, baseURL, "styles/sections.css", "/* theirs */\n");
     const moved = await head(page, baseURL);
     await publishButton(page).click();
-    await expect(message(page)).toHaveText("GitHub changed these files: styles/sections.css. Refresh and review the latest version before publishing. Your drafts are kept.");
+    await expect(message(page)).toHaveText("GitHub changed these files: styles/sections.css. The newer version is taken in. Check it, then publish again. Your drafts are kept.");
     // The refusal made the tab look again: it is on GitHub's new head, the notice still said.
     await expect(revision(page)).toHaveText(moved.slice(0, 7), { timeout: 15_000 });
     await expect(message(page)).toContainText("GitHub changed these files: styles/sections.css.");

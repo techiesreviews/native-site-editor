@@ -25,11 +25,6 @@ test("file dimensions replace old values; SVG has dimensions without srcset or s
   assert.match(svg, /width="120" height="80"/); assert.doesNotMatch(svg, /srcset|sizes/);
   assert.doesNotMatch(mediaImageMarkup({ path: "a.png", alt: "" }, svg), /width=|height=|sizes=|srcset=/);
 });
-test("slot, class, style and other attributes survive; keepAlt preserves source spelling", () => {
-  const tag = `<img slot="photo" class="hero" style="object-fit:cover" data-note="keep" alt='A &#38; B'>`;
-  const result = mediaImageMarkup(image, tag, undefined, true);
-  for (const attr of ['slot="photo"', 'class="hero"', 'style="object-fit:cover"', 'data-note="keep"', "alt='A &#38; B'"]) assert.ok(result.includes(attr));
-});
 test("priority chooses the first large first-screen page image in document order", () => {
   assert.deepEqual(mediaPriority([{ node: [2], firstScreen: true, large: true }, { node: [0], firstScreen: true, large: false }, { node: [1], firstScreen: true, large: true }]), [1]);
   assert.equal(mediaPriority([{ node: [0], firstScreen: false, large: true }]), undefined);

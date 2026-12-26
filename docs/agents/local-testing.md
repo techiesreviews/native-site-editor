@@ -22,11 +22,14 @@ run timing through `timing.sh`. Stop only processes you started.
 
 ## Which tests
 
-- Full suite (`browser-tests.yml`): default fixture in 4 shards plus the `@actual`
+- Full suite (`browser-tests.yml`): default fixture in 8 shards plus the `@actual`
   and `@native-static` groups, nightly on `main` and on pushes to `dev` (a dev
   run always finishes; pushes made meanwhile are tested together by the next
-  run); the run summary lists each failure. Pull requests (`ci.yml`, **CI / checks**) and
-  the dev preview (`deploy-preview.yml`): only `@smoke`.
+  run); the run summary lists each failure. Pull requests (`ci.yml`, **CI / checks**, static checks, units and `@smoke` as
+  parallel jobs, each test group in 2 shards) and the dev preview (`deploy-preview.yml`):
+  only `@smoke`. In the full suite only, a failed browser test runs once more
+  (`ASE_RETRIES=1`); a pass on the retry is listed as flaky in the run summary.
+  `TEST_SHARD=1/2 npm test` runs half the unit tests (POSIX shells, as on CI).
 - Specs a change reaches: `scripts/agents/kit specs --affected` picks them and
   their fixture groups; the commands below run groups by hand.
 - Default group: `port.sh npx playwright test --project=native-save --grep-invert "@actual|@native-static" --workers=1 <files>`

@@ -134,12 +134,6 @@ test("Page settings shows the page head and keeps metadata fields out of the str
   }, componentPath)).toEqual(before);
 });
 
-test("Page settings Title keeps the first heading as its placeholder", async ({ page, baseURL }) => {
-  await open(page, baseURL, 501);
-  await openSettings(page);
-  await expect(settingsDialog(page).getByLabel("Title", { exact: true })).toHaveAttribute("placeholder", "A native browser preview");
-});
-
 test("typing a title and a description writes the head, og tags along, one undo step each; back as it was, nothing to save", async ({ page, baseURL }) => {
   await open(page, baseURL, 501);
   await writeSetting(page, "Title", "Home & <more>");

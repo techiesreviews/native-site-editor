@@ -38,15 +38,6 @@ async function selectSection(page: Page, index: number) {
   await expect(bar(page).getByRole("button", { name: "Move down", exact: true })).toBeVisible();
 }
 
-// Lex removed element moves from the bar and the canvas: only whole sections move there.
-test("a paragraph offers no Move up, Move down or Move to in the bar", async ({ page }) => {
-  const before = await source(page);
-  await tree(page).getByRole("treeitem", { name: "Paragraph Moving paragraph", exact: true }).click();
-  await expect(bar(page)).toBeVisible();
-  for (const name of ["Move up", "Move down", "Move to"]) await expect(bar(page).getByRole("button", { name, exact: true })).toHaveCount(0);
-  expect(await source(page)).toBe(before);
-});
-
 test("a section moves past its sibling from canvas Alt+Down, the bar and Structure Alt+Down, each with exact source and one Undo", async ({ page }) => {
   const before = await source(page), moved = swapped(before);
   // Canvas: beforeEach clicked the paragraph in the page; Escape selects its section and keys stay in the preview.

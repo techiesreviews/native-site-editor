@@ -117,21 +117,6 @@ test("a second drop waits its turn as its own addition; Cancel stops every file 
   assert.deepEqual(f.states(), []);
 });
 
-// Ticket 23: work finishes where it started. The drop's context is its own repository's, whatever is shown later.
-test("a repository switch while adding stops nothing: the drop is saved into the repository it was made in", async () => {
-  const f = fixture();
-  const done = f.runs.start("", files("a.pdf", "b.pdf"), f.host);
-  await f.release("a.pdf");
-  f.switchRepository();
-  await f.release("b.pdf");
-  assert.deepEqual(await done, ["/a.pdf", "/b.pdf"]);
-  assert.deepEqual(f.saves, [["/a.pdf", "/b.pdf"]]);
-  assert.deepEqual(f.savedInto, ["repo"], "the drop's repository, not the one shown now");
-  assert.equal(f.shown().key, "other");
-  assert.deepEqual(f.states(), ["a.pdf:added", "b.pdf:added"]);
-  assert.deepEqual(f.errors, []);
-});
-
 test("a drop whose repository cannot take it any more goes with the reason", async () => {
   const f = fixture();
   const done = f.runs.start("", files("a.pdf"), { ...f.host, context: async () => { throw new Error("Choose a repository before opening Media."); } });

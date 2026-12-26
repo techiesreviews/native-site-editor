@@ -40,7 +40,7 @@ test("summary marks known failures separately and still exits 1 for mixed failin
       { title: "loads on demand", file: "unknown.spec.ts", line: 1, tests: [{ status: "unexpected" }] },
       { title: "loads on demand", line: 999, tests: [{ status: "unexpected", results: [{ status: "failed", error: { message: "first error\nnext line" } }] }] },
       { title: "variant", file: "native-save/compact.spec.ts", line: 302, tests: [{ status: "unexpected" }] },
-      { title: "retried", tests: [{ status: "flaky" }] },
+      { title: "retried", line: 7, tests: [{ status: "flaky", results: [{ status: "failed", error: { message: "retry error" } }, { status: "passed" }] }] },
     ] }] }));
     const result = spawnSync(process.execPath, ["scripts/agents/suite-summary.mjs", report], { encoding: "utf8", env });
     assert.equal(result.status, 1);
@@ -48,6 +48,7 @@ test("summary marks known failures separately and still exits 1 for mixed failin
     assert.match(result.stdout, /known flaky: 1, known failing on dev: 1/);
     assert.match(result.stdout, /\[known flaky\]\n  first error/);
     assert.match(result.stdout, /\[known failing on dev\]/);
+    assert.match(result.stdout, /:7 \[\] suite > retried \[flaky: passed on retry\]\n  retry error/);
     assert.doesNotMatch(result.stdout, /next line/);
     assert.equal(spawnSync(process.execPath, ["scripts/agents/suite-summary.mjs"], { encoding: "utf8", env }).status, 2);
     assert.equal(spawnSync(process.execPath, ["scripts/agents/suite-summary.mjs", join(scratch, "missing.json")], { encoding: "utf8", env }).status, 1);

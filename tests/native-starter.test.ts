@@ -215,7 +215,7 @@ const cookie = { Cookie: `__Host-ase_session=${sessionId}` };
 const create = () =>
   new Request(`${origin}/api/repositories`, {
     method: "POST",
-    headers: { Origin: origin, ...cookie, "Content-Type": "application/json" },
+    headers: { Origin: origin, ...cookie, "X-Editor-Account": "lex", "Content-Type": "application/json" },
     body: JSON.stringify({ name: "my-site", startingPoint: "starter", siteName: "My site" }),
   });
 const starter = () => new Request(`${origin}/api/starter?name=My%20site`, { headers: cookie });
@@ -259,7 +259,7 @@ test("an unknown STARTER_SOURCE fails both entry points clearly, and a blank pag
   assert.match((await response.json()).error, /STARTER_SOURCE "mystery" is not known/);
   const blank = new Request(`${origin}/api/repositories`, {
     method: "POST",
-    headers: { Origin: origin, ...cookie, "Content-Type": "application/json" },
+    headers: { Origin: origin, ...cookie, "X-Editor-Account": "lex", "Content-Type": "application/json" },
     body: JSON.stringify({ name: "my-site", startingPoint: "blank" }),
   });
   assert.equal((await (await handle(blank, env, fakeGitHub().fetcher)).json()).commit.files, 3);
