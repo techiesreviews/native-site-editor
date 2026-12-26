@@ -89,3 +89,37 @@ test("a late Publish reply keeps the picture another tab put at the same path", 
   expect((await storedDraft(page, path))?.sourceSha).toBe(second);
   expect(await sweep(other)).toContain(JSON.stringify([scope.account, scope.repoId, scope.branch, second]));
 });
+
+test("closing a tab keeps the newer draft and offers the last words in the existing review", async ({ page, baseURL }) => {
+  const other = await tabs(page, baseURL);
+  const original = await (await page.request.get(`${baseURL}/__demo/file?path=index.html`)).text();
+  const file = { ...scope, path: "index.html", original, version: 1 as const };
+  const write = (tab: Page, words: string, pending: boolean) => tab.evaluate(async ({ file, words, pending }) => {
+    const { draftStore } = await import("/src/drafts.ts");
+    const { gitBlobSha } = await import("/src/uploads.ts");
+    const store = draftStore(), baseSha = await gitBlobSha(new TextEncoder().encode(file.original));
+    // Keep the first write pending until the real pagehide, even on a busy test machine.
+    if (pending) {
+      const flush = store.flush.bind(store);
+      store.flush = (leaving?: boolean) => leaving ? flush(true) : Promise.resolve();
+    }
+    store.save({ ...file, baseSha, content: words + "\n" + file.original, updatedAt: Date.now() });
+    if (!pending) await store.flush();
+  }, { file, words, pending });
+  await write(page, "<!-- last words -->", true);
+  await write(other, "<!-- newer words -->", false);
+  await page.close({ runBeforeUnload: true });
+  await expect.poll(() => page.isClosed()).toBe(true);
+  await other.reload();
+  const bar = other.locator("#content .code-editor__conflict");
+  await expect(bar).toContainText("Another tab left a different draft.");
+  expect((await storedDraft(other, file.path))?.content).toContain("newer words");
+  await bar.getByRole("button", { name: "Review other draft" }).click();
+  await expect(other.locator(".monaco-diff-editor .original .view-lines").first()).toContainText("last words");
+  await bar.getByRole("button", { name: "Keep my draft over this version" }).click();
+  await expect(bar).toBeHidden();
+  await other.reload();
+  await expect(other.locator("#current-page")).toHaveAttribute("data-path", file.path);
+  await expect(bar).toBeHidden();
+  expect((await storedDraft(other, file.path))?.content).toContain("newer words");
+});

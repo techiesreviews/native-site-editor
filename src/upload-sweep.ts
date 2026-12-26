@@ -1,4 +1,4 @@
-import { draftKey, draftStore, indexedDbDrafts, type DraftScope, type SavedDraft } from "./drafts";
+import { draftKey, draftStore, indexedDbDrafts, leavingPrefix, type LeavingDraft, type DraftScope, type SavedDraft } from "./drafts";
 import { uploadKey, uploadKeyHeld, type UploadBytes } from "./uploads";
 
 const database = indexedDbDrafts();
@@ -11,6 +11,11 @@ async function stored(scope: DraftScope, key: string) {
   if (draftStore().list(scope).some(uses)) return true;
   for (const name of Object.keys(localStorage))
     if (name.startsWith(prefix) && uses(JSON.parse(localStorage.getItem(name)!))) return true;
+  // Check copies first. Promotion writes the draft and removes its copy together.
+  if ((await database.load(leavingPrefix + prefix)).some(([, record]) => {
+    const value = (record as LeavingDraft).value;
+    return value && uses(value);
+  })) return true;
   return (await database.load(prefix)).some(([, record]) => uses(record as SavedDraft));
 }
 

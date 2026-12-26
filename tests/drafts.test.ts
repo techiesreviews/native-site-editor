@@ -1377,8 +1377,14 @@ async function leavingStore(t: TestContext) {
     }
   };
   /** The page leaves: the store flushes as on pagehide, and no answer from the database reaches it again. */
-  const leave = async () => { void store.flush(true); fake.state.pageGone = true; await settle(); };
-  return { fake, store, leave, settle, checked };
+  const reload = async () => {
+    fake.state.pageGone = false;
+    const next = new DraftStore(storage(), db);
+    await next.load("lex", loadRecovery);
+    return next;
+  };
+  const leave = async () => { void store.flush(true); fake.state.pageGone = true; await settle(); return reload(); };
+  return { fake, store, leave, settle, checked, reload };
 }
 const aboutDraft: SavedDraft = { ...draft, path: "src/about.astro", content: "about draft" };
 test("the last typing is stored when the page leaves before the database answers", async (t) => {
@@ -1420,18 +1426,18 @@ test("a change a failed write gave back is not written over another tab's newer 
   await leave();
   assert.equal((draftRows(fake).get(key) as SavedDraft | undefined)?.content, "another tab's save");
 });
-test("a leaving page's last change is stored even over another tab's newer one (it cannot wait to check)", async (t) => {
+test("a leaving page keeps its own words without overwriting another tab's newer draft", async (t) => {
   const { fake, store, leave } = await leavingStore(t);
   const key = draftKey(draft, draft.path), later = Date.now() + 60_000;
   fake.stores.get("drafts")!.set(key, { ...draft, content: "another tab's save", updatedAt: later });
   fake.stores.get("drafts")!.set(discardRecordKey(key), { savedAt: later });
   store.save({ ...draft, content: "this tab" });
   await leave();
-  assert.equal((draftRows(fake).get(key) as SavedDraft | undefined)?.content, "this tab");
-  assert.ok((fake.stores.get("drafts")!.get(discardRecordKey(key)) as { savedAt: number }).savedAt < later);
+  assert.equal((draftRows(fake).get(key) as SavedDraft | undefined)?.content, "another tab's save");
+  assert.equal((fake.stores.get("drafts")!.get(discardRecordKey(key)) as { savedAt: number }).savedAt, later);
 });
 test("a failed older write of a file does not hold back the newer one still waiting when the page leaves", async (t) => {
-  const { fake, store, settle } = await leavingStore(t);
+  const { fake, store, settle, reload } = await leavingStore(t);
   store.save({ ...draft, content: "older" });
   void store.flush();
   store.save({ ...draft, content: "newer" });
@@ -1441,6 +1447,7 @@ test("a failed older write of a file does not hold back the newer one still wait
   store.onError = () => { void store.flush(true); fake.state.pageGone = true; };
   await settle();
   assert.equal(fake.state.pageGone, true);
+  await reload();
   assert.equal((draftRows(fake).get(draftKey(draft, draft.path)) as SavedDraft | undefined)?.content, "newer");
 });
 test("leaving the page flushes without the newest check; hiding it flushes with it; asking to leave flushes nothing", (t) => {
@@ -1471,13 +1478,14 @@ test("leaving the page flushes without the newest check; hiding it flushes with 
   assert.equal(listeners.has("beforeunload"), false);
 });
 test("when a leaving page's write fails, each change is tried again without waiting for answers", async (t) => {
-  const { fake, store, settle, checked } = await leavingStore(t);
+  const { fake, store, settle, checked, reload } = await leavingStore(t);
   store.save(draft);
   store.save(aboutDraft);
   fake.state.failPutAt = 1;
   void store.flush(true);
   await settle();
   assert.equal(checked.count, 0);
+  await reload();
   assert.equal((draftRows(fake).get(draftKey(draft, draft.path)) as SavedDraft | undefined)?.content, "draft");
   assert.equal((draftRows(fake).get(draftKey(aboutDraft, aboutDraft.path)) as SavedDraft | undefined)?.content, "about draft");
 });
@@ -1499,4 +1507,52 @@ test("a second file committing cannot clear the first file's quota warning", asy
   await store.flush();
   assert.equal(store.error, null);
   assert.equal(db.map.get(draftKey(draft, draft.path))?.content, draft.content);
+});
+
+test("two tabs leave different versions for review, then settle only the reviewed copy", async () => {
+  const db = memoryDrafts();
+  const open = async () => {
+    const store = new DraftStore(storage(), db);
+    await store.load(draft.account, loadRecovery);
+    return store;
+  };
+  const first = await open(), second = await open();
+  first.save(draft);
+  second.save({ ...draft, content: "other version" });
+  await second.flush();
+  await first.flush(true);
+  const next = await open();
+  const key = draftKey(draft, draft.path);
+  assert.equal(next.get(draft, draft.path)?.content, "other version");
+  const other = next.alternatives.get(key)?.[0];
+  assert.equal(other?.content, draft.content);
+  await other!.settle();
+  assert.equal((await open()).alternatives.size, 0);
+  assert.equal(db.map.size, 2);
+});
+
+test("last words based on the stored draft are taken quietly on reload", async () => {
+  const db = memoryDrafts(), one = new DraftStore(storage(), db);
+  await one.load("lex", loadRecovery);
+  one.save(draft);
+  await one.flush();
+  one.save({ ...draft, content: "last words" });
+  await one.flush(true);
+  const next = new DraftStore(storage(), db);
+  await next.load("lex", loadRecovery);
+  assert.equal(next.get(draft, draft.path)?.content, "last words");
+  assert.equal(next.alternatives.size, 0);
+  assert.equal(db.map.size, 2);
+});
+
+test("a draft checked before pagehide and its identical recovery copy settle once", async () => {
+  const db = memoryDrafts(), one = new DraftStore(storage(), db);
+  await one.load("lex", loadRecovery);
+  one.save(draft);
+  await Promise.all([one.flush(), one.flush(true)]);
+  const next = new DraftStore(storage(), db);
+  await next.load("lex", loadRecovery);
+  assert.equal(next.get(draft, draft.path)?.content, draft.content);
+  assert.equal(next.alternatives.size, 0);
+  assert.equal(db.map.size, 2);
 });

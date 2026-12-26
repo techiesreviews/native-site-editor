@@ -1,6 +1,7 @@
 import type { PublishResult } from "../shared/types";
 import type { DraftTextStore } from "./draft-store";
-import { changedAt, changeRecord, discardChange, draftKey, type DraftStore, type SavedDraft } from "./drafts";
+import { reviseDrafts } from "./drafts-recovery";
+import { draftKey, type DraftStore, type SavedDraft } from "./drafts";
 
 /** A move of a new upload leaves no record at the old path. Now that it exists on
  * the branch, that path needs a deletion too. The destination keeps its own draft. */
@@ -21,20 +22,14 @@ async function settlePictures(persisted: DraftStore, pictures: SavedDraft[], res
   };
   if (db) {
     await persisted.flush();
-    if (!persisted.error) {
-      await db.update(keys.flatMap(key => [key, discardChange(key)[0]]), rows =>
-        pictures.flatMap((sent, index) => {
-          const key = keys[index], value = settle(sent, rows[2 * index] as SavedDraft | undefined);
-          if (value === undefined) return [];
-          const at = Math.max(Date.now(), changedAt(key, rows[2 * index + 1]));
-          return [[key, value] as [string, SavedDraft | null], changeRecord(key, value, at)];
-        }));
-      persisted.announce?.(keys);
-      await persisted.refresh(keys);
-      return;
-    }
+    // A failed write of a different file cannot make a stale memory copy authoritative.
+    await reviseDrafts(db, keys, (current, _at, index) =>
+      persisted.waiting(keys[index]) ? undefined : { value: settle(pictures[index], current) });
+    persisted.announce?.(keys);
+    await persisted.refresh(keys);
   }
   for (const sent of pictures) {
+    if (db && !persisted.waiting(draftKey(sent, sent.path))) continue;
     const value = settle(sent, persisted.get(sent, sent.path));
     if (value) persisted.save(value);
     else if (value === null) persisted.remove(sent, sent.path);
