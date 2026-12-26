@@ -160,10 +160,100 @@ test("a refused save is told after another file was opened, also when GitHub's n
   await notice(page).getByRole("button", { name: "Open index.html", exact: true }).click();
   await expect(page).toHaveURL(/file=index\.html/);
   await showPublish(page);
-  await expect(page.locator(".publish-menu__message")).toContainText("GitHub changed these files: index.html.");
+  await expect(page.locator(".publish-menu__message")).toHaveText("GitHub changed these files: index.html. The newer version is taken in. Check it, then publish again. Your drafts are kept.");
   await publishButton(page).click();
   await expect.poll(onGitHub).toContain("<!-- mine -->");
   expect(await onGitHub()).toContain("<!-- theirs -->");
+});
+
+/** Publishes index.html from another file while GitHub gets a newer version of it that folds in; `also` runs before the answer. */
+async function refuseFolded(page: Page, baseURL: string | undefined, also?: () => Promise<unknown>) {
+  const before = await (await page.request.get(`${baseURL}/__demo/file?path=index.html&branch=main`)).text();
+  const publish = await holdPublish(page);
+  await publishButton(page).click();
+  await expect.poll(() => publish.sent).toEqual([["index.html"]]);
+  await openFile(page, "styles/sections.css");
+  await page.request.post(`${baseURL}/__demo/external-edit`, { data: { path: "index.html", content: `<!-- theirs -->\n${before}` } });
+  await also?.();
+  publish.release();
+}
+const folded = "GitHub changed these files: index.html. The newer version is taken in. Check it, then publish again. Your drafts are kept.";
+const untick = (page: Page, path: string) => page.locator(".publish-menu__file", { hasText: path }).getByRole("checkbox").uncheck();
+
+test("a refused file that is discarded is no longer named, in the notice or the menu, while another change stays", async ({ page, baseURL }) => {
+  await openEditor(page, baseURL);
+  await edit(page, "index.html", "\n<!-- mine -->\n");
+  await addDraft(page, "notes.txt");
+  await showPublish(page);
+  await untick(page, "notes.txt");
+  await refuseFolded(page, baseURL);
+  await expect(notice(page)).toContainText(folded);
+  await showPublish(page);
+  await expect(page.locator(".publish-menu__message")).toHaveText(folded);
+  await page.locator("#publish-files").getByRole("button", { name: "Discard the changes to index.html" }).click();
+  await expect.poll(async () => (await storedDrafts(page)).map(draft => draft.path)).toEqual(["notes.txt"]);
+  await expect(notice(page)).toBeHidden();
+  await showPublish(page);
+  await expect(page.locator(".publish-menu__message")).toHaveText("");
+});
+
+test("a refused save whose file is discarded meanwhile is told without naming it", async ({ page, baseURL }) => {
+  await openEditor(page, baseURL);
+  await edit(page, "index.html", "\n<!-- mine -->\n");
+  await addDraft(page, "notes.txt");
+  await showPublish(page);
+  await untick(page, "notes.txt");
+  await refuseFolded(page, baseURL, async () => {
+    await page.locator("#explorer-toggle").click();
+    await page.locator("#explorer").getByRole("tab", { name: "Files", exact: true }).click();
+    await page.locator("#explorer .file-row[data-path='index.html']").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Discard changes" }).click();
+    await page.getByRole("dialog", { name: "Discard the changes to index.html?" }).getByRole("button", { name: "Discard" }).click();
+    await expect.poll(async () => (await storedDrafts(page)).map(draft => draft.path)).toEqual(["notes.txt"]);
+  });
+  await expect(notice(page)).toContainText("Publishing failed. Your drafts are kept.");
+  await expect(notice(page)).not.toContainText("GitHub changed these files");
+});
+
+test("a refused save names its own file, not one that waited before", async ({ page, baseURL }) => {
+  await openEditor(page, baseURL);
+  await edit(page, "index.html", "\n<!-- first -->\n");
+  await addDraft(page, "notes.txt");
+  const refusal = await holdPublish(page, 409, { error: "Refused.", conflicts: ["notes.txt"], gone: ["notes.txt"] });
+  refusal.release();
+  await showPublish(page);
+  await publishButton(page).click();
+  const deleted = "GitHub deleted these files since your drafts began: notes.txt.";
+  await expect(page.locator(".publish-menu__message")).toContainText(deleted);
+  await page.unrouteAll();
+  await edit(page, "index.html", "\n<!-- mine -->\n");
+  await showPublish(page);
+  await untick(page, "notes.txt");
+  await refuseFolded(page, baseURL);
+  await expect(notice(page)).toContainText(folded);
+  await expect(notice(page)).not.toContainText("notes.txt");
+  await expect(notice(page).getByRole("button")).toHaveText(["Open index.html"]);
+  await showPublish(page);
+  await expect(page.locator(".publish-menu__message")).toContainText("GitHub changed these files: index.html.");
+  await expect(page.locator(".publish-menu__message")).toContainText(deleted);
+});
+
+test("the notice of a failed save goes when the next one starts, and another notice stays", async ({ page, baseURL }) => {
+  await openEditor(page, baseURL);
+  await edit(page, "index.html", "\n<!-- mine -->\n");
+  await showPublish(page);
+  await refuseFolded(page, baseURL);
+  await expect(notice(page)).toContainText(folded);
+  await publishButton(page).click();
+  await expect(notice(page)).toBeHidden();
+  await expect.poll(async () => (await storedDrafts(page)).length).toBe(0);
+  await expect(notice(page)).toBeHidden();
+  // A notice about something else is not the save's to take away.
+  await edit(page, "styles/sections.css", "\n/* next */\n");
+  await notice(page).evaluate(bar => { bar.replaceChildren(Object.assign(document.createElement("span"), { textContent: "Something else." })); bar.hidden = false; });
+  await publishButton(page).click();
+  await expect.poll(async () => (await storedDrafts(page)).length).toBe(0);
+  await expect(notice(page)).toHaveText("Something else.");
 });
 
 test("a save that fails while another branch is shown is counted in the menu, and its click shows why", async ({ page, baseURL }) => {

@@ -80,15 +80,15 @@ Keep this file up to date: a change that adds, removes or guards a move also cha
 
 Sends the drafts ticked at the click to GitHub as one commit and says how it went.
 
-Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, a save another tab holds, the kept failure, the files fixed at the click and changes made while it waits; tests/first-save.test.ts and tests/native-save/native-onboarding.spec.ts cover the first save to an empty repository; tests/native-save/native-publish-run.spec.ts covers a file added after the click, a second press from another file or tab, a failure told after another file or branch was opened and the file it leads to, a page from before an update, files GitHub refuses, and another account; tests/native-save/fake-github-publishing.spec.ts covers the press itself.
+Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, a save another tab holds, the kept failure, the files fixed at the click and changes made while it waits; tests/refusals.test.ts covers which refused files are named and until when; tests/first-save.test.ts and tests/native-save/native-onboarding.spec.ts cover the first save to an empty repository; tests/native-save/native-publish-run.spec.ts covers a file added after the click, a second press from another file or tab, a failure told after another file or branch was opened and the file it leads to, a page from before an update, files GitHub refuses, and another account; tests/native-save/fake-github-publishing.spec.ts covers the press itself.
 
 **Kept in**
 
-- src/save-run.ts:19 - one save per account, repository and branch (`doing`, `failed`), read by every open Publish menu
-- src/save-run.ts:59 - the same save as a Web Lock, for the browser's other tabs
-- src/components/publish-menu.ts:30 - refused (files GitHub refused, shared by the whole page)
-- src/components/publish-menu.ts:314 - picked (the changes chosen at the click)
-- src/components/publish-menu.ts:128 - deploy and showingDeploy (this menu's view of the deploy status)
+- src/save-run.ts:22 - one save per account, repository and branch (`doing`, `failed`), read by every open Publish menu
+- src/save-run.ts:62 - the same save as a Web Lock, for the browser's other tabs
+- src/refusals.ts:9 - refused (files GitHub refused, shared by the whole page; loaded by the first refusal)
+- src/components/publish-menu.ts:290 - picked (the changes chosen at the click)
+- src/components/publish-menu.ts:103 - deploy and showingDeploy (this menu's view of the deploy status)
 
 **States**
 
@@ -97,7 +97,7 @@ Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, a save
 | idle | `doing` is empty; the button follows the number of changes |
 | catching up | claimed; the page's live room catches up first |
 | sending | claimed; uploads and the commit request are under way |
-| refused | the server answered 409; the files wait in the refused map |
+| refused | the server answered 409; the files wait in the refused map, each as changed, deleted, or changed with the newer version already in its draft |
 | failed | `failed` holds the reason until the next press, for the menu of any file |
 | published | onPublished ran and the deploy status took over |
 
@@ -108,6 +108,7 @@ Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, a save
 - The save is claimed before anything is waited for, and let go on every way out. After a refusal that is once GitHub's newer version is looked up and taken in.
 - Only what was ticked at the click is sent, with its newest content. A pick that became another change is not sent; the user is asked again.
 - While its tab stays open, a save that fails is told: in the open panel, else in the notice bar with a button to one of its files that is still there, or to the Publish menu when none is and it lists other changes, else as "Save failed" in the repository menu. An ended sign-in shows the sign-in page instead. That holds too when the newer commit that refused the save folds into its drafts by itself; the drafts then wait for another press.
+- A refused save names only its own files that still have a draft. The Publish menu names every refused file of the branch until it is saved, discarded or settled. The notice of a failed save goes when the next one starts.
 - A tab closed during its save tells nothing. Its drafts are in the browser, and the next open compares them with GitHub.
 - The drafts sent are the drafts settled; text typed during the save stays a draft.
 - The save goes out for the account shown at the click.
@@ -116,20 +117,21 @@ Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, a save
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
-| idle, refused or failed | press Publish | catching up | no save of this branch runs; at least one change is ticked; the page has a live room to wait for | `src/save-run.ts:50` |
-| idle, refused or failed | press Publish, nothing to wait for | sending | the same | `src/save-run.ts:45` |
-| idle, refused or failed | press Publish while another tab publishes this branch | failed | told once; it does not wait for that tab | `src/save-run.ts:47` |
-| catching up | the room caught up | sending | the picks are still the same changes | `src/save-run.ts:54` |
-| catching up | no pick is left, or one became another change | failed | - | `src/save-run.ts:55` |
-| sending | the drafts hold uploads | sending | what sends them has loaded before anything is saved | `src/components/publish-menu.ts:333` |
-| sending | server answers 409 with conflicts | refused | GitHub still differs after the branch was checked again | `src/components/publish-menu.ts:364` |
-| sending | server answers 401 | idle | the sign-in page says it expired | `src/components/publish-menu.ts:353` |
-| sending | another account is signed in | failed | this request writes nothing; the notice offers the way back | `src/components/publish-menu.ts:366` |
-| sending | commit made | published | reconciles also when another file is open by now | `src/components/publish-menu.ts:397` |
-| sending | the first commit of an empty repository is made, the rest fails | failed | the first file is settled, the rest stays drafts, and the notice says which | `src/first-save.ts:37` |
-| sending | server answers 409 and the newer commit folds into every refused draft | failed | nothing was written; told like any failure | `src/components/publish-menu.ts:366` |
-| sending | request fails | failed | - | `src/save-run.ts:67` |
-| any | another file is opened | the same | the next menu reads the same save | `src/components/publish-menu.ts:425` |
+| idle, refused or failed | press Publish | catching up | no save of this branch runs; at least one change is ticked; the page has a live room to wait for | `src/save-run.ts:53` |
+| idle, refused or failed | press Publish, nothing to wait for | sending | the same | `src/save-run.ts:48` |
+| idle, refused or failed | press Publish while another tab publishes this branch | failed | told once; it does not wait for that tab | `src/save-run.ts:50` |
+| catching up | the room caught up | sending | the picks are still the same changes | `src/save-run.ts:57` |
+| catching up | no pick is left, or one became another change | failed | - | `src/save-run.ts:58` |
+| sending | the drafts hold uploads | sending | what sends them has loaded before anything is saved | `src/components/publish-menu.ts:310` |
+| sending | server answers 409 with conflicts | refused | GitHub was looked up again; a file of this save still has a draft | `src/refusals.ts:39` |
+| sending | server answers 401 | idle | the sign-in page says it expired | `src/components/publish-menu.ts:330` |
+| sending | another account is signed in | failed | this request writes nothing; the notice offers the way back | `src/components/publish-menu.ts:341` |
+| sending | commit made | published | reconciles also when another file is open by now | `src/components/publish-menu.ts:373` |
+| sending | the first commit of an empty repository is made, the rest fails | failed | the first file is settled, the rest stays drafts, and the notice says which | `src/first-save.ts:38` |
+| sending | server answers 409, and every refused file was discarded or kept as new meanwhile | failed | nothing was written; told without naming a file | `src/refusals.ts:42` |
+| refused | each refused file is saved, discarded, or moves on from the blob it was refused with | idle | its notice goes, unless another one stands there | `src/refusals.ts:50` |
+| sending | request fails | failed | - | `src/save-run.ts:71` |
+| any | another file is opened | the same | the next menu reads the same save | `src/components/publish-menu.ts:401` |
 
 ## Publish on the server
 

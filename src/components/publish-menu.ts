@@ -10,7 +10,7 @@ import { deployStatus, onDeployStatus, setDeployStatus, type DeployStatus } from
 import { saveAuthors, type SaveAuthors, type SentAuthors } from "../save-authors";
 import { liveSaves } from "../live-saves";
 import { AccountChanged, accountChanged, forAccount } from "../account-writes";
-import { moveSave, runSave, saveRun } from "../save-run";
+import { moveSave, runSave, saveRun, type SaveError } from "../save-run";
 import { lazyModule } from "../lazy-module";
 import "./publish-menu.css";
 
@@ -23,42 +23,17 @@ const part = <T>(load: () => Promise<T>) => load().catch(() => {
   throw new Error("Publishing could not load. Reload this tab, then publish again. Your drafts are kept.");
 });
 
-// Paths a save was refused for, by draft key: GitHub changed them (or
-// deleted them, `gone`) since their drafts began. Each is said until its
-// draft is discarded or moves on from the blob it was sent with (kept over
-// GitHub's version, kept as a new file, found equal to it).
-const refused = new Map<string, { path: string; baseSha: string | null; gone: boolean }>();
-function refusedIn(scope: DraftScope) {
-  const store = draftStore();
-  const out: { path: string; gone: boolean }[] = [];
-  for (const [key, entry] of refused) {
-    if (key !== draftKey(scope, entry.path)) continue;
-    const draft = store.get(scope, entry.path);
-    if (!draft || draft.baseSha !== entry.baseSha) refused.delete(key);
-    else out.push(entry);
-  }
-  return out;
-}
-/** What the refused paths still waiting in `scope` need, or nothing. */
-function refusedNotice(scope: DraftScope) {
-  const waiting = refusedIn(scope);
-  const changed = waiting.filter((entry) => !entry.gone).map((entry) => entry.path);
-  const gone = waiting.filter((entry) => entry.gone).map((entry) => entry.path);
-  if (!waiting.length) return "";
-  return [
-    changed.length ? `GitHub changed these files: ${changed.join(", ")}. Refresh and review the latest version before publishing.` : "",
-    gone.length ? `GitHub deleted these files since your drafts began: ${gone.join(", ")}. Discard those drafts or keep them as new files in Publish.` : "",
-    "Your drafts are kept.",
-  ].filter(Boolean).join(" ");
-}
+// The files GitHub refused, once a save was: every menu of this page reads the same list.
+const loadRefusals = lazyModule(() => import("../refusals"));
+let refusals: Awaited<ReturnType<typeof loadRefusals>> | undefined;
 
 export function createPublishMenu(options: {
   scope: DraftScope;
   currentPath: string;
   onPublished: (result: PublishResult, submitted: SavedDraft[]) => void;
   onExpired: () => void;
-  /** A save failed with this menu gone or its panel closed, so the panel does not show it. A refusal for another account (AccountChanged) closes the panel first. `about`: its files. */
-  onFailed?: (error: unknown, about: readonly { path: string }[]) => void;
+  /** A save failed with this menu gone or its panel closed, so the panel does not show it. A refusal for another account (AccountChanged) closes the panel first. `about`: its files. Without an error: what was told is over (the next save starts, or its refused files are settled). */
+  onFailed?: (error?: unknown, about?: readonly { path: string }[]) => void;
   /** Asks to discard every draft of the branch. */
   onDiscardAll?: () => void;
   /** Restores a deletion or moves a renamed file back (the caller also puts back what went with it). */
@@ -160,7 +135,8 @@ export function createPublishMenu(options: {
     // Nothing left to save again: the failure has been shown, and goes.
     if (resetMessage && !records.length) save.failed = undefined;
     // A refusal is said until every file it named is settled, another failure until the next save.
-    const waiting = refusedNotice(options.scope), notice = waiting || save.failed;
+    const waiting = refusals?.refusedNotice(options.scope), notice = [waiting, save.failed].filter(Boolean).join(" ");
+    if (refusing && !waiting) options.onFailed?.();
     if (notice) message.textContent = notice;
     else if (resetMessage || refusing || showingDeploy || message.textContent === pendingText) showDeploy();
     refusing = Boolean(waiting);
@@ -313,6 +289,7 @@ export function createPublishMenu(options: {
     // The files and renames chosen now are what goes out, with their newest content; nothing that comes later is added.
     const picked = listChanges(drafts()).filter(selected);
     if (!picked.length) { refresh(false); message.textContent = "Nothing selected to publish."; return; }
+    options.onFailed?.();
     await runSave(save, picked, {
       // A page just opened again catches up with its live room first (at most about 5 s; Lex's choice A, ticket am-59), so
       // the room's copy notes the save; the button says so meanwhile. The drafts are read after: catching up can change them.
@@ -323,10 +300,10 @@ export function createPublishMenu(options: {
         try { await publish(chosen); }
         finally { settled?.(); }
       },
-      expired: () => options.onExpired(), tell: error => tellAway(error, picked),
+      expired: () => options.onExpired(), tell: error => tellAway(error, (error as SaveError).about ?? picked),
     });
   }
-  /** Sends the changes `chosen`; throws what went wrong. A session that ended and files GitHub refused are said on the way. */
+  /** Sends the changes `chosen`; throws what went wrong. A session that ended is said on the way. */
   async function publish(chosen: FileChange[]) {
     const submitted: SavedDraft[] = chosen.flatMap(change => change.drafts);
     // Uploaded files go up first; the button says so, then goes back to saving. What sends them is there before anything is saved.
@@ -338,7 +315,7 @@ export function createPublishMenu(options: {
       moveSave(save, "Publishing…");
     };
     // One commit of `files` on top of `base`; resolves to nothing when the
-    // session expired or GitHub changed files (said in the menu).
+    // session expired.
     async function post(files: PublishFile[], base: string | undefined, authors: SaveAuthor[]): Promise<PublishResult | undefined> {
       // A page typed on together notes the save in its live room's copy, and the commit names that copy (ticket am-59):
       // the others in the room then take the commit as the room's own save, not as an outside change.
@@ -352,18 +329,16 @@ export function createPublishMenu(options: {
       });
       if (response.status === 401) { options.onExpired(); return undefined; }
       const data = await response.json();
+      let refusal: SaveError | undefined;
       if (response.status === 409 && data.conflicts?.length) {
-        for (const path of data.conflicts as string[]) {
-          const sent = submitted.find((draft) => draft.path === path);
-          if (sent) refused.set(draftKey(options.scope, path), { path, baseSha: sent.baseSha, gone: Boolean(data.gone?.includes(path)) });
-        }
-        // A refused file can settle by itself (the newer commit folds in). Then nothing waits, and the save failed like any other.
-        // The save goes on until then, so no other one starts in between, in this tab or another.
+        // A refused file can settle by itself (the newer commit folds in). The save goes on until that is looked into, so no
+        // other one starts in between, in this tab or another.
         await options.onRefused?.();
-        const left = refusedNotice(options.scope);
-        if (left) return void tellAway(new Error(left), refusedIn(options.scope));
+        // Without the list, the answer's own words are said.
+        refusals = await loadRefusals().catch(() => undefined);
+        refusal = refusals?.refuse(options.scope, submitted, data);
       }
-      if (!response.ok) throw accountChanged(data, options.scope.account) ?? new Error(data.error ?? "Publishing failed. Your drafts are kept.");
+      if (!response.ok) throw refusal ?? accountChanged(data, options.scope.account) ?? new Error(data.error ?? "Publishing failed. Your drafts are kept.");
       return data as PublishResult;
     }
     const head = options.head?.();
@@ -394,6 +369,7 @@ export function createPublishMenu(options: {
     }
     if (!data) return;
     // Reconcile even if the user navigated away while the request was in flight.
+    refusals?.settle(options.scope, submitted);
     options.onPublished(data, submitted);
     // Another file's menu says it when this one is gone.
     if (disposed && !save.draws.size) return;
