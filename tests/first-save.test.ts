@@ -6,6 +6,7 @@ import { AccountChanged } from "../src/account-writes";
 import type { SavedDraft } from "../src/drafts";
 import { listChanges } from "../src/file-changes";
 import { saveFirst } from "../src/first-save";
+import type { SaveError } from "../src/save-run";
 import { forEachAwait } from "./support/await-race";
 
 const draft = (path: string): SavedDraft =>
@@ -13,15 +14,15 @@ const draft = (path: string): SavedDraft =>
 const file = (path: string): PublishFile => ({ path, baseSha: null, content: path });
 const home = "index.html", css = "styles/site.css";
 
-/** A first save of `paths`; `fail` is thrown by the second commit, `refused` answers it with nothing. */
-function scenario(paths: string[], end: { fail?: unknown; refused?: boolean } = {}, port = <A extends unknown[], T>(_name: string, work: (...args: A) => Promise<T>) => work) {
+/** A first save of `paths`; `fail` is thrown by the second commit, `ended`: the sign-in ended by then, so it answers nothing. */
+function scenario(paths: string[], end: { fail?: unknown; ended?: boolean } = {}, port = <A extends unknown[], T>(_name: string, work: (...args: A) => Promise<T>) => work) {
   const log: string[] = [], bases: string[] = [];
   const commit = port("commit", async (files: PublishFile[], base: string, drafts: SavedDraft[]) => {
     bases.push(base);
     const names = files.map(entry => entry.path).join();
     assert.equal(drafts.map(entry => entry.path).join(), names, "each commit goes with its own drafts");
     if (bases.length === 2 && end.fail) throw end.fail;
-    if (bases.length === 2 && end.refused) return undefined;
+    if (bases.length === 2 && end.ended) return undefined;
     const result: PublishResult = { commit: `c${bases.length}`, branch: "main", url: "", unchanged: false, files: files.map(entry => ({ path: entry.path, sha: "s" })) };
     return { result, settle: () => { log.push(`settle ${names}`); } };
   });
@@ -68,7 +69,10 @@ test("when the rest is not saved, the first file is GitHub's and the notice says
   assert.equal(other.message, `${said}: this browser is no longer signed in as lex.`);
   const ended = Object.assign(new Error("Expired"), { status: 401 });
   assert.equal(await failed(ended), ended, "an ended sign-in goes to its own page");
-  const { log, done } = scenario([home, css], { refused: true });
-  assert.equal(await done, undefined, "refused files were said on the way");
+  const about = [{ path: css }];
+  const refused = await failed(Object.assign(new Error("GitHub changed these files."), { about })) as SaveError;
+  assert.deepEqual([refused.message, refused.about, refused.stays], [`${said}. GitHub changed these files.`, about, `${said}.`], "refused files: the saved one stays said");
+  const { log, done } = scenario([home, css], { ended: true });
+  assert.equal(await done, undefined, "the ended sign-in was said on the way");
   assert.deepEqual(log, kept);
 });

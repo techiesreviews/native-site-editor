@@ -2,12 +2,13 @@
 import { AccountChanged } from "./account-writes";
 import type { SavedDraft } from "./drafts";
 import type { FileChange } from "./file-changes";
+import type { SaveError } from "./save-run";
 import { EMPTY_COMMIT, type PublishFile, type PublishResult } from "../shared/types";
 
 /**
  * GitHub makes its first commit from one text file (worker/publish.ts), the home page when it is chosen; the rest, uploads
  * included, follow on top of it. When the rest is not saved, the first commit stands, and what went wrong says so.
- * `commit` sends one commit with `drafts`; nothing when that was said on the way.
+ * `commit` sends one commit with `drafts`; nothing when the sign-in ended, which is said on the way.
  */
 export async function saveFirst(chosen: FileChange[], files: PublishFile[], ports: {
   account: string;
@@ -36,7 +37,9 @@ export async function saveFirst(chosen: FileChange[], files: PublishFile[], port
     if ((error as { status?: number }).status === 401) throw error;
     const said = `${first.path} is saved on GitHub. The other files are still drafts`;
     if (error instanceof AccountChanged) throw new AccountChanged(`${said}: this browser is no longer signed in as ${ports.account}.`, ports.account);
-    throw new Error(`${said}. ${error instanceof Error ? error.message : ""}`.trim());
+    // Files GitHub refused are named by the menu while they wait; that the first one is saved stays said beside them.
+    const { about } = error as SaveError;
+    throw Object.assign(new Error(`${said}. ${error instanceof Error ? error.message : ""}`.trim()), about && { about, stays: `${said}.` });
   }
   started.settle();
   if (!after) { ports.published(started.result, saved); return; }

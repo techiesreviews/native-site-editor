@@ -42,6 +42,23 @@ test("a failure is kept until the next save starts", () => {
   assert.equal(save.failed, undefined);
 });
 
+test("files GitHub refused are the menu's to name: of that failure only what stays is kept", async () => {
+  const save = saveRun(main), picked = listChanges([draft("index.html")]), about = [{ path: "index.html" }];
+  const fail = async (error: Error) => {
+    const told: unknown[] = [];
+    await runSave(save, picked, {
+      ready: () => undefined, now: () => picked, gone: () => false, expired: () => assert.fail("still signed in"),
+      publish: () => Promise.reject(error), tell: caught => { told.push(caught); },
+    });
+    assert.deepEqual(told, [error]);
+    return save.failed;
+  };
+  assert.equal(await fail(new Error("GitHub is unavailable.")), "GitHub is unavailable.");
+  assert.equal(await fail(Object.assign(new Error("GitHub changed these files."), { about, stays: "" })), "");
+  assert.equal(await fail(Object.assign(new Error("index.html is saved. GitHub changed these files."), { about, stays: "index.html is saved." })), "index.html is saved.");
+  moveSave(save);
+});
+
 test("what was picked goes out with its newest content, and nothing that came later", () => {
   const never = () => false;
   const picked = listChanges([draft("index.html"), draft("new.html", { baseSha: null }), ...renamed("a.html", "b.html")]);

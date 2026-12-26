@@ -706,13 +706,18 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
 
   // Said on the notice bar, with the way to one of its files that is still there, a draft first, else to the Publish panel
   // when it lists anything; for a site or branch not shown now, its note in the repository menu opens its Publish panel, which says why.
-  function saveFailed(scope: DraftScope, error: unknown, about: readonly { path: string }[]) {
+  // Without an error, that is over: the notice goes, unless it says something else by now.
+  let told: ChildNode | null = null;
+  function saveFailed(scope: DraftScope, error?: unknown, about: readonly { path: string }[] = []) {
+    const notice = ports.element("notice");
+    if (!error) { if (told && told === notice.firstChild) notices.clearError(); return; }
     if (!(error instanceof AccountChanged) && !holdsDraftScope(session.current().scope, scope)) { ports.finishedWork.add(scope, "failed"); return; }
     const left = about.map(file => file.path).filter(path => pathNow(path) === "file");
     const to = left.find(path => draftStore().get(scope, path)) ?? left[0];
     notices.errorMessage(error instanceof AccountChanged || left.includes(ports.appStore.openFile.value!) ? error
       : new NoticeError((error as Error).message, to ? [[`Open ${to}`, () => void openAfter(to).catch(notices.errorMessage)]]
-        : draftStore().list(scope).length ? [["Show changes", () => showChanges(document)]] : []));
+        : draftStore().list(scope).length && document.querySelector(".publish-menu__more") ? [["Show changes", () => showChanges(document)]] : []));
+    told = notice.firstChild;
   }
 
   function adopt(result: Snapshot) {

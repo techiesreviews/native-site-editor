@@ -16,6 +16,9 @@ export interface SaveRun {
   readonly draws: Set<() => void>;
 }
 
+/** What went wrong with a save. `about`: the files GitHub refused, which the menu names by itself while they wait. `stays`: what is kept of such an error, instead of its message. */
+export interface SaveError extends Error { about?: readonly { path: string }[]; stays?: string }
+
 const runs = new Map<string, SaveRun>();
 export function saveRun(scope: DraftScope): SaveRun {
   const key = draftKey(scope, "");
@@ -60,7 +63,8 @@ export async function runSave(run: SaveRun, picked: readonly FileChange[], ports
   } catch (error) {
     if ((error as { status?: number }).status === 401) ports.expired();
     else {
-      failed = error instanceof Error ? error.message : "Publishing failed. Your drafts are kept.";
+      const { stays, message } = error as SaveError;
+      failed = stays ?? message ?? "Publishing failed. Your drafts are kept.";
       ports.tell(error);
     }
   } finally {
