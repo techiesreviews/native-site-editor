@@ -719,3 +719,143 @@ test("an edit link that is cut short says so", async ({ browser, baseURL }) => {
   await visitor.context.close();
   expect(pageErrors).toEqual([]);
 });
+
+test("a guest's dropped line locks typing until a fresh page and restores the missing letters once", async ({ page: lex, context, browser, baseURL }) => {
+  test.setTimeout(120_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openEditor(lex, baseURL);
+  await editorMounted(lex);
+  const link = await share(lex);
+  const anna = await guest(browser);
+  try {
+    let cut = async () => {};
+    let block = false, missing = 0, waitForPage = false;
+    const held: (() => void)[] = [];
+    await anna.page.routeWebSocket(/\/api\/live\/guest/, socket => {
+      const server = socket.connectToServer();
+      cut = () => server.close({ code: 4000 });
+      socket.onMessage(message => {
+        if (block && typeof message !== "string") { missing++; return; }
+        server.send(message);
+      });
+      server.onMessage(message => {
+        if (waitForPage && typeof message !== "string") held.push(() => socket.send(message));
+        else socket.send(message);
+      });
+    });
+    const frame = await joins(anna, link, "Anna");
+    const title = frame.locator(".hero h1");
+    const canvas = anna.page.locator(".live-guest__canvas");
+    await clickOnText(title);
+    await anna.page.keyboard.press("Control+End");
+    await anna.page.keyboard.type(" mid");
+    await expect.poll(() => source(lex)).toContain(heading + " mid");
+    await expect(title).toHaveText(heading + " mid");
+    block = true;
+    await anna.page.keyboard.type("word");
+    await expect(title).toHaveText(heading + " midword");
+    await expect.poll(() => missing).toBeGreaterThanOrEqual(4);
+    waitForPage = true;
+    await cut();
+    await expect(canvas).toHaveAttribute("inert", "");
+    await expect(anna.page.locator(".live-guest__status")).toBeVisible();
+    block = false;
+    await expect.poll(() => held.length, { timeout: 20_000 }).toBeGreaterThan(0);
+    await expect(canvas).toHaveAttribute("inert", "");
+    await anna.page.keyboard.type("ignored");
+    waitForPage = false;
+    held.splice(0).forEach(send => send());
+    await expect(canvas).not.toHaveAttribute("inert", "", { timeout: 20_000 });
+    await expect.poll(() => source(lex), { timeout: 20_000 }).toContain(heading + " midword</h1>");
+    await expect(title).toHaveText(heading + " midword");
+
+    // A word still being composed has no text-edit message until the frame finishes it.
+    await clickOnText(title);
+    await expect(title).toHaveAttribute("contenteditable", /.+/);
+    await title.evaluate(el => {
+      el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      el.textContent += "字";
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+    });
+    await cut();
+    await expect(canvas).toHaveAttribute("inert", "");
+    await expect.poll(() => source(lex), { timeout: 20_000 }).toContain(heading + " midword字</h1>");
+    await expect(canvas).not.toHaveAttribute("inert", "", { timeout: 20_000 });
+
+    // The host changes the same heading before the guest returns. Leave the guest's words for copying.
+    await clickOnText(title);
+    await anna.page.keyboard.press("Control+End");
+    block = true;
+    missing = 0;
+    await anna.page.keyboard.insertText(" guest");
+    await expect.poll(() => missing).toBeGreaterThan(0);
+    waitForPage = true;
+    await cut();
+    await expect(canvas).toHaveAttribute("inert", "");
+    block = false;
+    await typeInLex(lex, ".hero h1", " host");
+    await expect.poll(() => source(lex)).toContain("字 host");
+    await expect.poll(() => held.length, { timeout: 20_000 }).toBeGreaterThan(0);
+    waitForPage = false;
+    held.splice(0).forEach(send => send());
+    await expect(canvas).not.toHaveAttribute("inert", "", { timeout: 20_000 });
+    await expect(anna.page.locator(".live-guest__status")).toContainText("字 guest");
+    await expect(title).toHaveText(heading + " midword字 host");
+    // Lose another edit, then stop sharing while the returning guest still waits for the page.
+    await clickOnText(title);
+    await anna.page.keyboard.press("Control+End");
+    block = true;
+    missing = 0;
+    await anna.page.keyboard.insertText(" offline");
+    await expect(title).toHaveText(heading + " midword字 host offline");
+    await expect.poll(() => missing).toBeGreaterThan(0);
+    waitForPage = true;
+    await cut();
+    await expect(canvas).toHaveAttribute("inert", "");
+    block = false;
+    await expect.poll(() => held.length, { timeout: 20_000 }).toBeGreaterThan(0);
+    await lex.locator(".repository-menu__trigger").click();
+    await editRow(lex).click();
+    await expect(ended(anna.page)).toBeVisible();
+    await expect(anna.page.locator(".live-guest__note-detail")).toContainText("字 guest");
+    await expect(anna.page.locator(".live-guest__note-detail")).toContainText("字 host offline");
+    expect(await source(lex)).not.toContain(" host offline");
+    expect(pageErrors).toEqual([]);
+  } finally { await anna.context.close(); }
+});
+
+test("a send that fails after delivery still puts the guest’s word on the page once", async ({ page: lex, context, browser, baseURL }) => {
+  test.setTimeout(120_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openEditor(lex, baseURL);
+  await editorMounted(lex);
+  const link = await share(lex);
+  const anna = await guest(browser);
+  try {
+    const frame = await joins(anna, link, "Anna");
+    const title = frame.locator(".hero h1");
+    const canvas = anna.page.locator(".live-guest__canvas");
+    await clickOnText(title);
+    await expect(title).toHaveAttribute("contenteditable", /.+/);
+    await anna.page.keyboard.press("Control+End");
+    const word = " delivered" + "x".repeat(90);
+    await anna.page.evaluate(() => {
+      const send = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (data) {
+        send.call(this, data);
+        // Only the pasted text is this large. Fail after the browser has taken it.
+        if (this.url.includes("/api/live/guest") && data instanceof ArrayBuffer && data.byteLength > 260) {
+          WebSocket.prototype.send = send;
+          throw new Error("Connection interrupted");
+        }
+      };
+    });
+    await anna.page.keyboard.insertText(word);
+    await expect.poll(() => anna.sockets.length, { timeout: 20_000 }).toBeGreaterThan(1);
+    await expect(canvas).not.toHaveAttribute("inert", "", { timeout: 20_000 });
+    await expect(title).toHaveText(heading + word);
+    expect(await source(lex)).toContain(heading + word + "</h1>");
+
+    expect(pageErrors).toEqual([]);
+  } finally { await anna.context.close(); }
+});

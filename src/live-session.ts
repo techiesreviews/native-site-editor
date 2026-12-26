@@ -18,6 +18,7 @@
 // link refuses from then on.
 
 // The room itself (src/live-room.ts) loads with the first share or join, never with the editor.
+import { sourceText } from "../shared/html-source";
 import type { LivePeer, LiveRoom, openLiveRoom } from "./live-room";
 import type { LiveAccess } from "../shared/live-room";
 import type { JsonValue } from "../shared/agent-command";
@@ -27,7 +28,7 @@ import { b64u, sessionWire } from "./live-wire";
 // The wire and the room key's encoding live in src/live-wire.ts, which preview links' pages share without this module.
 export { importSessionKey, randomId, sessionWire } from "./live-wire";
 import type { GuestContext, GuestEditHandlers, GuestTextEdit, MirrorMessage, NativePreview } from "./components/native-preview";
-import { GUEST_OTHER_PAGE, GUEST_REASON_CHARS, guestPicturePath, guestReason, readGuestChange, type GuestChange, type GuestPageChange } from "./guest-changes";
+import { sameGuestTag, GUEST_OTHER_PAGE, GUEST_REASON_CHARS, guestPicturePath, guestReason, readGuestChange, type GuestChange, type GuestPageChange } from "./guest-changes";
 import type { PageTextCaret } from "./components/page-caret-port";
 import type { SessionCaret } from "./live-session-carets";
 
@@ -39,7 +40,8 @@ export const LIVE_SESSION_PATH = "/live";
  * that changed them, and to one guest (`to`) whether their change was written (and why not), the page's sources and thumbnails.
  * `got` (TOOLS-385): one part of that guest's message in parts arrived, so their wait for its answer starts again. */
 export type HostMessage =
-  | { t: "render"; payload: Extract<MirrorMessage, { kind: "render" }>["payload"]; typed: Record<string, number>; colours: Record<string, string>; n: number }
+  | { t: "receipt"; to: string; seq: number; done: boolean }
+  | { t: "render"; receipts?: true; results?: Record<string, [number, boolean][]>; payload: Extract<MirrorMessage, { kind: "render" }>["payload"]; typed: Record<string, number>; colours: Record<string, string>; n: number }
   | { t: "assets"; assets: Extract<MirrorMessage, { kind: "assets" }>["assets"] }
   | { t: "carets"; carets: SessionCaret[] }
   | { t: "context"; context: GuestContext }
@@ -53,7 +55,7 @@ export type HostMessage =
  * it, with the number of the render it was made on (`seen`); a request for the page's sources (the image popup reads
  * them); or for some site pictures' thumbnails. `hold` comes before an upload's bytes: it keeps the render the upload
  * names while the bytes travel, however many renders come meanwhile. */
-export type GuestMessage = { t: "edit"; edit: GuestTextEdit; seq: number; session: number } | { t: "caret"; caret: PageTextCaret | null }
+export type GuestMessage = { t: "edit"; edit: GuestTextEdit; seen?: number; recover?: true; seq: number; session: number } | { t: "caret"; caret: PageTextCaret | null }
   | { t: "change"; change: GuestChange; ask: number; seen: number } | { t: "sources"; ask: number } | { t: "want"; paths: string[] }
   | { t: "hold"; seen: number };
 /** How many thumbnails one request may ask for. */
@@ -126,8 +128,11 @@ export async function startSharing(ports: SharePorts) {
   const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
   const raw = b64u.encode(new Uint8Array(await crypto.subtle.exportKey("raw", key)));
   const link = `${location.origin}${LIVE_SESSION_PATH}?${new URLSearchParams({ s: token })}#${new URLSearchParams({ k: raw, site: ports.site, by: ports.host })}`;
-  // Each guest's typing written so far, by their frame's numbering; and the guests in the session.
+  // Each guest's typing handled so far, by their frame's numbering; and the guests in the session.
   const typed: Record<string, number> = {};
+  // A retry can follow the original while it is still writing. Check inside the same queue.
+  // An old number never writes again, even after its individual result has expired.
+  const receipts = new Map<string, Map<number, boolean>>();
   let guests: SessionGuest[] = [];
   let ended = false;
   let mirror: ReturnType<NativePreview["mirror"]> | undefined;
@@ -184,6 +189,7 @@ export async function startSharing(ports: SharePorts) {
     if (!preview || ended || !guests.length) return;
     carets.again();
     context = "";
+    let whole = true;
     mirror = preview.mirror((message) => {
       if (!ports.holds()) { end(); return; }
       if (message.kind !== "render") { wire.send({ t: "assets", assets: message.assets } satisfies HostMessage); return; }
@@ -196,7 +202,10 @@ export async function startSharing(ports: SharePorts) {
       const n = ++renders;
       if (page) shown.set(n, page);
       if (shown.size > GUEST_RENDERS_KEPT) shown.delete(shown.keys().next().value!);
-      wire.send({ t: "render", payload: message.payload, typed, colours: Object.fromEntries(guests.map((guest) => [guest.id, guest.colour])), n } satisfies HostMessage);
+      // A full page also covers receipts lost on the way out, including the answer to a retry.
+      const results = whole ? Object.fromEntries(guests.map(({ id }) => [id, [...receipts.get(id) ?? []]])) : undefined;
+      whole = false;
+      wire.send({ t: "render", receipts: true, results, payload: message.payload, typed, colours: Object.fromEntries(guests.map((guest) => [guest.id, guest.colour])), n } satisfies HostMessage);
     }, end);
   };
   // A message counts only from a guest's own socket, as the relay names it: never from someone claiming their id.
@@ -214,12 +223,26 @@ export async function startSharing(ports: SharePorts) {
     writing = writing.then(async () => {
       if (ended || !ports.holds()) return;
       const preview = ports.preview();
-      const done = await preview?.guestTextEdit({ path: edit.path, node: edit.node, before: edit.before, after: edit.after, live: edit.live === true },
-        `${from.id}:${message.session}`);
+      const seq = message.seq;
+      const numbered = Number.isSafeInteger(message.seen) && Number.isSafeInteger(seq) && seq > 0;
+      const results = receipts.get(from.id) ?? new Map<number, boolean>();
+      const answer = (done: boolean) => {
+        if (numbered) wire.send({ t: "receipt", to: from.id, seq, done } satisfies HostMessage);
+        if (!done || message.recover) preview?.refresh();
+      };
+      if (numbered && seq <= (typed[from.id] ?? 0)) { answer(results.get(seq) === true); return; }
+      const page = message.recover && numbered && message.seen !== undefined ? shown.get(message.seen) : undefined;
+      const done = Boolean((!message.recover || page?.path === edit.path) && await preview?.guestTextEdit(
+        { path: edit.path, node: edit.node, before: edit.before, after: edit.after, live: edit.live === true },
+        `${from.id}:${message.session}`, page ? recoveryCheck(page.source, edit) : undefined));
       if (ended || !ports.holds()) return;
-      typed[from.id] = Math.max(typed[from.id] ?? 0, message.seq);
-      // Not written (the page changed under it): the guest's copy drops the typed text with the next render.
-      if (!done) preview?.refresh();
+      typed[from.id] = Math.max(typed[from.id] ?? 0, seq);
+      if (numbered) {
+        results.set(seq, done);
+        if (results.size > 256) results.delete(results.keys().next().value!);
+        receipts.set(from.id, results);
+      }
+      answer(done);
     });
   };
   // A picture, link, crop, heading, size or bold change is written in turn with the typing, as this tab's own change
@@ -302,7 +325,7 @@ export async function startSharing(ports: SharePorts) {
     }
     for (const guest of guests) if (!next.some((known) => known.id === guest.id)) colours.forget(guest.id);
     for (const guest of next) guest.colour = String(colours.colour(guest.id));
-    const joined = next.some((guest) => !guests.some((known) => known.id === guest.id));
+    const joined = next.some((guest) => !guests.some((known) => known.id === guest.id && known.peer === guest.peer));
     const same = next.length === guests.length && !joined;
     guests = next;
     for (const guest of guests) if (members.get(guest.peer) === "guest") known.set(guest.peer, guest);
@@ -338,3 +361,15 @@ export async function startSharing(ports: SharePorts) {
 }
 
 export type SyncedSession = Awaited<ReturnType<typeof startSharing>>;
+
+
+/** After a disconnect, only the same place with the exact preceding words can take a missing letter.
+ * Earlier letters may have changed the inside of the element since the render the guest saw. */
+export function recoveryCheck(seen: string, edit: GuestTextEdit): NonNullable<Parameters<NativePreview["guestTextEdit"]>[2]> {
+  return (now, locate) => {
+    const old = locate(seen, edit.node), here = locate(now, edit.node);
+    if (!old?.close || !here?.close || !sameGuestTag(seen, now, old.tag, here.tag)) return false;
+    const plain = (value: string) => value.replace(/\u00a0/g, " ");
+    return plain(sourceText(now.slice(here.tag.end, here.close.start)).text) === plain(edit.before);
+  };
+}

@@ -119,3 +119,15 @@ button, input { font: inherit; color: inherit; }
   .live-guest__waiting { margin: auto; }
   .live-guest__frame { flex: 1 1 auto; block-size: auto; }
 }
+
+/* Unconfirmed words stay selectable even when the edited element disappeared. */
+.live-guest__status--copy, .live-guest__note-detail {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.live-guest__status--copy {
+  flex: 1 1 70%;
+  max-block-size: 30dvh;
+  overflow: auto;
+}

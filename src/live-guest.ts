@@ -14,6 +14,7 @@ import "./ui/inline-field/inline-field.css";
 import "./ui/row-menu/row-menu.css";
 import "./components/person-chip.css";
 import "./live-guest.css";
+import { guestRecovery } from "./guest-recovery";
 import { runtimeDoc } from "./components/preview-frame-doc";
 import { createPreviewLink, iframeFramePort } from "./components/preview-link";
 import { createGuestCarets, sessionCaretList } from "./components/guest-carets";
@@ -113,6 +114,7 @@ const refusal = (why: number | undefined): "ended" | "invalid" | "later" =>
 
 /** One try to get into the session's room with the link's key, within JOIN_WAIT_MS. Once in, `closed` hears how it ended. */
 async function enter(shared: Shared, key: CryptoKey, presence: SessionPresence, hooks: {
+  dropped(): void;
   message(bytes: Uint8Array, from: { peer: string; access: LiveAccess }): void; peers(peers: ReadonlyMap<string, LivePeer>): void; closed(why: number | undefined): void;
 }): Promise<Entry> {
   const { openLiveRoom } = await import("./live-room");
@@ -126,6 +128,7 @@ async function enter(shared: Shared, key: CryptoKey, presence: SessionPresence, 
       toTabs: true,
       onMessage: (bytes, from) => hooks.message(bytes, from),
       onPeers: (peers) => { if (settled) hooks.peers(peers); },
+      onDropped: () => { if (settled) hooks.dropped(); },
       onClosed: (why) => { if (settled) hooks.closed(why); else settle({ refused: refusal(why) }); },
     });
     // No answer in time (no connection: the room would go on trying): stop, so the page offers Join again.
@@ -150,29 +153,46 @@ async function join(shared: Shared, name: string): Promise<"in" | "ended" | "inv
   let view: ReturnType<typeof showSession> | undefined;
   let left = false;
   // The page comes only from the sharing tab, as the relay names the sender: another guest cannot send a page of its own.
-  const wire = sessionWire<HostMessage>(() => room, (message, from) => { if (from.access === "editor") view?.receive(message); }, () => undefined);
-  const ended = () => { left = true; view?.close(); note(ENDED, shared.by ? `${shared.by} stopped sharing. Ask for a new link to edit again.` : "Ask for a new link to edit again."); };
+  const wire = sessionWire<HostMessage>(() => room, (message, from) => {
+    if (!left && from.access === "editor") view?.receive(message);
+  }, () => {
+    // A failed send need not be followed by a close event. Replace that connection ourselves.
+    if (!room || left) return;
+    room.close();
+    room = undefined;
+    void rejoin(Date.now() + LIVE_HOST_GRACE_MS);
+  });
+  const ended = async () => {
+    left = true;
+    wire.reset();
+    const words = await view?.finish();
+    view?.close();
+    const detail = shared.by ? `${shared.by} stopped sharing. Ask for a new link to edit again.` : "Ask for a new link to edit again.";
+    note(ENDED, words ? `${detail} Copy your unconfirmed text below.\n${words}` : detail);
+  };
+  const dropped = () => { wire.reset(); view?.reconnecting(); };
   const hooks = {
+    dropped,
     message: (bytes: Uint8Array, from: { peer: string; access: LiveAccess }) => wire.receive(bytes, from),
     peers: (peers: ReadonlyMap<string, LivePeer>) => view?.people(peers),
     closed: (why: number | undefined) => {
       room = undefined;
       if (left) return;
-      if (why === LIVE_HOST_LOST) void rejoin(Date.now() + LIVE_HOST_GRACE_MS);
-      else ended();
+      if (why === LIVE_HOST_LOST || why === 410 && view?.paused()) void rejoin(Date.now() + LIVE_HOST_GRACE_MS);
+      else void ended();
     },
   };
   // The sharing tab's connection dropped: it may be back in a moment, so try again until the grace runs out.
   const rejoin = async (until: number) => {
-    view?.reconnecting(true);
+    dropped();
     while (!left && Date.now() < until) {
       const entry = await enter(shared, key, presence, hooks);
       if (left) { if ("room" in entry) entry.room.close(); return; }
-      if ("room" in entry) { room = entry.room; view?.reconnecting(false); view?.people(entry.room.peers()); return; }
+      if ("room" in entry) { room = entry.room; view?.people(entry.room.peers()); return; }
       if (entry.refused === "invalid") break;
       await new Promise((done) => setTimeout(done, REJOIN_EVERY_MS));
     }
-    if (!left) ended();
+    if (!left) void ended();
   };
   let entry: Entry;
   try { entry = await enter(shared, key, presence, hooks); } catch { return "later"; }
@@ -183,13 +203,14 @@ async function join(shared: Shared, name: string): Promise<"in" | "ended" | "inv
   view.people(entry.room.peers());
   // Leaving says so at once, so Lex's list of people is right. A page brought back from the browser's cache has no
   // room any more: it says the session is over for it.
-  addEventListener("pagehide", () => { left = true; room?.close(); }, { once: true });
-  addEventListener("pageshow", (event) => { if (event.persisted) ended(); });
+  addEventListener("pagehide", () => { left = true; wire.reset(); room?.close(); }, { once: true });
+  addEventListener("pageshow", (event) => { if (event.persisted) void ended(); });
   return "in";
 }
 
 /** The page being edited: a top bar with the site and who is here, and the frame. */
 function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, name: string, send: (message: GuestMessage) => void, me: string, makeEditBar: typeof createGuestEditBar) {
+  const recovery = guestRecovery(send);
   const site = shared.site || "This site";
   const bar = element("header", "live-guest__bar");
   const mark = element("span", "live-guest__mark", initialOf(site).letter);
@@ -198,6 +219,14 @@ function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, na
   people.setAttribute("aria-label", "In this session");
   const status = element("span", "live-guest__status", shared.by ? `Waiting for ${shared.by}…` : "Reconnecting…");
   status.setAttribute("role", "status");
+  const waitingText = status.textContent;
+  const showStatus = () => {
+    canvas.inert = recovery.paused();
+    const words = recovery.refused();
+    status.hidden = !canvas.inert && !words;
+    status.classList.toggle("live-guest__status--copy", !canvas.inert && Boolean(words));
+    status.textContent = canvas.inert ? waitingText : words ? `Copy your unconfirmed text below.\n${words}` : "";
+  };
   status.hidden = true;
   bar.append(mark, element("span", "live-guest__site", site), status, people);
   const canvas = element("div", "live-guest__canvas");
@@ -219,11 +248,11 @@ function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, na
   // whenever who is here changes: back after a dropped connection, Lex's tab has forgotten it.
   const carets = createGuestCarets(canvas, frame, frameLink, me);
   // The edit bar (TOOLS-185): Replace and Focus and crop on a picture, the address on a link; Lex's tab writes them.
-  const editBar = makeEditBar({ canvas, frame, frameLink, send, me, picture: (path) => held.get(path) });
+  const editBar = makeEditBar({ canvas, frame, frameLink, send: message => { if (!recovery.paused()) send(message); }, me, picture: (path) => held.get(path) });
   let caretTimer: ReturnType<typeof setTimeout> | undefined, caretNext: PageTextCaret | null | undefined, caretTold: PageTextCaret | null = null;
   const sendCaret = () => {
     caretTimer = undefined;
-    if (caretNext !== undefined) { caretTold = caretNext; send({ t: "caret", caret: caretNext }); }
+    if (!recovery.paused() && caretNext !== undefined) { caretTold = caretNext; send({ t: "caret", caret: caretNext }); }
     caretNext = undefined;
   };
   frameLink.on("text-caret", (message) => {
@@ -235,7 +264,7 @@ function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, na
   // Every asset the page has been sent, and those the frame holds: a fresh frame document gets them all again.
   const held = new Map<string, string>();
   const inFrame = new Map<string, string>();
-  let last: { payload: UpdatePayload; typed: number } | undefined;
+  let last: { payload: UpdatePayload; typed: number; n: number; receipts: boolean } | undefined;
   // Each guest's colour, as the sharing tab gave them; and who is here, drawn again when colours change.
   let guestColours: Record<string, string> = {};
   let present: ReadonlyMap<string, LivePeer> = new Map();
@@ -251,10 +280,10 @@ function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, na
     return { set, drop };
   };
   const draw = () => {
-    if (!ready || !last) return;
-    frameLink.stale();
+    if (!ready || !last || waitingForWhole) return;
+    frameLink.stale(String(last.n));
     const payload: UpdatePayload = { ...last.payload, assetChanges: owed(), typedSeq: last.typed, context: frameLink.context() };
-    frameLink.render(payload, {}, payload.route);
+    recovery.posted(frameLink.render(payload, {}, payload.route), last.typed, last.receipts);
     waiting.hidden = true;
     frame.hidden = false;
   };
@@ -266,16 +295,41 @@ function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, na
     theme();
     draw();
   });
+  frameLink.drawn((_, id) => {
+    if (!recovery.paused()) return;
+    recovery.drawn(id);
+    showStatus();
+  });
   // The text typed here goes to Lex's tab, which writes it; the next render says it is written (`typed`).
   frameLink.on("text-edit", (message) => {
-    send({ t: "edit", edit: { path: message.path, node: message.node, before: message.before, after: message.after, live: message.live }, seq: message.seq, session: message.session });
+    const seen = Number(message.context?.split("\n")[1]);
+    recovery.type({ t: "edit", seen, edit: { path: message.path, node: message.node, before: message.before, after: message.after, live: message.live }, seq: message.seq, session: message.session });
     editBar.typing(message.seq);
   });
 
+  // Finish a composed character before the next page can replace the frame's text.
+  const finishTyping = () => ready ? frameLink.ask({ type: "finish-typing" }, 1000) : undefined;
+  let waitingForWhole = true;
   return {
     receive(message: HostMessage) {
+      if (message.t === "receipt" && message.to === me) {
+        recovery.receipt(message.seq, message.done === true);
+        if (!message.done) {
+          editBar.refusedTyping();
+          showStatus();
+        }
+        return;
+      }
+      if (waitingForWhole && message.t === "render") {
+        if (!message.colours?.[me] || !message.payload?.components || !message.payload.styles || !message.payload.componentStyles) return;
+        waitingForWhole = false;
+      }
       if (editBar.receive(message)) return;
       if (message.t === "render" && message.payload && typeof message.payload === "object") {
+        const results = message.results?.[me];
+        if (Array.isArray(results)) for (const result of results) {
+          if (Array.isArray(result) && typeof result[1] === "boolean") recovery.receipt(result[0], result[1]);
+        }
         take(message.payload.assetChanges);
         const typed = message.typed && typeof message.typed[me] === "number" ? message.typed[me] : 0;
         // A render leaves out the components and stylesheets when they did not change: the last ones hold.
@@ -284,7 +338,7 @@ function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, na
         if (!("components" in message.payload) && before) { payload.components = before.components; payload.componentPaths = before.componentPaths; }
         if (!("styles" in message.payload) && before) payload.styles = before.styles;
         if (!("componentStyles" in message.payload) && before) payload.componentStyles = before.componentStyles;
-        last = { payload, typed };
+        last = { payload, typed, n: message.n, receipts: message.receipts === true };
         draw();
         const next = message.colours && typeof message.colours === "object" ? message.colours : {};
         if (JSON.stringify(next) !== JSON.stringify(guestColours)) { guestColours = next; this.people(present); }
@@ -309,10 +363,19 @@ function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, na
         person(shownName(name, "guest"), colourOf(me), true),
       );
     },
-    /** The sharing tab's connection dropped: the page waits for it, and takes no typing meanwhile. */
-    reconnecting(on: boolean) {
-      status.hidden = !on;
-      canvas.inert = on;
+    paused: recovery.paused,
+    reconnecting() {
+      recovery.drop();
+      waitingForWhole = true;
+      showStatus();
+      void finishTyping();
+      editBar.interrupt();
+    },
+    async finish() {
+      recovery.drop();
+      showStatus();
+      await finishTyping();
+      return recovery.words();
     },
     close() {
       stopTheme();
