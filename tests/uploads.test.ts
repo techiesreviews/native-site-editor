@@ -6,7 +6,6 @@ import { deleteFile, duplicateFile, listChanges, moveFile, publishFiles } from "
 import {
   MAX_UPLOAD_BYTES,
   WARN_IMAGE_BYTES,
-  addUpload,
   base64Of,
   formatBytes,
   gitBlobSha,
@@ -15,12 +14,10 @@ import {
   memoryUploadBytes,
   sweepUploads,
   uploadDataUrl,
-  uploadFileName,
   uploadKey,
-  uploadPath,
   uploadProblem,
-  uploadWarning,
 } from "../src/uploads.ts";
+import { addUpload, uploadFileName, uploadPath, uploadWarning } from "../src/add-upload.ts";
 import { postUpload, sendUploads } from "../src/send-uploads.ts";
 import { AccountChanged } from "../src/account-writes.ts";
 import { GitHub, HttpError } from "../worker/github.ts";
