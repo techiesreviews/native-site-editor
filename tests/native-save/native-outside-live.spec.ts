@@ -182,16 +182,18 @@ test("Publish right after a reload goes out when the room never answers: the wai
     // machine is. On the real clock a slow page could start its copy before Publish is pressed, or still wait for the room
     // when the save's wait ran out.
     await lex.context.clock.install();
+    asked = 0;
     await lex.page.reload();
     await expect(lex.page.locator("#status")).toContainText("Up to date with main", { timeout: 30_000 });
     await expect.poll(() => asked, { timeout: 20_000, intervals: [50] }).toBeGreaterThan(0);
-    // Its request is out, its wait for an answer (5 s) just started: the page's time stops a second on (the clock started
-    // at the test's own time), and moves only when the test moves it.
-    await lex.page.clock.pauseAt(Date.now() + 1_000);
+    // Its request is out, its wait for an answer (5 s) just started: the page's time jumps a second on and stops there,
+    // and moves only when the test moves it.
+    await lex.page.clock.pauseAt(await lex.page.evaluate(() => Date.now()) + 1_000);
     const before = await head(lex.page, baseURL);
     await publishButton(lex.page).click();
     const trigger = lex.page.locator(".publish-menu__trigger");
     await expect(trigger).toHaveText("Catching up…", { timeout: 2_000 });
+    expect(await lex.page.locator("html").getAttribute("data-sent"), "nothing sent before the waits ran out").toBeNull();
     // The room never answers: the page's wait for it and the save's (5 s each) run out, so the page starts its copy on its
     // own, and the save waits for that start (at most 5 s more, a time that does not pass here) and names the copy.
     await lex.page.clock.runFor(5_000);
