@@ -126,7 +126,6 @@ export function readGuestChange(value: unknown): GuestChange | undefined {
   return undefined;
 }
 
-
 /** The opening tag and its place among identical tags must still match. */
 export function sameGuestTag(seen: string, now: string, before: StartTag, after: StartTag) {
   if (seen === now) return true;

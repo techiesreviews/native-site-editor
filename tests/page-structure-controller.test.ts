@@ -351,12 +351,16 @@ test("letters typed while the page opens, the page left meanwhile, go into its d
   f.ports.nativePreview = { ...f.ports.nativePreview!, route: () => route };
   // Opening the page waits; meanwhile another page shows, so nothing opens.
   f.ports.view.restoreFile = async () => { await opening; };
-  const type = (before: string, after: string) => f.controller.applyNativeTextEdit({ path: PAGE, node: [0, 0], before, after, live: true, group: "g" });
+  const confirmed: string[] = [];
+  const type = (before: string, after: string) => f.controller.applyNativeTextEdit({
+    path: PAGE, node: [0, 0], before, after, live: true, group: "g", confirmed: () => confirmed.push(after),
+  }).then(() => assert.ok(confirmed.includes(after), "the write confirmed this letter before it resolved"));
   const steps = f.mem.steps().length;
   const letters = [type("A", "AB"), type("AB", "ABC"), type("ABC", "ABCD")];
   route = "/about/";
   opened();
   await Promise.all(letters);
+  assert.deepEqual(confirmed, ["AB", "ABC", "ABCD"]);
   assert.deepEqual(f.errors, []);
   assert.equal(f.mem.workspace.source(PAGE), "<main><section>ABCD</section><section>B</section></main>");
   assert.equal(f.mem.steps().length, steps + 1);
