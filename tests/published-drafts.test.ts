@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DraftStore, memoryDrafts, type SavedDraft } from "../src/drafts";
-import { deleteFile, listChanges, moveFile, publishFiles } from "../src/file-changes";
+import { deleteFile, listChanges, moveFile, pruneUnchanged, publishFiles } from "../src/file-changes";
+import { forEachAwait } from "./support/await-race";
 import { reconcilePublished } from "../src/published-drafts";
 
 const sha = "a".repeat(40), second = "b".repeat(40), path = "hero.png";
@@ -11,7 +12,7 @@ const disk = { length: 0, key: () => null, getItem: () => null, setItem() {}, re
 const result = { files: [{ path, sha }], branch: "main", commit: "commit", unchanged: false, url: "" };
 const models = { get: () => undefined, markSaved() {} };
 
-for (const baseSha of [null, "c".repeat(40)]) for (const action of ["replace", "delete", "rename", "move", "unchanged"]) {
+for (const baseSha of [null, "c".repeat(40)]) for (const action of ["replace", "delete", "rename", "move", "unchanged", "discard", "prune here", "prune elsewhere"]) {
   test(`late save of a ${baseSha ? "replacement" : "new upload"} after ${action}`, async () => {
     const db = memoryDrafts(), sent = { ...upload, baseSha };
     const open = async () => {
@@ -22,7 +23,9 @@ for (const baseSha of [null, "c".repeat(40)]) for (const action of ["replace", "
     const one = await open();
     one.save(sent);
     await one.flush();
-    const two = await open();
+    const two = action === "prune here" ? one : await open();
+    if (action === "discard") two.remove(sent, path);
+    if (action.startsWith("prune")) assert.deepEqual(await pruneUnchanged(two, sent, two.list(sent), () => ({ sha })), [path]);
     const to = action === "rename" ? "renamed.png" : "folder/hero.png";
     if (action === "replace") two.save({ ...sent, sourceSha: second });
     if (action === "delete") deleteFile(two, sent, { path });
@@ -32,11 +35,38 @@ for (const baseSha of [null, "c".repeat(40)]) for (const action of ["replace", "
     await one.flush();
     const saved = await open();
     const files = publishFiles(listChanges(saved.list(sent)));
-    if (action === "unchanged") assert.equal(files.length, 0);
+    if (action === "unchanged" || action === "discard" || action.startsWith("prune")) assert.equal(files.length, 0);
     else if (action === "replace") assert.deepEqual(files, [{ path, sha: second, baseSha: sha, content: "" }]);
     else {
-      assert.deepEqual(files.find(file => file.path === path), { path, baseSha: sha, delete: true, content: "" });
+      if (!baseSha) assert.equal(files.find(file => file.path === path), undefined);
+      else assert.deepEqual(files.find(file => file.path === path), { path, baseSha: sha, delete: true, content: "" });
       if (action !== "delete") assert.equal(files.find(file => file.path === to)?.sha, sha);
     }
   });
 }
+
+test("pruning at any picture settlement await never schedules a deletion", async () => {
+  await forEachAwait(race => {
+    const db = memoryDrafts();
+    const store = new DraftStore(disk, db), other = new DraftStore(disk, db);
+    const done = (async () => {
+      await store.load("test", () => import("../src/drafts-recovery"));
+      store.save(upload);
+      await store.flush();
+      await other.load("test", () => import("../src/drafts-recovery"));
+      const flush = store.flush.bind(store), refresh = store.refresh.bind(store), update = db.update.bind(db);
+      store.flush = race.port("flush", flush);
+      store.refresh = race.port("refresh", refresh);
+      db.update = race.port("update", update);
+      await reconcilePublished(result, [upload], store, models);
+    })();
+    return { done, other, db };
+  }, async ({ other }) => {
+    other.remove(upload, path);
+    await other.flush();
+  }, async ({ db }) => {
+    const next = new DraftStore(disk, db);
+    await next.load("test", () => import("../src/drafts-recovery"));
+    assert.deepEqual(next.list(upload), []);
+  });
+});

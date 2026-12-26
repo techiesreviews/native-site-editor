@@ -3,11 +3,9 @@ import type { DraftTextStore } from "./draft-store";
 import { reviseDrafts } from "./drafts-recovery";
 import { draftKey, type DraftStore, type SavedDraft } from "./drafts";
 
-/** A move of a new upload leaves no record at the old path. Now that it exists on
- * the branch, that path needs a deletion too. The destination keeps its own draft. */
-function rebase(sent: SavedDraft, sha: string, latest?: SavedDraft): SavedDraft | null {
-  if (!latest) return { version: 1, repoId: sent.repoId, account: sent.account, branch: sent.branch,
-    repo: sent.repo, path: sent.path, baseSha: sha, original: "", content: "", deleted: true, updatedAt: Date.now() };
+/** Pruning and Discard also remove the draft. Only an explicit deletion can remove the published picture. */
+function rebase(sent: SavedDraft, sha: string, latest?: SavedDraft): SavedDraft | null | undefined {
+  if (!latest) return;
   if (!latest.deleted && latest.opaque && latest.sourceSha === sha) return null;
   const { movedFrom: _from, ...draft } = latest;
   return { ...draft, baseSha: sha, original: sent.content, updatedAt: Date.now() };
