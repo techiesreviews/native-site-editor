@@ -1476,6 +1476,8 @@ test("a mock-up card is picked and found like any card, is not approved, and is 
   await expect(options.getByText("docs/wayfinder/atomic-catalogue/prototypes/55-menu.html", { exact: true })).toBeVisible();
   await expect(options.getByRole("button", { name: "Approve" })).toHaveCount(0);
   await expect(options.getByRole("spinbutton", { name: "X" })).toBeVisible();
+  // The cards it flew past have drawn: a state cell's frame still drawing can take the focus, and the keys with it.
+  await settled(page);
   // Search finds it by its name.
   await page.keyboard.press("/");
   await page.getByRole("combobox", { name: "Jump to a part" }).fill("share, live");
