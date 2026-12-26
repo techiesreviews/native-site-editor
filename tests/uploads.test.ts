@@ -218,3 +218,24 @@ test("an upload names the account it is for, and is refused when another is sign
     assert.deepEqual(named, [scope.account]);
   } finally { globalThis.fetch = realFetch; }
 });
+
+test("another tab cannot sweep bytes while staging or retaining Undo", async () => {
+  const otherTab = await import(`../src/uploads.ts?tab=${Date.now()}`) as typeof import("../src/uploads");
+  const bytes = memoryUploadBytes(), key = uploadKey(scope, gitSha(png));
+  const drafts = new DraftStore(memoryStorage());
+  const result = await addUpload({ drafts, scope, folder: "", file: file("hold.png", png), taken: () => false,
+    bytes: { ...bytes, async put(name, blob) {
+      await bytes.put(name, blob);
+      await otherTab.sweepUploads(bytes, scope, []);
+    } } });
+  assert.ok(result.ok);
+  assert.ok(await bytes.get(key));
+  const release = holdUploadDrafts(scope, drafts.list(scope));
+  try {
+    drafts.remove(scope, result.path);
+    await otherTab.sweepUploads(bytes, scope, []);
+    assert.ok(await bytes.get(key));
+  } finally { release(); }
+  await otherTab.sweepUploads(bytes, scope, []);
+  assert.equal(await bytes.get(key), undefined);
+});

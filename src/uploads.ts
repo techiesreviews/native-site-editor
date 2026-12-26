@@ -150,13 +150,24 @@ const adding = new Map<string, number>();
 /** Keep bytes from a sweep while an operation or history step owns them. */
 export function holdUploadKey(key: string) {
   adding.set(key, (adding.get(key) ?? 0) + 1);
+  // Queue the shared lock before a synchronous caller can drop the draft.
+  // Staging waits for it too, so a deletion already under way finishes before the put.
+  let unlock!: () => void, acquired!: () => void;
+  const released = new Promise<void>(resolve => { unlock = resolve; });
+  const ready = new Promise<void>(resolve => { acquired = resolve; });
+  if (navigator.locks) void navigator.locks.request("upload:" + key, { mode: "shared" }, () => {
+    acquired();
+    return released;
+  }).catch(acquired); // Storage can still be used when the browser denies locks.
+  else acquired();
   let held = true;
-  return () => {
+  return Object.assign(() => {
     if (!held) return;
     held = false;
+    unlock();
     const left = (adding.get(key) ?? 1) - 1;
     if (left) adding.set(key, left); else adding.delete(key);
-  };
+  }, { ready });
 }
 export const uploadKeyHeld = (key: string) => adding.has(key);
 
@@ -199,6 +210,7 @@ export async function addUpload(options: {
   // Kept from a sweep until its draft exists.
   const release = holdUploadKey(key);
   try {
+    await release.ready;
     await options.bytes.put(key, new Blob([data], { type }));
   } catch {
     release();
@@ -228,7 +240,7 @@ export async function sweepUploads(bytes: UploadBytes, scope: DraftScope, drafts
   const kept = new Set(drafts.filter((draft) => draft.upload && draft.sourceSha).map((draft) => uploadKey(scope, draft.sourceSha!)));
   const prefix = uploadKey(scope, "").slice(0, -3);
   for (const key of await bytes.keys())
-    if (key.startsWith(prefix) && !kept.has(key) && !adding.has(key)) await bytes.delete(key);
+    if (key.startsWith(prefix) && !kept.has(key) && !adding.has(key)) await (await import("./upload-sweep")).dropUnused(bytes, scope, key);
 }
 
 /** An upload's bytes as a data URL (the sandboxed preview cannot read blob: URLs), or nothing when they are gone. */

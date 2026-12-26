@@ -1,3 +1,4 @@
+import { holdUploadKey, uploadKey } from "./uploads";
 import type { DraftRecovery } from "./drafts-recovery";
 
 export interface DraftScope {
@@ -276,6 +277,7 @@ export class DraftStore {
   private timer?: ReturnType<typeof setTimeout>;
   private writing: Promise<void> = Promise.resolve();
   private failures = new Map<string, string>();
+  private holds = new Map<DraftChange, () => void>();
   private latestWrite = new Map<string, DraftChange>();
   private outcome(key: string, message?: string) {
     if (message) this.failures.set(key, message);
@@ -458,6 +460,10 @@ export class DraftStore {
       return this.outcome(key, REMOVE_FAILED);
     }
   }
+  private unhold(change: DraftChange) {
+    this.holds.get(change)?.();
+    this.holds.delete(change);
+  }
   private queue(key: string, value: SavedDraft | null) {
     // When the change was made: an older change than the stored one is not written. The system clock may step
     // back (a time sync, a resumed machine); this tab's next change still counts as no older than its last,
@@ -466,6 +472,9 @@ export class DraftStore {
     const at = this.clock = Math.max(Date.now(), this.clock, this.db?.latest() ?? -Infinity);
     this.db?.save?.(key, value, at);
     const change: DraftChange = [key, value, at];
+    const old = this.pending.get(key);
+    if (value?.upload && value.sourceSha) this.holds.set(change, holdUploadKey(uploadKey(value, value.sourceSha)));
+    if (old) this.unhold(old);
     this.pending.set(key, change);
     this.latestWrite.set(key, change);
     if (this.agentKeys.has(key)) { void this.flush(); return; }
@@ -532,6 +541,7 @@ export class DraftStore {
     for (const change of batch) {
       const [key, value] = change;
       const latest = this.latestWrite.get(key);
+      if (!failed.includes(change) || latest !== change) this.unhold(change);
       if (!latest) continue;
       if (failed.includes(change)) {
         this.outcome(key, value ? SAVE_FAILED : REMOVE_FAILED);
