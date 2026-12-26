@@ -275,7 +275,14 @@ export class DraftStore {
   private pending = new Map<string, DraftChange>();
   private timer?: ReturnType<typeof setTimeout>;
   private writing: Promise<void> = Promise.resolve();
-  private failed = false;
+  private failures = new Map<string, string>();
+  private latestWrite = new Map<string, DraftChange>();
+  private outcome(key: string, message?: string) {
+    if (message) this.failures.set(key, message);
+    else this.failures.delete(key);
+    this.error = this.failures.values().next().value ?? null;
+    return !message;
+  }
   private agentKeys = new Set<string>();
   private publishing?: Map<string, SavedDraft | null>;
   /** While `load` runs: keys other tabs announced meanwhile, read again once it ends. */
@@ -420,15 +427,13 @@ export class DraftStore {
     this.memory.set(key, value);
     if (this.db) {
       this.queue(key, { ...value });
-      return !this.failed;
+      return !this.failures.size;
     }
     try {
       this.storage.setItem(key, JSON.stringify(value));
-      this.error = null;
-      return true;
+      return this.outcome(key);
     } catch {
-      this.error = SAVE_FAILED;
-      return false;
+      return this.outcome(key, SAVE_FAILED);
     }
   }
   remove(scope: DraftScope, path: string) {
@@ -448,11 +453,9 @@ export class DraftStore {
     this.deleted.add(key);
     try {
       this.storage.removeItem(key);
-      this.error = null;
-      return true;
+      return this.outcome(key);
     } catch {
-      this.error = REMOVE_FAILED;
-      return false;
+      return this.outcome(key, REMOVE_FAILED);
     }
   }
   private queue(key: string, value: SavedDraft | null) {
@@ -462,7 +465,9 @@ export class DraftStore {
     // resets: after a clock that ran ahead, changes keep that stamp until real time passes it.
     const at = this.clock = Math.max(Date.now(), this.clock, this.db?.latest() ?? -Infinity);
     this.db?.save?.(key, value, at);
-    this.pending.set(key, [key, value, at]);
+    const change: DraftChange = [key, value, at];
+    this.pending.set(key, change);
+    this.latestWrite.set(key, change);
     if (this.agentKeys.has(key)) { void this.flush(); return; }
     this.timer ??= setTimeout(() => void this.flush(), FLUSH_DELAY);
   }
@@ -524,21 +529,22 @@ export class DraftStore {
     // Another tab changed these after this tab did (stale: its change is the newest), or announced them
     // while this write held them: this tab shows what the database holds now.
     if (again.size) void this.reread([...again]);
-    if (!failed.length) {
-      if (this.failed) this.error = null;
-      this.failed = false;
-      return;
+    for (const change of batch) {
+      const [key, value] = change;
+      const latest = this.latestWrite.get(key);
+      if (!latest) continue;
+      if (failed.includes(change)) {
+        this.outcome(key, value ? SAVE_FAILED : REMOVE_FAILED);
+        if (latest === change) {
+          this.returned.add(change);
+          this.pending.set(key, change);
+        }
+      } else if (latest === change) {
+        this.latestWrite.delete(key);
+        this.outcome(key);
+      }
     }
-    // Kept for the next write to try again, unless a newer change is pending or in a checked write still
-    // waiting (failed writes settle in any order; that write tries the newer one, or gives it back).
-    for (const change of failed) {
-      this.returned.add(change);
-      const newer = Math.max(this.pending.get(change[0])?.[2] ?? -Infinity, this.checking.get(change[0])?.[2] ?? -Infinity);
-      if (newer < change[2]) this.pending.set(change[0], change);
-    }
-    this.failed = true;
-    this.error = failed.some(([, value]) => value) ? SAVE_FAILED : REMOVE_FAILED;
-    this.onError?.(this.error);
+    if (failed.length && this.error) this.onError?.(this.error);
   }
   /** Agent-only boundary: manual writes queued meanwhile immediately enter IndexedDB. */
   async fenceAgent(scope: DraftScope, paths: string[]) {
@@ -549,7 +555,7 @@ export class DraftStore {
     try {
       await this.flush();
       await Promise.all([...this.writes]);
-      if (this.failed || keys.some(key => this.pending.has(key))) throw new Error(this.error ?? SAVE_FAILED);
+      if (this.failures.size || keys.some(key => this.pending.has(key))) throw new Error(this.error ?? SAVE_FAILED);
       return release;
     } catch (error) { release(); throw error; }
   }
@@ -626,7 +632,7 @@ export class DraftStore {
     this.from = "";
     this.error = null;
     this.notice = null;
-    this.failed = false;
+    this.failures.clear();
   }
 }
 

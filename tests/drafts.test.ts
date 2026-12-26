@@ -1481,3 +1481,22 @@ test("when a leaving page's write fails, each change is tried again without wait
   assert.equal((draftRows(fake).get(draftKey(draft, draft.path)) as SavedDraft | undefined)?.content, "draft");
   assert.equal((draftRows(fake).get(draftKey(aboutDraft, aboutDraft.path)) as SavedDraft | undefined)?.content, "about draft");
 });
+
+test("a second file committing cannot clear the first file's quota warning", async () => {
+  const db = memoryDrafts();
+  let full = true;
+  const store = new DraftStore(storage(), { ...db, async update(keys, decide) {
+    if (full && keys.includes(draftKey(draft, draft.path))) throw new Error("Quota exceeded");
+    return db.update(keys, decide);
+  } });
+  await store.load("lex", loadRecovery);
+  store.save(draft);
+  const first = store.flush();
+  store.save({ ...draft, path: "other.md" });
+  await Promise.all([first, store.flush()]);
+  assert.match(store.error ?? "", /could not be saved/);
+  full = false;
+  await store.flush();
+  assert.equal(store.error, null);
+  assert.equal(db.map.get(draftKey(draft, draft.path))?.content, draft.content);
+});
