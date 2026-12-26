@@ -70,3 +70,35 @@ test("pruning at any picture settlement await never schedules a deletion", async
     assert.deepEqual(next.list(upload), []);
   });
 });
+
+test("a picture storage failure after acceptance still settles text and reports Publish success", async t => {
+  const { publish } = await import("../src/publish-request");
+  const { draftStore } = await import("../src/drafts");
+  const { createDraftStore } = await import("../src/draft-store");
+  const { saveRun } = await import("../src/save-run");
+  const { createSaveAuthors } = await import("../src/save-authors");
+  const text: SavedDraft = { ...upload, path: "notes.md", opaque: undefined, upload: undefined, sourceSha: undefined, content: "sent" };
+  const accepted = { ...result, files: [...result.files, { path: text.path, sha: second }] };
+  for (const [name, value] of Object.entries({ window: new EventTarget(), document: new EventTarget(), localStorage: disk,
+    BroadcastChannel: undefined, fetch: async () => Response.json(accepted) })) {
+    const old = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true });
+    t.after(() => { if (old) Object.defineProperty(globalThis, name, old); else Reflect.deleteProperty(globalThis, name); });
+  }
+  const store = draftStore(), db = memoryDrafts();
+  Object.defineProperty(store, "publishedDatabase", { value: { ...db, update: async () => { throw new Error("storage denied"); } } });
+  store.save({ ...text, content: "typed later" });
+  let published = 0, notices = 0;
+  store.onNotice = () => { notices++; };
+  const reply = await publish(listChanges([{ ...upload, upload: undefined }, text]), {
+    scope: upload, currentPath: text.path, store: createDraftStore({ persistence: store }), onExpired() {},
+    authors: createSaveAuthors({ read: async () => undefined, write() {} }),
+    onPublished() { published++; },
+  }, saveRun(upload));
+  assert.deepEqual(reply, accepted);
+  assert.equal(published, 1);
+  assert.equal(store.get(text, text.path)?.baseSha, second);
+  assert.equal(store.get(text, text.path)?.content, "typed later");
+  assert.ok(store.notice);
+  assert.equal(notices, 1);
+});
