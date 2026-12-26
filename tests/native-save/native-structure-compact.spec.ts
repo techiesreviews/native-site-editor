@@ -168,6 +168,8 @@ test('280px Structure with an open editor stays within its sidebar',async({page}
  await page.setViewportSize({width:1000,height:760});await page.evaluate(async()=>{await import('/src/theme.css');await import('/src/style.css');(window as any).hostWidth=280;});await harness(page);
  expect(await sidebarGeometry(page)).toEqual({sidebar:280,content:240,tree:260,row:252});
  await page.locator('[role=treeitem][data-node="0.3"]').press('F2');
+ // The editing part loads on first use and redraws the row: measure once the editor is open.
+ await expect(page.locator(EDITING_ROW)).toHaveCount(1);await expect(page.getByRole('textbox',{name:'Cta: Button text',exact:true})).toBeFocused();
  const d=await page.locator('aside').evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth}));expect(d.scroll).toBeLessThanOrEqual(d.width);
  const rowBox=(await page.locator('[role=treeitem][data-node="0.3"]').boundingBox())!;expect(rowBox.width).toBeLessThanOrEqual(280);
 });

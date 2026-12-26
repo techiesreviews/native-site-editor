@@ -115,9 +115,9 @@ test("remote agents off: startup, the agent menu and idle visible or hidden tabs
     const reloaded = requests.length;
     await page.reload();
     await open(page, baseURL);
-    await page.locator(".repository-menu__trigger").click();
+    // Remembered on, the menu mounts at startup and reads once. It is not opened here: opening it 2 s or more after
+    // that read is a look of its own and reads again (wake in agent-menu.ts), which a slow machine reaches.
     await expect(action).toHaveText("Disconnect MCP", { timeout: 15_000 });
-    await page.keyboard.press("Escape");
     await socketReady(2);
     expect(http(reloaded), "after a reload").toEqual([{ method: "GET", path: "/api/agent/connections" }]);
     const after = requests.length;
