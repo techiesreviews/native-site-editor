@@ -36,7 +36,12 @@ async function settlePictures(persisted: DraftStore, pictures: SavedDraft[], res
 
 export async function reconcilePublished(result: PublishResult, submitted: SavedDraft[], persisted: DraftStore, store: Pick<DraftTextStore, "get" | "markSaved">) {
   const pictures = submitted.filter(sent => sent.opaque && !sent.deleted);
-  if (pictures.length) await settlePictures(persisted, pictures, result);
+  if (pictures.length) try { await settlePictures(persisted, pictures, result); }
+  catch {
+    // GitHub accepted every file. Continue with the text and the normal success callback.
+    persisted.notice = "Published to GitHub. Browser storage could not update the picture drafts.";
+    persisted.onNotice?.();
+  }
   const removed = new Set(result.deleted ?? []);
   for (const sent of submitted) {
     const latest = persisted.get(sent, sent.path);

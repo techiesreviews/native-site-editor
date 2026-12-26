@@ -744,7 +744,11 @@ export function indexedDbDrafts(name = draftDatabaseName, factory: IDBFactory | 
         const store = tx.objectStore("drafts"), done = committed(tx);
         // Still active when the reads resolve: the decision and its writes join the same transaction.
         try { put(store, decide(await Promise.all(keys.map((key) => request(store.get(key))))) ?? []); }
-        catch (error) { tx.abort(); throw error; }
+        catch (error) {
+          tx.abort();
+          await done.catch(() => undefined); // Report the original error instead of the resulting abort.
+          throw error;
+        }
         await done;
       };
       return connection.current ? run(connection.current) : connection.open().then(run);
