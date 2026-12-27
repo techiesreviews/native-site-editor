@@ -119,6 +119,26 @@ export function mediaFamilyOf(path: string, paths: string[]): MediaFamily | unde
   return mediaFamilies(paths).find(family => family.main === path);
 }
 
+/** One removal plan owns this snapshot. Selecting a copy alone never expands to its siblings. */
+export type RemovalFamilies = ReturnType<typeof removalFamilies>;
+export function removalFamilies(paths: string[]) {
+  const present = new Set(paths);
+  const byMain = new Map<string, string[]>();
+  const byMember = new Map<string, string[]>();
+  for (const family of mediaFamilies(paths)) {
+    const members = familyMembers(family);
+    if (members.length === 1) continue;
+    byMain.set(family.main, members);
+    for (const member of members) byMember.set(member, members);
+  }
+  return {
+    present,
+    agentMembers: (path: string) => byMember.get(path) ?? [path],
+    members: (path: string) => byMain.get(path) ?? [path],
+    size: (path: string) => byMain.get(path)?.length ?? 1,
+  };
+}
+
 /** Only a service-copied still belongs to its online video; an absent still owns nothing. */
 export function onlineStillMembers(paths: string[], videos: readonly { still?: string; stillCopied?: boolean }[] | undefined): Set<string> {
   return new Set(videos?.flatMap(video => {

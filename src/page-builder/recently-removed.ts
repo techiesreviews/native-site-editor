@@ -1,5 +1,5 @@
 import { removeMediaRecords, type MediaRecords, type RemovedMedia, type RemovedPath } from "../../shared/media-records";
-import { mediaFamilyOf, familyMembers } from "./media-families";
+import { removalFamilies, type RemovalFamilies } from "./media-families";
 import type { UploadBytes } from "../uploads";
 
 export const RECENTLY_REMOVED_DAYS = 30;
@@ -80,16 +80,15 @@ export async function sweepRemovedCopies(store: UploadBytes, today: string): Pro
 }
 
 /** The Files tab's removals, one entry per family; a member without a blob SHA or browser key is not recorded. */
-export function recordFileRemovals(records: MediaRecords, files: RemovedPath[], paths: string[], today: string, current: (path: string) => string | undefined): MediaRecords {
+export function recordFileRemovals(records: MediaRecords, files: RemovedPath[], paths: string[] | RemovalFamilies,
+  today: string, current: (path: string) => string | undefined): MediaRecords {
   let next = pruneRemoved(records, today, current);
   const members = new Map(files.filter(file => file.sha || file.browserKey).map(file => [file.path, file]));
-  const familyPaths = (path: string) => {
-    const family = mediaFamilyOf(path, paths);
-    return family ? familyMembers(family) : [path];
-  };
-  for (const file of [...members.values()].sort((a, b) => familyPaths(b.path).length - familyPaths(a.path).length)) {
+  if (!members.size) return next;
+  const families = Array.isArray(paths) ? removalFamilies(paths) : paths;
+  for (const file of [...members.values()].sort((a, b) => families.size(b.path) - families.size(a.path))) {
     if (!members.has(file.path)) continue;
-    const group = familyPaths(file.path).flatMap(path => members.has(path) ? [members.get(path)!] : []);
+    const group = families.members(file.path).flatMap(path => members.has(path) ? [members.get(path)!] : []);
     next = recordRemoval(next, { main: file.path, family: group, date: today });
     for (const member of group) members.delete(member.path);
   }
