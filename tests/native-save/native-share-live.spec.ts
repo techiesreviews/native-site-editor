@@ -782,12 +782,47 @@ test("a guest's dropped line locks typing until a fresh page and restores the mi
     await expect.poll(() => source(lex), { timeout: 20_000 }).toContain(heading + " midword字</h1>");
     await expect(canvas).not.toHaveAttribute("inert", "", { timeout: 20_000 });
 
+    // A fresh page arrives, but the retry never reaches the host. No receipt or new render follows.
+    const words = anna.page.getByRole("region", { name: "Unconfirmed text" });
+    const copy = anna.page.getByRole("button", { name: "Copy unconfirmed text" });
+    await clickOnText(title);
+    await anna.page.keyboard.press("Control+End");
+    block = true;
+    missing = 0;
+    await anna.page.keyboard.insertText(" unanswered");
+    await expect(title).toHaveText(heading + " midword字 unanswered");
+    await expect.poll(() => missing).toBeGreaterThan(0);
+    waitForPage = true;
+    await cut();
+    await expect(canvas).toHaveAttribute("inert", "");
+    block = false;
+    await expect.poll(() => held.length, { timeout: 20_000 }).toBeGreaterThan(0);
+    block = true;
+    missing = 0;
+    waitForPage = false;
+    held.splice(0).forEach(send => send());
+    await expect.poll(() => missing).toBeGreaterThan(0);
+    await expect(canvas).not.toHaveAttribute("inert", "", { timeout: 20_000 });
+    block = false;
+    await expect(words).toHaveText(heading + " midword字 unanswered");
+    await expect(title).toHaveText(heading + " midword字");
+    await anna.context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await anna.page.bringToFront();
+    await copy.click();
+    await expect(anna.page.getByRole("button", { name: "Text copied" })).toBeVisible();
+    await expect.poll(() => anna.page.evaluate(() => navigator.clipboard.readText())).toBe(heading + " midword字 unanswered");
+    await expect(anna.page.locator(".live-guest__copy")).toBeHidden();
+
     // The host changes the same heading before the guest returns. Leave the guest's words for copying.
     await clickOnText(title);
     await anna.page.keyboard.press("Control+End");
     block = true;
     missing = 0;
-    await anna.page.keyboard.insertText(" guest");
+    const paragraph = " guest. We open the bakery at seven each morning. The first loaves come out just before we open. " +
+      "Come early for the warm rolls or stay for coffee at the counter. If you need a few extra loaves for the weekend, " +
+      "tell us on Thursday and we will put them aside for you. The shop closes at three on Saturdays and stays closed on Sundays.";
+    await anna.page.keyboard.insertText(paragraph);
+    await expect(title).toHaveText(heading + " midword字" + paragraph);
     await expect.poll(() => missing).toBeGreaterThan(0);
     waitForPage = true;
     await cut();
@@ -799,7 +834,26 @@ test("a guest's dropped line locks typing until a fresh page and restores the mi
     waitForPage = false;
     held.splice(0).forEach(send => send());
     await expect(canvas).not.toHaveAttribute("inert", "", { timeout: 20_000 });
-    await expect(anna.page.locator(".live-guest__status")).toContainText("字 guest");
+    await expect(words).toHaveText(heading + " midword字" + paragraph);
+    await expect(anna.page.getByRole("status").filter({ hasText: "We open the bakery" })).toHaveCount(0);
+    await anna.page.setViewportSize({ width: 360, height: 740 });
+    await expect(anna.page.locator(".live-guest__people .person-chip")).toHaveCount(2, { timeout: 25_000 });
+    for (const chip of await anna.page.locator(".live-guest__people .person-chip").all()) await expect(chip).toBeInViewport({ ratio: 1 });
+    await expect(copy).toBeInViewport({ ratio: 1 });
+    expect(await anna.page.locator(".live-guest__frame").evaluate(el => el.clientHeight)).toBeGreaterThan(740 * 0.7);
+    expect(await words.evaluate(el => el.scrollHeight > el.clientHeight && el.clientHeight <= 3 * parseFloat(getComputedStyle(el).lineHeight) + 1)).toBe(true);
+    await words.focus();
+    await expect(words).toBeFocused();
+    await anna.page.keyboard.press("End");
+    await expect.poll(() => words.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    await anna.page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => { throw new Error("blocked"); } } });
+    });
+    await copy.click();
+    await expect(anna.page.getByRole("status").filter({ hasText: "Select the text" })).toBeVisible();
+    await expect(words).toHaveText(heading + " midword字" + paragraph);
+    await anna.page.evaluate(() => { Reflect.deleteProperty(navigator, "clipboard"); });
+    await anna.page.setViewportSize({ width: 1280, height: 900 });
     await expect(title).toHaveText(heading + " midword字 host");
     // Lose another edit, then stop sharing while the returning guest still waits for the page.
     await clickOnText(title);
@@ -817,8 +871,16 @@ test("a guest's dropped line locks typing until a fresh page and restores the mi
     await lex.locator(".repository-menu__trigger").click();
     await editRow(lex).click();
     await expect(ended(anna.page)).toBeVisible();
-    await expect(anna.page.locator(".live-guest__note-detail")).toContainText("字 guest");
-    await expect(anna.page.locator(".live-guest__note-detail")).toContainText("字 host offline");
+    await expect(words).toContainText("字 guest");
+    await expect(words).toContainText("字 host offline");
+    await expect(anna.page.locator(".live-guest__note-detail")).not.toContainText("字 guest");
+    await anna.page.bringToFront();
+    const text = await words.textContent();
+    await copy.click();
+    await expect(anna.page.getByRole("button", { name: "Text copied" })).toBeVisible();
+    await expect(words).toBeHidden();
+    await expect.poll(() => anna.page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+    await expect(anna.page.locator(".live-guest__copy")).toBeHidden();
     expect(await source(lex)).not.toContain(" host offline");
     expect(pageErrors).toEqual([]);
   } finally { await anna.context.close(); }

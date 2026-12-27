@@ -5,6 +5,7 @@ import { mock, test } from "node:test";
 import { forEachAwait } from "./support/await-race";
 import { GUEST_RENDERS_KEPT, readSessionLink, sessionWire, startSharing, type GuestMessage, type SharePorts } from "../src/live-session";
 import { createShareControl, type ShareState } from "../src/share-control";
+import { guestRecovery } from "../src/guest-recovery";
 import { createGuestAsks, GUEST_NO_ANSWER } from "../src/guest-asks";
 import { GUEST_REASON_CHARS, type GuestChange } from "../src/guest-changes";
 import { shareWorkspace } from "../src/workspace-shares";
@@ -626,11 +627,22 @@ test("the sharing tab answers every numbered refusal and advances the page past 
   const share = await session.started;
   anna(session);
   const changes = [{ ...edit, after: "x".repeat(100_001) }, { ...edit, node: [-1] }, { ...edit, path: "other.html" }];
-  for (const [i, change] of changes.entries()) {
-    await session.deliver("p1", "guest", { t: "edit", edit: change, seq: i + 1, session: 1, seen: 1, recover: true } satisfies GuestMessage);
-  }
+  const retries: GuestMessage[] = [];
+  const guest = guestRecovery(message => { if (message.t === "edit" && message.recover) retries.push(message); });
+  changes.forEach((edit, i) => guest.type({ t: "edit", edit, seq: i + 1, session: 1, seen: 1 }));
+  guest.drop();
+  guest.posted(1, 0, true);
+  guest.drawn(1);
+  assert.equal(guest.paused(), true);
+  for (const retry of retries) await session.deliver("p1", "guest", retry);
   await settle();
   share.stop();
   assert.deepEqual(room.messages.filter(m => m.t === "receipt").map(m => [m.seq, m.done]), [[1, false], [2, false], [3, false]]);
-  assert.deepEqual(room.messages.at(-1)?.typed, { ["a".repeat(32)]: 3 });
+  const typed = room.messages.at(-1)?.typed;
+  assert.deepEqual(typed, { ["a".repeat(32)]: 3 });
+  for (const message of room.messages) if (message.t === "receipt") guest.receipt(Number(message.seq), message.done === true);
+  guest.posted(2, typed["a".repeat(32)], true);
+  guest.drawn(2);
+  assert.equal(guest.paused(), false);
+  assert.ok(guest.refused().includes(changes[0].after));
 });
