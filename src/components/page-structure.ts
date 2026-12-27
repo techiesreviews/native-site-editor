@@ -1481,6 +1481,7 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
       // Ending the row edit drew the held paint: the choice is named as that paint names it.
       const current = setSelected(heldNow && !heldFrom ? named : id);
       if (current) reveal(current);
+      cancelAnimationFrame(scrollFrame);
       current?.scrollIntoView({ block: "nearest" });
     },
     /** What a block's drag draws in the tree and measures there (tree-drop.ts). */

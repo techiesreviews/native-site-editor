@@ -309,7 +309,7 @@ test("a redraw scrolls the selected row into view as the frame draws, not within
     const rows: (string | undefined)[] = [];
     Element.prototype.scrollIntoView = function (this: HTMLElement) { rows.push(this.dataset.node); };
     const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-    const choose = (painted: string, node: number[]) => redrawSidebar.select({ path: "index.html", node, tag: "p", paintedSource: painted } as Parameters<typeof redrawSidebar.select>[0]);
+    const choose = (painted: string, node: number[]) => redrawSidebar.select({ path: "index.html", node, paintedSource: painted });
     choose("v1", [2]);
     redrawSidebar.update(redrawPage("v1"));
     const during = [...rows];
@@ -321,7 +321,7 @@ test("a redraw scrolls the selected row into view as the frame draws, not within
     redrawSidebar.update(redrawPage("v2"));
     choose("v2", [0]);
     await frame();
-    const chosenLater = [...new Set(rows)];
+    const chosenLater = [...rows];
     // A paragraph added above by another redraw before the frame: the row is followed to its new place.
     rows.length = 0;
     choose("v3", [2]);

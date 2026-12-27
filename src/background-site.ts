@@ -186,7 +186,7 @@ export function backgroundSite(pin: MediaPin, ports: BackgroundSitePorts, opened
   };
   const components = (page: string): ComponentDeps => ({ ...ports.components(),
     // Both readers are the pin's: `source` left out would be the shown workspace's, from the ports spread above.
-    site: () => site, sources: () => site ? sources(site) : {}, source: path => site ? sources(site)[path] : undefined, files: () => pin.files(), index: async () => undefined, loaderPlan: loader,
+    site: () => site, sources: () => site ? sources(site) : {}, source: path => site && nativeSitePaths(site).includes(path) ? read(path) ?? "" : undefined, files: () => pin.files(), index: async () => undefined, loaderPlan: loader,
     // The command's page stands open here, for Make component's own checks; nothing is shown.
     currentPath: () => page, editor: () => ({ isMounted: (path: string) => path === page }) as unknown as ReturnType<ComponentDeps["editor"]>,
     preview: () => undefined, selection: () => undefined, openFile: async path => path === page, previewPage: () => page,
