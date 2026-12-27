@@ -113,7 +113,6 @@ Type: explicit. Tests: tests/save-run.test.ts covers one save per branch, a save
 - A tab closed during its save tells nothing. Its drafts are in the browser, and the next open compares them with GitHub.
 - A save settles only the submitted version. Later text and pictures stay drafts based on the committed file. If the file moved, its new path stays and the old path has a deletion.
 - The save goes out for the account shown at the click.
-- Each copy gets its own transaction. An unreadable record stays stored and raises the recovery notice. After loading, the tab reads back every successful change (`src/leaving-drafts.ts:45`, `src/drafts.ts:392`).
 
 **Moves**
 
@@ -168,7 +167,6 @@ Type: implicit. Tests: tests/publish.test.ts covers conflicts, deletions, moved 
 - A file whose base is not GitHub's current version is never overwritten.
 - The branch is written as the account the tab shows, checked where the session is read.
 - A crash before the last step leaves the branch as it was.
-- Each copy gets its own transaction. An unreadable record stays stored and raises the recovery notice. After loading, the tab reads back every successful change (`src/leaving-drafts.ts:45`, `src/drafts.ts:392`).
 
 **Moves**
 
@@ -212,7 +210,6 @@ Type: implicit. Tests: tests/save-publish-controller.test.ts covers held notices
 - Only the newest check, refresh or question may write.
 - A push notice that comes during this tab's own save waits for that save.
 - The head never goes back to the commit before this tab's save.
-- Each copy gets its own transaction. An unreadable record stays stored and raises the recovery notice. After loading, the tab reads back every successful change (`src/leaving-drafts.ts:45`, `src/drafts.ts:392`).
 
 **Moves**
 
@@ -281,7 +278,7 @@ Type: implicit. Tests: tests/drafts.test.ts and tests/drafts-converge.test.ts co
 | recovery copy | binary copy or deletion | clean | keep the newest change and release the copy | `src/leaving-drafts.ts:41` |
 | recovery copy | next load | two versions | the closing tab has different text to compare | `src/leaving-drafts.ts:36` |
 | recovery copy | a copy or its stored draft cannot be read | recovery copy | keep it and continue with the next copy | `src/leaving-drafts.ts:20` |
-| two versions | review | two versions | compare before settling a GitHub deletion. If the path cannot open, the main editor shows both versions read only | `src/leaving-drafts.ts:119` |
+| two versions | review | two versions | compare before settling a GitHub deletion. If the path cannot open, the main editor shows both versions read only and reports no selection for its own file | `src/leaving-drafts.ts:119` |
 | two versions | Keep or Dismiss | two versions | keep the review open while saving. Allow a retry if this file still needs saving or the copy could not be removed | `src/leaving-drafts.ts:92` |
 | two versions | the write succeeds | clean | remove only the reviewed copy and return focus to the editor | `src/leaving-drafts.ts:54` |
 | clean | an agent's commit begins | fenced | all earlier writes must have landed | `src/drafts.ts:588` |
