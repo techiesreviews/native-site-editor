@@ -895,9 +895,10 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
   // Scrolls the selected row into view as the frame draws: scrolling here would lay out the new
   // rows within the redraw's own task, which holds up the next letter typed.
   let scrollFrame = 0;
-  function scrollWhenDrawn(id: string) {
+  // (The row selected by then: another redraw before the frame may have moved it.)
+  function scrollWhenDrawn() {
     cancelAnimationFrame(scrollFrame);
-    scrollFrame = requestAnimationFrame(() => { if (selected === id) rows.get(id)?.scrollIntoView({ block: "nearest" }); });
+    scrollFrame = requestAnimationFrame(() => { if (selected !== undefined) rows.get(selected)?.scrollIntoView({ block: "nearest" }); });
   }
 
   function choose(item: NativeStructureItem) {
@@ -1441,9 +1442,9 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
       rendered = signature;
       render();
       if (pending?.path === path || ahead) {
-        const id = ahead ? ahead.id : key(pending!.node), current = rows.get(id);
+        const current = rows.get(ahead ? ahead.id : key(pending!.node));
         if (current) reveal(current);
-        scrollWhenDrawn(id);
+        scrollWhenDrawn();
       }
     },
     /** The agents at work (tickets 33, am-11): the row of each one's element on the page shown wears its dot; none ends them. */

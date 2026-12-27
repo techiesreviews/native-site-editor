@@ -379,7 +379,7 @@ export function createComponentTools(deps: ComponentDeps) {
     if (!read) {
       read = { slots: templateSlots(template), states: slotStates(template, instance) };
       slotReads.set(key, read);
-      if (slotReads.size > 200) slotReads.delete(slotReads.keys().next().value!);
+      if (slotReads.size > 2000) slotReads.delete(slotReads.keys().next().value!);
     }
     return read;
   }
