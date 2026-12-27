@@ -880,7 +880,7 @@ export function mountSourceEditor(
       acceptLatest,
     );
   const copies = draftStore().reviewCopies?.(draftStore(), scope, file, conflictBar, toolbarHost !== null, textButton,
-    () => render("review"), () => { mode = "edit"; finishReview(); });
+    () => render("review"), focus => { mode = "edit"; finishReview(); if (focus && !disposed) view?.focus(); });
   const body = node("div", "code-editor__body");
   body.append(node("p", "empty-message", file.loadingMessage ?? "Opening editor…"));
   // toolbarHost: element → toolbar lives there; null → secondary pane without toolbar.
@@ -935,6 +935,7 @@ export function mountSourceEditor(
       detached: copies?.reading?.detached,
       originalLabel: copies?.reading ? "Other tab · read only" : baseSha() === null ? "New file" : "GitHub snapshot · read only",
     });
+    copies?.rendered(mode === "review");
   }
   const paneHost: PaneHost = {
     key, path: file.path, scope, stored, readOnly: !!file.readOnly, body, store,

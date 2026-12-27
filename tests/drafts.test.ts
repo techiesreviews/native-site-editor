@@ -1683,10 +1683,10 @@ test("a review waits for its own file to save, even while another file keeps fai
   };
   next.save(aboutDraft);
   next.save({ ...draft, content: "chosen" });
-  await review.settle();
+  assert.equal(await review.settle(), false);
   assert.equal(next.alternatives.size, 1);
   blocked = false;
-  await review.settle();
+  assert.equal(await review.settle(), true);
   assert.ok(next.error);
   assert.equal(db.map.get(reviewKey)?.content, "chosen");
   assert.equal(next.alternatives.size, 0);
