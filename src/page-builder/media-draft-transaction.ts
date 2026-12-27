@@ -71,7 +71,7 @@ export function mediaDraftTransaction(host: MediaDraftHost): MediaBatchTransacti
     if (state.agent) return;
     for (const key of state.ownedKeys) {
       if (uploadKeyHeld(key) || host.store.list(scope).some(record => record.sourceSha && uploadKey(scope, record.sourceSha) === key)) continue;
-      await host.bytes.delete(key);
+      await (await import("../upload-sweep")).dropUnused(host.bytes, scope, key);
     }
   };
   const modelsCurrent = (state: State) => [...state.modelStates].every(([path, proof]) => proof.isCurrent() && host.mounted(path) === state.mountedStates.get(path));
@@ -175,7 +175,9 @@ export function mediaDraftTransaction(host: MediaDraftHost): MediaBatchTransacti
         const sha = await gitBlobSha(new Uint8Array(await upload.blob.arrayBuffer()));
         assertLive();
         const key = uploadKey(scope, sha);
-        state.releases.push(holdUploadKey(key));
+        const hold = holdUploadKey(key);
+        state.releases.push(hold);
+        await hold.ready;
         const existing = await host.bytes.get(key);
         assertLive();
         if (!existing) { state.ownedKeys.add(key); await host.bytes.put(key, upload.blob); }
@@ -193,6 +195,9 @@ export function mediaDraftTransaction(host: MediaDraftHost): MediaBatchTransacti
         && state.sources.isCurrent() && modelsCurrent(state) && host.historyCurrent();
       if (!current()) throw new Error("The files changed before image changes could be applied.");
       state.planned = plan(batch, state);
+      // Another tab can already see the changed records before this tab registers Undo.
+      const keep = holdUploadDrafts(scope, state.before.values()), unfence = state.releaseFence;
+      state.releaseFence = () => { keep(); unfence?.(); };
       const fresh = await agent.commit(new Map([...state.reads, ...state.before]), state.planned, current);
       state.committed = true;
       if (!fresh || !current()) {
@@ -266,7 +271,9 @@ export function mediaDraftTransaction(host: MediaDraftHost): MediaBatchTransacti
             if (applied || !unchanged(state.before) || !state.sources.isCurrent() || !modelsCurrent(state) || !host.historyCurrent()) { refuse(changedSince, "redo"); return false; }
             for (const upload of state.staged.values()) {
               const key = uploadKey(scope, upload.sha);
-              restaged.releases.push(holdUploadKey(key));
+              const hold = holdUploadKey(key);
+              restaged.releases.push(hold);
+              await hold.ready;
               const existing = await host.bytes.get(key);
               assertLive();
               if (!unchanged(state.before) || !state.sources.isCurrent() || !modelsCurrent(state) || !host.historyCurrent()) throw new Error("The files changed while restoring image bytes.");

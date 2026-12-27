@@ -95,7 +95,7 @@ Each file is followed by its declared entry symbols. Styles, fixtures, scripts a
 | Improve images plans and row batches | `src/page-builder/improve-images.ts` — `improveImagesPlan`; `src/page-builder/improve-heavy.ts` — `prepareImproveHeavy`, `improveHeavy` |
 | Media records, migration and serialization | `shared/media-records.ts` — `parseMediaRecords`, `serializeMediaRecords`, `renameMediaRecord`, `removeMediaRecords` |
 | Media descriptions, Decorative and by-agent marks | `src/page-builder/media-descriptions.ts` — `placeDescriptionState`, `descriptionPlaceEdits`, `setMediaPlaceDecorative`, `confirmMediaDescription` |
-| Media uploads, optimise and responsive copies | `src/uploads.ts` — `addUpload`; `src/page-builder/media-prepare.ts` — `prepareMediaFile`; `src/page-builder/media-optimise.ts` — `optimiseMedia` |
+| Media uploads, optimise and responsive copies | `src/add-upload.ts` — `addUpload`; `src/page-builder/media-prepare.ts` — `prepareMediaFile`; `src/page-builder/media-optimise.ts` — `optimiseMedia` |
 
 ### Media
 

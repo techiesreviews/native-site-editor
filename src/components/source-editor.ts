@@ -808,6 +808,7 @@ export function mountSourceEditor(
   const publisher =
     file.scope && !file.readOnly
       ? createPublishMenu({
+          store,
           scope: file.scope,
           currentPath: file.path,
           onDiscardAll: file.onDiscardAll,
@@ -822,7 +823,6 @@ export function mountSourceEditor(
           onExpired: () => file.onSessionExpired?.(),
           onFailed: file.onSaveFailed,
           onPublished: (result, submitted) => {
-            reconcilePublished(result, submitted);
             file.onPublished?.(result, submitted);
             if (!disposed) {
               conflict = false;
@@ -845,13 +845,17 @@ export function mountSourceEditor(
   notice.setAttribute("role", "status");
   const conflictBar = node("div", "code-editor__conflict");
   conflictBar.setAttribute("role", "status");
+  const alternative = () => !conflict && !deletedUpstream ? draftStore().alternatives.get(key)?.[0] : undefined;
   const reviewLatest = textButton("Review latest GitHub version", () => {
     reviewingLatest = true;
     render("review");
     acceptLatest.hidden = false;
   });
-  const acceptLatest = textButton("Keep my draft over this version", () => {
-    store.acceptBase(scope, file.path, { text: file.source, baseSha: file.baseSha });
+  const acceptLatest = textButton("Keep my draft over this version", async () => {
+    const other = alternative();
+    acceptLatest.hidden = true;
+    if (other) await other.settle();
+    else store.acceptBase(scope, file.path, { text: file.source, baseSha: file.baseSha });
     conflict = false;
     reviewingLatest = false;
     update();
@@ -896,7 +900,13 @@ export function mountSourceEditor(
         conflict = false;
         reviewingLatest = false;
       }
-      conflictBar.hidden = !conflict && !deletedUpstream;
+      const other = alternative();
+      if (!deletedUpstream) {
+        conflictBar.firstChild!.textContent = other ? "Another tab left a different draft." : "GitHub changed since this draft started.";
+        acceptLatest.textContent = other && !draftStore().get(scope, file.path) ? "Dismiss other tab's draft" : "Keep my draft over this version";
+        reviewLatest.textContent = other ? "Review other draft" : "Review latest GitHub version";
+      }
+      conflictBar.hidden = !conflict && !deletedUpstream && !other;
       publisher?.refresh();
       if (changes) refusal = undefined;
       refreshControls();
@@ -906,7 +916,7 @@ export function mountSourceEditor(
     }
   }
   function refreshControls() {
-    const message = file.readOnly ? "Read only" : draftStore().error ?? refusal ?? draftStore().notice;
+    const message = file.readOnly ? "Read only" : draftStore().error ?? refusal ?? draftStore().notice ?? draftStore().otherDraftNotice?.(scope, file.path);
     notice.hidden = !message;
     notice.textContent = message ?? "";
     undo.disabled = !!file.readOnly || !store.canUndo(session);
@@ -921,8 +931,8 @@ export function mountSourceEditor(
     view.render({
       mode,
       version,
-      original: reviewingLatest ? file.source : base(),
-      originalLabel: baseSha() === null ? "New file" : "GitHub snapshot · read only",
+      original: reviewingLatest ? alternative()?.content ?? file.source : base(),
+      originalLabel: reviewingLatest && alternative() ? "Other tab · read only" : baseSha() === null ? "New file" : "GitHub snapshot · read only",
     });
   }
   const paneHost: PaneHost = {
@@ -996,33 +1006,4 @@ export function mountSourceEditor(
     if (!stored && docs.get(key) === current && ![...liveMounted].some(editor => editor.doc === current)) docs.delete(key);
   }
   return disposeMountedEditor;
-}
-
-function reconcilePublished(result: PublishResult, submitted: SavedDraft[]) {
-  const persisted = draftStore(), store = sourceStore();
-  const removed = new Set(result.deleted ?? []);
-  for (const sent of submitted) {
-    const latest = persisted.get(sent, sent.path);
-    // A deletion saved: the path is gone from GitHub, and so is its draft.
-    if (sent.deleted) {
-      if (removed.has(sent.path) && latest?.deleted) persisted.remove(sent, sent.path);
-      continue;
-    }
-    const sha = result.files.find((file) => file.path === sent.path)?.sha;
-    if (!sha) continue;
-    const opaque = sent.opaque;
-    // Edits typed during publishing remain a new draft on top of the committed content.
-    if (store.get(sent, sent.path)) store.markSaved(sent, sent.path, { baseSha: sha, original: sent.content });
-    else if (opaque) {
-      if (latest?.opaque) persisted.remove(sent, sent.path);
-    } else if (latest) {
-      const { movedFrom: _f, sourceSha: _s, opaque: _o, mode: _m, ...rest } = latest;
-      persisted.save({
-        ...rest,
-        baseSha: sha,
-        original: sent.content,
-        updatedAt: Date.now(),
-      });
-    }
-  }
 }

@@ -1,7 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { DraftStore, discardChange, draftKey, draftStore, indexedDbDrafts, memoryDrafts, type DraftDatabase, type SavedDraft } from "../src/drafts.ts";
+import { DraftStore, changeRecord, leavingPrefix, discardChange, draftKey, draftStore, indexedDbDrafts, memoryDrafts, type DraftDatabase, type SavedDraft } from "../src/drafts.ts";
 import { moveFile } from "../src/file-changes.ts";
 import { githubScope, holdsDraftScope } from "../src/workspace-session.ts";
 import { forEachAwait } from "./support/await-race.ts";
@@ -1366,11 +1366,25 @@ async function leavingStore(t: TestContext) {
   const checked = { count: 0 };
   const store = new DraftStore(storage(), { ...db, update: (keys, decide) => { checked.count++; return db.update(keys, decide); } });
   await store.load("lex", loadRecovery);
-  // The fake runs each request on its own setImmediate turn: 20 ms is many times what a few transactions take.
-  const settle = () => new Promise((done) => setTimeout(done, 20));
+  // The fake runs each request on its own setImmediate turn: settled once it has been idle for two turns in a row
+  // (a transaction a failure starts is queued within the turn that failed). Counted in turns, not milliseconds, so a
+  // busy machine does not cut it short.
+  const settle = async () => {
+    for (let turn = 0, quiet = 0; quiet < 2; turn++) {
+      assert.ok(turn < 10_000, "the fake database never settled");
+      await new Promise((done) => setImmediate(done));
+      quiet = fake.idle() ? quiet + 1 : 0;
+    }
+  };
   /** The page leaves: the store flushes as on pagehide, and no answer from the database reaches it again. */
-  const leave = async () => { void store.flush(true); fake.state.pageGone = true; await settle(); };
-  return { fake, store, leave, settle, checked };
+  const reload = async () => {
+    fake.state.pageGone = false;
+    const next = new DraftStore(storage(), db);
+    await next.load("lex", loadRecovery);
+    return next;
+  };
+  const leave = async () => { void store.flush(true); fake.state.pageGone = true; await settle(); return reload(); };
+  return { fake, store, leave, settle, checked, reload };
 }
 const aboutDraft: SavedDraft = { ...draft, path: "src/about.astro", content: "about draft" };
 test("the last typing is stored when the page leaves before the database answers", async (t) => {
@@ -1412,18 +1426,18 @@ test("a change a failed write gave back is not written over another tab's newer 
   await leave();
   assert.equal((draftRows(fake).get(key) as SavedDraft | undefined)?.content, "another tab's save");
 });
-test("a leaving page's last change is stored even over another tab's newer one (it cannot wait to check)", async (t) => {
+test("a leaving page keeps its own words without overwriting another tab's newer draft", async (t) => {
   const { fake, store, leave } = await leavingStore(t);
   const key = draftKey(draft, draft.path), later = Date.now() + 60_000;
   fake.stores.get("drafts")!.set(key, { ...draft, content: "another tab's save", updatedAt: later });
   fake.stores.get("drafts")!.set(discardRecordKey(key), { savedAt: later });
   store.save({ ...draft, content: "this tab" });
   await leave();
-  assert.equal((draftRows(fake).get(key) as SavedDraft | undefined)?.content, "this tab");
-  assert.ok((fake.stores.get("drafts")!.get(discardRecordKey(key)) as { savedAt: number }).savedAt < later);
+  assert.equal((draftRows(fake).get(key) as SavedDraft | undefined)?.content, "another tab's save");
+  assert.equal((fake.stores.get("drafts")!.get(discardRecordKey(key)) as { savedAt: number }).savedAt, later);
 });
 test("a failed older write of a file does not hold back the newer one still waiting when the page leaves", async (t) => {
-  const { fake, store, settle } = await leavingStore(t);
+  const { fake, store, settle, reload } = await leavingStore(t);
   store.save({ ...draft, content: "older" });
   void store.flush();
   store.save({ ...draft, content: "newer" });
@@ -1433,13 +1447,14 @@ test("a failed older write of a file does not hold back the newer one still wait
   store.onError = () => { void store.flush(true); fake.state.pageGone = true; };
   await settle();
   assert.equal(fake.state.pageGone, true);
+  await reload();
   assert.equal((draftRows(fake).get(draftKey(draft, draft.path)) as SavedDraft | undefined)?.content, "newer");
 });
 test("leaving the page flushes without the newest check; hiding it flushes with it; asking to leave flushes nothing", (t) => {
   const listeners = new Map<string, EventListenerOrEventListenerObject>();
   const listen = (name: string, listener: EventListenerOrEventListenerObject | null) => { if (listener) listeners.set(name, listener); };
-  const fire = (name: string) => {
-    const listener = listeners.get(name)!, event = new Event(name);
+  const fire = (name: string, persisted = false) => {
+    const listener = listeners.get(name)!, event = Object.assign(new Event(name), { persisted });
     if (typeof listener === "function") listener(event); else listener.handleEvent(event);
   };
   // Only the parts of the page that draftStore() uses: no IndexedDB or BroadcastChannel, so it keeps drafts in memory.
@@ -1458,18 +1473,222 @@ test("leaving the page flushes without the newest check; hiding it flushes with 
   fire("visibilitychange");
   visibility = "hidden";
   fire("visibilitychange");
-  assert.deepEqual(calls, [[true], []]);
+  fire("pageshow");
+  fire("pageshow", true);
+  assert.deepEqual(calls, [[true], [], []]);
   // A checked write started on beforeunload would hold the store, and pagehide's write behind it would be lost.
   assert.equal(listeners.has("beforeunload"), false);
 });
 test("when a leaving page's write fails, each change is tried again without waiting for answers", async (t) => {
-  const { fake, store, settle, checked } = await leavingStore(t);
+  const { fake, store, settle, checked, reload } = await leavingStore(t);
   store.save(draft);
   store.save(aboutDraft);
   fake.state.failPutAt = 1;
   void store.flush(true);
   await settle();
   assert.equal(checked.count, 0);
+  await reload();
   assert.equal((draftRows(fake).get(draftKey(draft, draft.path)) as SavedDraft | undefined)?.content, "draft");
   assert.equal((draftRows(fake).get(draftKey(aboutDraft, aboutDraft.path)) as SavedDraft | undefined)?.content, "about draft");
+});
+
+test("a second file committing cannot clear the first file's quota warning", async () => {
+  const db = memoryDrafts();
+  let full = true;
+  const store = new DraftStore(storage(), { ...db, async update(keys, decide) {
+    if (full && keys.includes(draftKey(draft, draft.path))) throw new Error("Quota exceeded");
+    return db.update(keys, decide);
+  } });
+  await store.load("lex", loadRecovery);
+  store.save(draft);
+  const first = store.flush();
+  store.save({ ...draft, path: "other.md" });
+  await Promise.all([first, store.flush()]);
+  assert.match(store.error ?? "", /could not be saved/);
+  full = false;
+  await store.flush();
+  assert.equal(store.error, null);
+  assert.equal(db.map.get(draftKey(draft, draft.path))?.content, draft.content);
+});
+
+test("two tabs leave different versions for review, then settle only the reviewed copy", async () => {
+  const db = memoryDrafts();
+  const open = async () => {
+    const store = new DraftStore(storage(), db);
+    await store.load(draft.account, loadRecovery);
+    return store;
+  };
+  const first = await open(), second = await open();
+  first.save(draft);
+  second.save({ ...draft, content: "other version" });
+  await second.flush();
+  await first.flush(true);
+  const next = await open();
+  const key = draftKey(draft, draft.path);
+  assert.equal(next.get(draft, draft.path)?.content, "other version");
+  const other = next.alternatives.get(key)?.[0];
+  assert.equal(other?.content, draft.content);
+  await other!.settle();
+  assert.equal((await open()).alternatives.size, 0);
+  assert.equal(db.map.size, 2);
+});
+
+test("last words based on the stored draft are taken quietly on reload", async () => {
+  const db = memoryDrafts(), one = new DraftStore(storage(), db);
+  await one.load("lex", loadRecovery);
+  one.save(draft);
+  await one.flush();
+  one.save({ ...draft, content: "last words" });
+  await one.flush(true);
+  const next = new DraftStore(storage(), db);
+  await next.load("lex", loadRecovery);
+  assert.equal(next.get(draft, draft.path)?.content, "last words");
+  assert.equal(next.alternatives.size, 0);
+  assert.equal(db.map.size, 2);
+});
+
+test("a draft checked before pagehide and its identical recovery copy settle once", async () => {
+  const db = memoryDrafts(), one = new DraftStore(storage(), db);
+  await one.load("lex", loadRecovery);
+  one.save(draft);
+  await Promise.all([one.flush(), one.flush(true)]);
+  const next = new DraftStore(storage(), db);
+  await next.load("lex", loadRecovery);
+  assert.equal(next.get(draft, draft.path)?.content, draft.content);
+  assert.equal(next.alternatives.size, 0);
+  assert.equal(db.map.size, 2);
+});
+
+test("a surviving page retires its recovery copy only once its later words commit", async () => {
+  const db = memoryDrafts();
+  let full = true;
+  const store = new DraftStore(storage(), { ...db, async update(keys, decide) {
+    if (full) throw new Error("Quota exceeded");
+    return db.update(keys, decide);
+  } });
+  await store.load("lex", loadRecovery);
+  store.save(draft);
+  await store.flush(true);
+  store.save({ ...draft, content: "later" });
+  await store.flush();
+  assert.equal(db.map.size, 1);
+  assert.equal(draftKeys(db).length, 0);
+  full = false;
+  await store.flush();
+  assert.equal(db.map.size, 2);
+  const next = new DraftStore(storage(), db);
+  await next.load("lex", loadRecovery);
+  assert.equal(next.get(draft, draft.path)?.content, "later");
+  assert.equal(next.alternatives.size, 0);
+});
+
+test("a stale write on returning leaves the recovery copy for review", async () => {
+  const db = memoryDrafts(), store = new DraftStore(storage(), db);
+  await store.load("lex", loadRecovery);
+  store.save(draft);
+  await store.flush(true);
+  const key = draftKey(draft, draft.path);
+  await db.write([[key, { ...draft, content: "different" }], [discardRecordKey(key), { savedAt: Date.now() + 1000 }]]);
+  await store.flush();
+  const next = new DraftStore(storage(), db);
+  await next.load("lex", loadRecovery);
+  assert.equal(next.alternatives.get(key)?.[0].content, draft.content);
+});
+
+const reviewKey = draftKey(draft, draft.path);
+async function recovered(copy: SavedDraft | null, current: SavedDraft | null, at: number) {
+  const db = memoryDrafts(), store = new DraftStore(storage(), db);
+  await store.load("lex", loadRecovery);
+  if (copy) store.save(copy);
+  else store.remove(draft, draft.path);
+  await store.flush(true);
+  await db.write([[reviewKey, current], changeRecord(reviewKey, current, at)]);
+  const next = new DraftStore(storage(), db);
+  await next.load("lex", loadRecovery);
+  assert.equal(next.otherDraftNotice?.(draft, "elsewhere"), undefined);
+  assert.equal(next.alternatives.size, 0);
+  assert.equal([...db.map.keys()].some(key => key.startsWith(leavingPrefix)), false);
+  return next.get(draft, draft.path);
+}
+
+const picture: SavedDraft = { ...draft, opaque: true, upload: { size: 2, type: "image/png" }, sourceSha: "b".repeat(40) };
+const later = Number.MAX_SAFE_INTEGER;
+test("a closing picture or opaque copy settles by time without a text review", async () => {
+  const changed = { ...picture, sourceSha: "c".repeat(40) };
+  assert.deepEqual(await recovered(picture, changed, later), changed);
+  assert.deepEqual(await recovered(picture, changed, 1), picture);
+  assert.equal(await recovered({ ...picture, upload: undefined }, null, later), undefined);
+});
+test("a discarded new file has no review, and a later new file returns", async () => {
+  const added = { ...draft, baseSha: null };
+  assert.equal(await recovered(added, null, later), undefined);
+  assert.deepEqual(await recovered(added, null, 1), added);
+});
+test("a closing deletion never replaces different text, even when the deletion is newer", async () => {
+  const deleted = { ...draft, deleted: true as const }, other = { ...draft, content: "other" };
+  for (const at of [1, later]) {
+    assert.deepEqual(await recovered(deleted, other, at), other);
+    assert.deepEqual(await recovered(null, other, at), other);
+  }
+  assert.deepEqual(await recovered(other, deleted, later), deleted);
+  assert.deepEqual(await recovered(other, deleted, 1), other);
+});
+test("equal words keep the newest base without a text review", async () => {
+  for (const changed of [{ ...draft, original: "published" }, { ...draft, baseSha: "f".repeat(40) }]) {
+    assert.deepEqual(await recovered(changed, draft, 1), changed);
+    assert.deepEqual(await recovered(changed, draft, later), draft);
+  }
+});
+
+test("settling a review at any await leaves a concurrent closing copy alone", async () => {
+  await forEachAwait(race => {
+    const db = memoryDrafts(), next = new DraftStore(storage(), db);
+    const other = new DraftStore(storage(), db);
+    const done = (async () => {
+      const first = new DraftStore(storage(), db);
+      await first.load("lex", loadRecovery);
+      await other.load("lex", loadRecovery);
+      first.save(draft);
+      await first.flush(true);
+      await db.write([[reviewKey, { ...draft, content: "stored" }]]);
+      await next.load("lex", loadRecovery);
+      next.flush = race.port("flush", next.flush.bind(next));
+      db.write = race.port("remove copy", db.write.bind(db));
+      await next.alternatives.get(reviewKey)![0].settle();
+    })();
+    return { done, db, other };
+  }, async ({ other }) => {
+    other.save({ ...draft, content: "concurrent" });
+    await other.flush(true);
+  }, async ({ db }) => {
+    const next = new DraftStore(storage(), db);
+    await next.load("lex", loadRecovery);
+    assert.equal(next.get(draft, draft.path)?.content, "stored");
+    assert.deepEqual(next.alternatives.get(reviewKey)?.map(item => item.content), ["concurrent"]);
+  });
+});
+
+test("a review waits for its own file to save, even while another file keeps failing", async () => {
+  const db = memoryDrafts(), first = new DraftStore(storage(), db);
+  await first.load("lex", loadRecovery);
+  first.save(draft);
+  await first.flush(true);
+  await db.write([[reviewKey, { ...draft, content: "stored" }]]);
+  const next = new DraftStore(storage(), db);
+  await next.load("lex", loadRecovery);
+  const review = next.alternatives.get(reviewKey)![0], update = db.update.bind(db);
+  let blocked = true;
+  db.update = async (keys, decide) => {
+    if (blocked || keys.includes(draftKey(aboutDraft, aboutDraft.path))) throw new Error("storage full");
+    await update(keys, decide);
+  };
+  next.save(aboutDraft);
+  next.save({ ...draft, content: "chosen" });
+  await review.settle();
+  assert.equal(next.alternatives.size, 1);
+  blocked = false;
+  await review.settle();
+  assert.ok(next.error);
+  assert.equal(db.map.get(reviewKey)?.content, "chosen");
+  assert.equal(next.alternatives.size, 0);
 });

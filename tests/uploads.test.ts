@@ -6,7 +6,6 @@ import { deleteFile, duplicateFile, listChanges, moveFile, publishFiles } from "
 import {
   MAX_UPLOAD_BYTES,
   WARN_IMAGE_BYTES,
-  addUpload,
   base64Of,
   formatBytes,
   gitBlobSha,
@@ -15,12 +14,11 @@ import {
   memoryUploadBytes,
   sweepUploads,
   uploadDataUrl,
-  uploadFileName,
   uploadKey,
-  uploadPath,
   uploadProblem,
-  uploadWarning,
 } from "../src/uploads.ts";
+import { addUpload, uploadFileName, uploadPath, uploadWarning } from "../src/add-upload.ts";
+import { forEachAwait } from "./support/await-race.ts";
 import { postUpload, sendUploads } from "../src/send-uploads.ts";
 import { AccountChanged } from "../src/account-writes.ts";
 import { GitHub, HttpError } from "../worker/github.ts";
@@ -217,4 +215,42 @@ test("an upload names the account it is for, and is refused when another is sign
     await assert.rejects(postUpload(scope, new Blob(["x"]), "sha"), error => error instanceof AccountChanged && error.account === scope.account);
     assert.deepEqual(named, [scope.account]);
   } finally { globalThis.fetch = realFetch; }
+});
+
+test("a draft that takes the path while a picture is being added stays", async () => {
+  const path = "img/a.png";
+  const mine: SavedDraft = { ...scope, version: 1, path, baseSha: null, original: "", content: "typed meanwhile", updatedAt: 5 };
+  await forEachAwait(race => {
+    const drafts = new DraftStore(memoryStorage()), bytes = memoryUploadBytes();
+    const picture = file("a.png", png);
+    picture.arrayBuffer = race.port("read", picture.arrayBuffer.bind(picture));
+    const done = addUpload({ drafts, scope, folder: "img", file: picture, taken: () => false,
+      bytes: { ...bytes, put: race.port("put", bytes.put.bind(bytes)) } });
+    return { done, drafts };
+  }, ({ drafts }) => { drafts.save(mine); }, async ({ done, drafts }) => {
+    assert.equal(drafts.get(scope, path)?.content, "typed meanwhile");
+    assert.equal((await done).ok, false);
+    assert.equal(uploadKeyHeld(uploadKey(scope, gitSha(png))), false);
+  });
+});
+
+test("another tab cannot sweep bytes while staging or retaining Undo", async () => {
+  const otherTab = await import(`../src/uploads.ts?tab=${Date.now()}`) as typeof import("../src/uploads");
+  const bytes = memoryUploadBytes(), key = uploadKey(scope, gitSha(png));
+  const drafts = new DraftStore(memoryStorage());
+  const result = await addUpload({ drafts, scope, folder: "", file: file("hold.png", png), taken: () => false,
+    bytes: { ...bytes, async put(name, blob) {
+      await bytes.put(name, blob);
+      await otherTab.sweepUploads(bytes, scope, []);
+    } } });
+  assert.ok(result.ok);
+  assert.ok(await bytes.get(key));
+  const release = holdUploadDrafts(scope, drafts.list(scope));
+  try {
+    drafts.remove(scope, result.path);
+    await otherTab.sweepUploads(bytes, scope, []);
+    assert.ok(await bytes.get(key));
+  } finally { release(); }
+  await otherTab.sweepUploads(bytes, scope, []);
+  assert.equal(await bytes.get(key), undefined);
 });

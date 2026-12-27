@@ -167,12 +167,8 @@ test("Publish right after a reload goes out when the room never answers: the wai
     await expect.poll(() => source(lex.page), { timeout: 20_000 }).toContain("Fresh bread: A native browser preview");
 
     silent = true;
-    await lex.page.reload();
-    await expect(lex.page.locator("#status")).toContainText("Up to date with main", { timeout: 30_000 });
-    await expect.poll(() => asked, { timeout: 20_000 }).toBeGreaterThan(0);
-    const before = await head(lex.page, baseURL);
     // Keeps what the save sends: the browser doesn't show a gzipped body to the test.
-    await lex.page.evaluate(() => {
+    await lex.context.addInitScript(() => {
       const send = window.fetch.bind(window);
       window.fetch = async (input, init) => {
         if (String(input).includes("/api/publish?")) {
@@ -182,11 +178,27 @@ test("Publish right after a reload goes out when the room never answers: the wai
         return send(input, init);
       };
     });
+    // The page runs on a clock the test can stop: the waits below then run out when the test says, however slow the
+    // machine is. On the real clock a slow page could start its copy before Publish is pressed, or still wait for the room
+    // when the save's wait ran out.
+    await lex.context.clock.install();
+    asked = 0;
+    await lex.page.reload();
+    await expect(lex.page.locator("#status")).toContainText("Up to date with main", { timeout: 30_000 });
+    await expect.poll(() => asked, { timeout: 20_000, intervals: [50] }).toBeGreaterThan(0);
+    // Its request is out, its wait for an answer (5 s) just started: the page's time jumps a second on and stops there,
+    // and moves only when the test moves it.
+    await lex.page.clock.pauseAt(await lex.page.evaluate(() => Date.now()) + 1_000);
+    const before = await head(lex.page, baseURL);
     await publishButton(lex.page).click();
     const trigger = lex.page.locator(".publish-menu__trigger");
     await expect(trigger).toHaveText("Catching up…", { timeout: 2_000 });
-    // The wait ends by itself: 5 s, and 5 s more when the copy was starting.
-    await expect(trigger).not.toHaveText("Catching up…", { timeout: 11_000 });
+    expect(await lex.page.locator("html").getAttribute("data-sent"), "nothing sent before the waits ran out").toBeNull();
+    // The room never answers: the page's wait for it and the save's (5 s each) run out, so the page starts its copy on its
+    // own, and the save waits for that start (at most 5 s more, a time that does not pass here) and names the copy.
+    await lex.page.clock.runFor(5_000);
+    await expect(trigger).not.toHaveText("Catching up…", { timeout: 20_000 });
+    await lex.page.clock.resume();
     await expect(lex.page.locator(".publish-menu__message")).toContainText("Saved to GitHub", { timeout: 30_000 });
     const saved = await head(lex.page, baseURL);
     expect(saved).not.toBe(before);
