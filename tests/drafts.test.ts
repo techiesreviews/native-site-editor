@@ -1692,3 +1692,20 @@ test("a review waits for its own file to save, even while another file keeps fai
   assert.equal(db.map.get(reviewKey)?.content, "chosen");
   assert.equal(next.alternatives.size, 0);
 });
+
+for (const damage of ["copy", "stored draft"]) {
+  test(`an unreadable ${damage} leaves both surrounding promotions in memory`, async () => {
+    const db = memoryDrafts(), next = new DraftStore(storage(), db);
+    const broken = { ...draft, path: "broken.md" };
+    for (const value of [draft, broken, aboutDraft]) {
+      const key = draftKey(value, value.path), parent = { ...value, content: "before" };
+      db.map.set(key, value === broken && damage === "stored draft" ? {} as SavedDraft : parent);
+      const copy = { key, value, savedAt: 10, parents: [parent] };
+      (db.map as Map<string, unknown>).set(leavingPrefix + key, value === broken && damage === "copy" ? null : copy);
+    }
+    await next.load(draft.account, loadRecovery);
+    assert.deepEqual([draft, aboutDraft].map(value => next.get(value, value.path)?.content), [draft.content, aboutDraft.content]);
+    assert.equal(next.notice, "Some drafts could not be recovered.");
+    assert.deepEqual([...db.map.keys()].filter(name => name.startsWith(leavingPrefix)), [leavingPrefix + draftKey(broken, broken.path)]);
+  });
+}

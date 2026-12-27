@@ -223,7 +223,7 @@ const pruneDiscards = (database: DraftDatabase, records: Map<string, unknown>, d
 };
 const SAVE_FAILED = "Draft could not be saved in this browser. Download it before leaving.";
 const REMOVE_FAILED = "Browser storage could not be updated. An older draft may reappear after reload.";
-const RECOVERY_INCOMPLETE = "Some drafts could not be recovered.";
+export const RECOVERY_INCOMPLETE = "Some drafts could not be recovered.";
 /** Pending writes wait at most this long, so a burst of typing is one transaction. */
 const FLUSH_DELAY = 200;
 
@@ -379,8 +379,7 @@ export class DraftStore {
       try {
         const left = await database.load(leavingPrefix + from);
         if (left.length) {
-          await (await import("./leaving-drafts")).recoverLeaving(this, database, left, valid);
-          for (const [, record] of left) announced.add((record as LeavingDraft).key);
+          await (await import("./leaving-drafts")).recoverLeaving(this, database, left, valid, announced);
         }
       } catch { this.notice = RECOVERY_INCOMPLETE; }
       for (const key of this.deleted) this.queue(key, null);
