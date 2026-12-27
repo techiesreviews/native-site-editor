@@ -230,17 +230,17 @@ Type: implicit. Tests: tests/save-publish-controller.test.ts covers held notices
 
 Keeps unsaved work in this browser and shares it between tabs, newest change first.
 
-Type: implicit. Tests: tests/drafts.test.ts and tests/drafts-converge.test.ts cover several tabs, failed writes and leaving pages.
+Type: implicit. Tests: tests/drafts.test.ts and tests/drafts-converge.test.ts cover several tabs, failed writes and leaving pages. tests/native-save/native-two-tabs.spec.ts covers review, retries and missing files.
 
 **Kept in**
 
 - src/drafts.ts:279 - pending and timer
 - src/drafts.ts:282 - failures by file, upload holds and latest write by revision
-- src/drafts.ts:291 - agentKeys and publishing
-- src/drafts.ts:296 - inFlight
-- src/drafts.ts:298 - parents and alternatives
-- src/drafts.ts:302 - deferred
-- src/drafts.ts:307 - clock
+- src/drafts.ts:292 - agentKeys and publishing
+- src/drafts.ts:297 - inFlight
+- src/drafts.ts:299 - parents and alternatives
+- src/drafts.ts:303 - deferred
+- src/drafts.ts:308 - clock
 
 **States**
 
@@ -259,26 +259,31 @@ Type: implicit. Tests: tests/drafts.test.ts and tests/drafts-converge.test.ts co
 
 - Checked writes compare change times in the same transaction. Each failure stays visible until that file’s latest revision is saved or discarded.
 - A closing page writes its last pending or unfinished change per file without waiting for a read. Each copy has its own key. The draft and discard keys, record formats and database version stay the same. Older editors ignore the extra keys.
-- Only a reader that compares both versions can promote a copy. It removes the copy in the same transaction. Different words stay available for review on text files you can open. Equal words keep the newest base. A deletion cannot replace another tab's newer or different text.
+- Only a reader that compares both versions can promote a copy. It removes the copy in the same transaction. Different words stay available for review even if the file no longer opens. Equal words keep the newest base. A deletion cannot replace another tab's newer or different text.
+- Each copy gets its own transaction. An unreadable record stays stored and raises the recovery notice. After loading, the tab reads back every successful change (`src/leaving-drafts.ts:45`, `src/drafts.ts:392`).
 
 **Moves**
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
 | clean | the user types | pending | - | `src/drafts.ts:493` |
-| pending | 200 ms pass or visibility changes to hidden | in flight | - | `src/drafts.ts:527` |
-| in flight | written | clean | - | `src/drafts.ts:568` |
-| in flight | another tab was newer | stale | - | `src/drafts.ts:552` |
-| in flight | storage refuses | failed | kept unless a newer change is waiting | `src/drafts.ts:561` |
-| failed | the next flush | in flight | checked against the stored change | `src/drafts.ts:514` |
-| pending, in flight or failed | pagehide | recovery copy | beforeunload does nothing | `src/drafts.ts:501` |
-| recovery copy | next load | clean | same words or an edit based on the stored draft with no newer write | `src/leaving-drafts.ts:28` |
-| recovery copy | page returns | in flight | flush pending edits and retire copies only after a successful write | `src/drafts.ts:809` |
-| recovery copy | no text comparison possible | clean | keep the newest change and release the copy | `src/leaving-drafts.ts:38` |
-| recovery copy | next load | two versions | the file can open and the closing tab has different words | `src/leaving-drafts.ts:33` |
-| two versions | dismiss the other copy | clean | save this file first, then remove only that copy | `src/leaving-drafts.ts:47` |
-| clean | an agent's commit begins | fenced | all earlier writes must have landed | `src/drafts.ts:586` |
-| fenced | the agent's commit ends | clean | - | `src/drafts.ts:590` |
+| pending | 200 ms pass or visibility changes to hidden | in flight | - | `src/drafts.ts:528` |
+| in flight | written | clean | - | `src/drafts.ts:569` |
+| in flight | another tab was newer | stale | - | `src/drafts.ts:553` |
+| in flight | storage refuses | failed | kept unless a newer change is waiting | `src/drafts.ts:562` |
+| failed | the next flush | in flight | checked against the stored change | `src/drafts.ts:515` |
+| pending, in flight or failed | pagehide | recovery copy | beforeunload does nothing | `src/drafts.ts:500` |
+| recovery copy | next load | clean | same words or an edit based on the stored draft with no newer write | `src/leaving-drafts.ts:31` |
+| recovery copy | page returns | in flight | flush pending edits and retire copies only after a successful write | `src/drafts.ts:808` |
+| recovery copy | binary copy or deletion | clean | keep the newest change and release the copy | `src/leaving-drafts.ts:41` |
+| recovery copy | next load | two versions | the closing tab has different text to compare | `src/leaving-drafts.ts:36` |
+| recovery copy | a copy or its stored draft cannot be read | recovery copy | keep it and continue with the next copy | `src/leaving-drafts.ts:20` |
+| two versions | review | two versions | compare before settling a GitHub deletion. If the path cannot open, the main editor shows both versions read only and reports no selection for its own file | `src/leaving-drafts.ts:130` |
+| two versions | Back to editing, or another view of the file | two versions | end the comparison. The copy waits in the bar | `src/leaving-drafts.ts:116` |
+| two versions | Keep or Dismiss | two versions | keep the review open while saving. Allow a retry if this file still needs saving or the copy could not be removed. A sign-out meanwhile keeps the copy | `src/leaving-drafts.ts:98` |
+| two versions | the write succeeds | clean | remove only the reviewed copy and return focus to the editor | `src/leaving-drafts.ts:55` |
+| clean | an agent's commit begins | fenced | all earlier writes must have landed | `src/drafts.ts:588` |
+| fenced | the agent's commit ends | clean | - | `src/drafts.ts:589` |
 
 ## Guarded edit commit
 

@@ -355,6 +355,7 @@ and styles, and the tests that import or name them. A screen is built from the p
 | Inbox | The Inbox's checks, list, dots and panel, loaded once the site is read or the Inbox opens (src/inbox/inbox-host.ts). | `src/inbox/inbox.ts` `src/inbox/inbox.css` | `tests/editor-css-layers.test.ts` |
 | Inbox agent | Fix with AI's agent: the editor's connected agent, asked through the agent channel it already watches. | `src/inbox/inbox-agent.ts` | `tests/inbox-agent.test.ts` |
 | Inbox setup | Setup in the Inbox: a site the setup wizard or Start your site made lists Name your site and Connect an agent (optional) at the top of the Inbox until each is done (src/setup-checklist.ts). | `src/inbox/inbox-setup.ts` | `tests/inbox-setup.test.ts` |
+| Leaving drafts | Recover the copies a closing tab left and show different words in the source editor’s conflict bar. | `src/leaving-drafts.ts` | none yet |
 | Live guest | A synced session's guest page: someone with Lex's edit link, and no account, types a name and edits the text of the page he shows, and from the edit bar its pictures and links. | `src/live-guest.ts` `src/live-guest.css` | `tests/editor-css-layers.test.ts` |
 | Native insert | Inserting components between page sections. | `src/native-insert.ts` | `tests/blank-component.test.ts`, `tests/native-insert.test.ts` |
 | Native settings | Opens the Site settings dialog and writes what it changes into the site's files. | `src/native-settings.ts` | `tests/lazy-loaders.test.ts`, `tests/media-kinds.test.ts`, `tests/native-settings-writers.test.ts` |
