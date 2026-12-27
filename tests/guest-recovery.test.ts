@@ -1,3 +1,4 @@
+import { LIVE_HOST_LOST } from "../shared/live-room";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { forEachAwait } from "./support/await-race";
@@ -236,4 +237,11 @@ test("later typing cannot confirm an older host's missing words from a drop", ()
   recovery.type(letter(1, "later"));
   recovery.posted(2, 2, false);
   assert.equal(recovery.refused(), "lost");
+});
+
+test("an ended retry confirms a 410 but a lost host keeps the full grace period", () => {
+  assert.equal(rejoinGuest(410, true, "ended"), false);
+  assert.equal(rejoinGuest(410, true, "later"), true);
+  assert.equal(rejoinGuest(LIVE_HOST_LOST, true, "ended"), true);
+  assert.equal(rejoinGuest(LIVE_HOST_LOST, true, "invalid"), false);
 });

@@ -938,6 +938,7 @@ Type: implicit. Tests: tests/guest-recovery.test.ts, tests/live-session.test.ts 
 | drawing or recovering | frame reloads | same | ignore old draws and continue recovery on the new frame | `src/live-guest.ts:294` |
 | joining, in, drawing or recovering | socket drops or send fails | reconnecting | pause and forget old draws | `src/live-guest.ts:159`, `src/live-guest.ts:175` |
 | reconnecting | sharing tab lost | reconnecting | try again during its grace period | `src/live-guest.ts:183` |
+| reconnecting | retry after HTTP 410 also says sharing ended | ended | stop waiting immediately | `src/live-guest.ts:194` |
 | reconnecting | whole page arrives | drawing | includes components and styles | `src/live-guest.ts:327` |
 | drawing | frame confirms this draw | recovering | pending letters and a host that checks retries | `src/guest-recovery.ts:65` |
 | drawing or recovering | frame confirms this draw | in | the page covers every retry. Keep words without a receipt for copying | `src/guest-recovery.ts:65` |
