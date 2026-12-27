@@ -1605,7 +1605,6 @@ async function recovered(copy: SavedDraft | null, current: SavedDraft | null, at
   await db.write([[reviewKey, current], changeRecord(reviewKey, current, at)]);
   const next = new DraftStore(storage(), db);
   await next.load("lex", loadRecovery);
-  assert.equal(next.otherDraftNotice?.(draft, "elsewhere"), undefined);
   assert.equal(next.alternatives.size, 0);
   assert.equal([...db.map.keys()].some(key => key.startsWith(leavingPrefix)), false);
   return next.get(draft, draft.path);

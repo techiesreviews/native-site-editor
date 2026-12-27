@@ -554,18 +554,20 @@ export const monacoView: PaneViewFactory = (host) => {
       };
     } else {
       const labels = node("div", "code-editor__diff-labels");
-      labels.append(node("span", "", next.originalLabel), node("span", "", "Your draft"));
+      const detached = next.detached === undefined ? undefined : monaco.editor.createModel(next.detached, "plaintext");
+      labels.append(node("span", "", next.originalLabel), node("span", "", detached ? "Your draft · read only" : "Your draft"));
       host.body.prepend(labels);
       const original = monaco.editor.createModel(next.original, model.getLanguageId());
-      const editor = monaco.editor.createDiffEditor(canvas, { ...options, minimap: { enabled: false }, renderSideBySide: true, originalEditable: false });
-      editor.setModel({ original, modified: model });
+      const editor = monaco.editor.createDiffEditor(canvas, { ...options, readOnly: !!detached || host.readOnly, minimap: { enabled: false }, renderSideBySide: true, originalEditable: false });
+      editor.setModel({ original, modified: detached ?? model });
       const modified = editor.getModifiedEditor();
       view = modified;
-      const unguard = guardHistoryKeys(modified as monaco.editor.IStandaloneCodeEditor);
+      const unguard = detached ? undefined : guardHistoryKeys(modified as monaco.editor.IStandaloneCodeEditor);
       modified.onDidChangeCursorSelection(reportSoon);
       destroyView = () => {
-        unguard();
+        unguard?.();
         editor.setModel(null);
+        detached?.dispose();
         editor.dispose();
         shared.diffClosed = Date.now();
         setTimeout(() => original.dispose(), DIFF_SETTLE_MS);

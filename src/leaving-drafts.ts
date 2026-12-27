@@ -1,5 +1,6 @@
+import type { SourceFile } from "./components/source-editor";
 import { reviseDrafts } from "./drafts-recovery";
-import { RECOVERY_INCOMPLETE, draftKey, leavingPrefix, type Alternative, type DraftDatabase, type DraftStore, type LeavingDraft, type SavedDraft } from "./drafts";
+import { RECOVERY_INCOMPLETE, draftKey, leavingPrefix, type Alternative, type DraftDatabase, type DraftStore, type DraftScope, type LeavingDraft, type SavedDraft } from "./drafts";
 
 const sameWords = (a?: SavedDraft | null, b?: SavedDraft | null) => !a || !b ? !a && !b :
   a.content === b.content && a.deleted === b.deleted && a.sourceSha === b.sourceSha &&
@@ -13,12 +14,7 @@ const text = (value?: SavedDraft | null) => value && !value.deleted && !value.op
  * transaction so a second reader or a concurrent edit always sees the result. */
 export async function recoverLeaving(store: DraftStore, db: DraftDatabase, left: [string, unknown][],
   valid: (key: string, value: unknown) => SavedDraft | undefined, announced: Set<string>) {
-  store.otherDraftNotice = (scope, path) => {
-    for (const [key, list] of store.alternatives) {
-      const file = list[0]?.path;
-      if (file && file !== path && key === draftKey(scope, file)) return `Another tab left a draft of ${file}. Open it to compare.`;
-    }
-  };
+  store.reviewCopies = reviewCopies;
   for (const [name, raw] of left) {
     try { await recover(name, raw); }
     catch { store.notice = RECOVERY_INCOMPLETE; }
@@ -69,4 +65,59 @@ export async function recoverLeaving(store: DraftStore, db: DraftDatabase, left:
     list.push(other);
     store.alternatives.set(key, list);
   }
+}
+
+/** Borrow the conflict bar until the reviewed copy is settled. A missing file
+ * can be read here without putting its words into the open file's editor. */
+export function reviewCopies(store: DraftStore, scope: DraftScope, file: SourceFile, bar: HTMLElement,
+  primary: boolean, textButton: typeof import("./ui/text-button/text-button").textButton, review: () => void, finish: () => void) {
+  const usual = [...bar.childNodes];
+  let offered: Alternative | undefined;
+  const message = document.createElement("span");
+  const open = textButton("Review other draft", () => {
+    if (!offered) return;
+    state.reading = {
+      copy: offered, content: offered.content,
+      detached: offered.path === file.path ? undefined : store.get(scope, offered.path)?.content ?? "",
+    };
+    review();
+    accept.hidden = false;
+  });
+  const accept = textButton("", async () => {
+    const reading = state.reading;
+    if (!reading) return;
+    accept.hidden = true;
+    await reading.copy.settle();
+    state.reading = undefined;
+    finish();
+  });
+  accept.hidden = true;
+  const state = {
+    reading: undefined as { copy: Alternative; content: string; detached?: string } | undefined,
+    notice: undefined as string | undefined,
+    show(conflict: boolean, deleted: boolean) {
+      state.notice = undefined;
+      let fallback: Alternative | undefined;
+      for (const [key, [copy]] of store.alternatives) {
+        if (!copy || copy.path === file.path || key !== draftKey(scope, copy.path)) continue;
+        const saved = store.get(scope, copy.path);
+        if (!saved?.deleted && !saved?.opaque && (file.hasText?.(copy.path) || saved?.baseSha === null || file.deletedUpstream?.(copy.path)))
+          state.notice ??= `Another tab left a draft of ${copy.path}. Open it to compare.`;
+        else fallback ??= copy;
+      }
+      const own = store.alternatives.get(draftKey(scope, file.path))?.[0];
+      const next = state.reading?.copy ?? (conflict ? undefined : own ?? (primary && !deleted ? fallback : undefined));
+      if (next !== offered) {
+        offered = next;
+        if (next) bar.replaceChildren(message, open, accept);
+        else bar.replaceChildren(...usual);
+      }
+      if (!next) return false;
+      const here = next.path === file.path;
+      message.textContent = here ? "Another tab left a different draft." : `Another tab left a draft of ${next.path}.`;
+      accept.textContent = here && store.get(scope, file.path) ? "Keep my draft over this version" : "Dismiss other tab's draft";
+      return true;
+    },
+  };
+  return state;
 }
