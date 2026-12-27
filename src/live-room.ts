@@ -24,7 +24,7 @@ export interface LiveRoomSocket {
   addEventListener(type: "close", listener: (event: { code?: number }) => void): void;
 }
 /** What `connect` throws when the room refuses this participant for good, so it stops instead of retrying: an agent
- * while no tab has the room open (409), or a tab signed out (401) or without access to the repository (403). */
+ * while no tab has the room open (409), or a tab signed out (401) or without access to the repository (403 or 404). */
 export class LiveRoomClosed extends Error {
   /** `status`: the refusal's HTTP status, when the room answered one (410: a synced session that ended). */
   constructor(message = "No tab has this room open.", readonly status?: number) { super(message); }
@@ -131,6 +131,7 @@ const refusals: Record<number, string> = {
   400: "This live room's address is not valid.",
   401: "Sign in again to join this live room.",
   403: "This live room is not open to you.",
+  404: "This live room is unavailable.",
   410: "This edit link has ended.",
 };
 /** A failed upgrade hides its status, so one plain request (same check, no socket) tells a refusal from a network

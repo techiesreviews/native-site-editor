@@ -769,7 +769,7 @@ export function createPageStructureController(ports: PageStructurePorts) {
   // Letters of one typing (its `group`) still queued, and the text before the first of them not yet written (`before`):
   // letters bound for a page left meanwhile (draftLeftPage) wait for the rest queued behind them and go in as one step,
   // from the first one's text to the last one's, as a page left after typing always took it (ticket am-23).
-  const typings = new Map<string, { queued: number; before?: string }>();
+  const typings = new Map<string, { queued: number; before?: string; carried?: (() => void)[] }>();
   function applyNativeTextEdit(edit: NativeTextEdit) {
     const run = prepareNativeTextEdit(edit);
     if (!run) return Promise.resolve();
@@ -778,7 +778,8 @@ export function createPageStructureController(ports: PageStructurePorts) {
     const done = () => { if (typing && --typing.queued === 0 && typing.before === undefined) typings.delete(group!); };
     const next = nativeTextEditQueue.then(run, run).finally(done);
     nativeTextEditQueue = next.catch(() => {});
-    return next;
+    // A folded guest letter waits for its carrier outside the queue so that write can run.
+    return edit.confirmed ? next.then(() => typing?.before !== undefined ? nativeTextEditQueue : undefined) : next;
   }
 
   // The source edit for text typed in the preview: only the changed stretch,
@@ -827,7 +828,7 @@ export function createPageStructureController(ports: PageStructurePorts) {
     return { start, end, text: to.slice(start, endTo) };
   }
 
-  function prepareNativeTextEdit({ path, node, before, after, live, group }: NativeTextEdit) {
+  function prepareNativeTextEdit({ path, node, before, after, live, group, accepts, confirmed }: NativeTextEdit) {
     if (!ports.nativePreview) return undefined;
     // The workspace when the text was committed: the same account, repository, branch and load.
     const opening = loadStamp();
@@ -841,15 +842,17 @@ export function createPageStructureController(ports: PageStructurePorts) {
     // The text change as one guarded edit of `path`'s bytes now; `select`: the element after it.
     const textPlan = (done: string, undone: string, select: boolean, from = before) => (r: Reads): PlanResult => {
       const source = r.source(path);
-      const edit = source === undefined ? undefined : nativeTextSourceEdit(source, node, from, after);
+      const edit = source === undefined || accepts && !accepts(source, ports.locateNativeElementRange) ? undefined : nativeTextSourceEdit(source, node, from, after);
       if (!edit) return { refuse: TEXT_UNPLACED };
       return { edits: new Map([[path, [edit]]]), ...select ? { select: { after: { path, node } } } : {}, done, undone };
     };
     // The text before this typing's letters not yet written (held for a page left meanwhile), else this letter's own.
+    let carried: (() => void)[] | undefined;
+    const confirm = () => { carried?.forEach(done => done()); confirmed?.(); };
     const unwritten = () => {
       const typing = group === undefined ? undefined : typings.get(group);
       const from = typing?.before ?? before;
-      if (typing) typing.before = undefined;
+      if (typing) { typing.before = undefined; carried = typing.carried; typing.carried = undefined; }
       return from;
     };
     // A page's text committed before its file was mounted, whose page was then
@@ -868,11 +871,15 @@ export function createPageStructureController(ports: PageStructurePorts) {
       const typing = group === undefined ? undefined : typings.get(group);
       if (typing) {
         typing.before ??= before;
-        if (typing.queued > 1) return;
+        if (typing.queued > 1) {
+          if (confirmed) (typing.carried ??= []).push(confirmed);
+          return;
+        }
       }
       const label = ports.pagesAndFiles.pagesController.pageLabel(path);
       const outcome = await ports.edits.run(textPlan(`Text changed on ${label}.`, `Undid the text change on ${label}.`, false, unwritten()));
-      if (!outcome.ok) ports.notices.errorMessage(new Error(outcome.message));
+      if (outcome.ok) confirm();
+      else ports.notices.errorMessage(new Error(outcome.message));
     };
     return async () => {
     // The click that selected the element may still be opening its file.
@@ -894,7 +901,7 @@ export function createPageStructureController(ports: PageStructurePorts) {
     // ends without having sent it as letters (a word cut short while being composed, or before Ctrl+B/I/K) selects
     // the element again after its render.
     const outcome = ports.edits.now(textPlan("Text changed", "Undid the text change", !live, unwritten()), { anchor: path, ...group ? { group } : {} });
-    if (outcome.ok) return;
+    if (outcome.ok) { confirm(); return; }
     preview.refresh();
     ports.notices.errorMessage(new Error(outcome.message));
     }

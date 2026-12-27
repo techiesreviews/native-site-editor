@@ -48,7 +48,7 @@ export interface LeavingDraft extends SaveStamp {
   value: SavedDraft | null;
   parents: (SavedDraft | null)[];
 }
-export interface Alternative { path: string; content: string; settle(): Promise<void> }
+export interface Alternative { path: string; content: string; settle(): Promise<boolean> }
 export const draftKey = (scope: DraftScope, path: string) =>
   prefix +
   JSON.stringify([
@@ -223,7 +223,7 @@ const pruneDiscards = (database: DraftDatabase, records: Map<string, unknown>, d
 };
 const SAVE_FAILED = "Draft could not be saved in this browser. Download it before leaving.";
 const REMOVE_FAILED = "Browser storage could not be updated. An older draft may reappear after reload.";
-const RECOVERY_INCOMPLETE = "Some drafts could not be recovered.";
+export const RECOVERY_INCOMPLETE = "Some drafts could not be recovered.";
 /** Pending writes wait at most this long, so a burst of typing is one transaction. */
 const FLUSH_DELAY = 200;
 
@@ -298,7 +298,7 @@ export class DraftStore {
   /** The stored version and any earlier writes a closing page may still be waiting for. */
   private parents = new Map<string, (SavedDraft | null)[]>();
   readonly alternatives = new Map<string, Alternative[]>();
-  otherDraftNotice?: (scope: DraftScope, path: string) => string | undefined;
+  reviewCopies?: typeof import("./leaving-drafts").reviewCopies;
   /** Keys to read again once no write of this tab holds them: the write decides first what is newest. */
   private deferred = new Set<string>();
   private writes = new Set<Promise<void>>();
@@ -379,8 +379,7 @@ export class DraftStore {
       try {
         const left = await database.load(leavingPrefix + from);
         if (left.length) {
-          await (await import("./leaving-drafts")).recoverLeaving(this, database, left, valid);
-          for (const [, record] of left) announced.add((record as LeavingDraft).key);
+          await (await import("./leaving-drafts")).recoverLeaving(this, database, left, valid, announced);
         }
       } catch { this.notice = RECOVERY_INCOMPLETE; }
       for (const key of this.deleted) this.queue(key, null);
@@ -661,7 +660,7 @@ export class DraftStore {
     void this.flush();
     this.memory.clear();
     this.alternatives.clear();
-    this.otherDraftNotice = undefined;
+    this.reviewCopies = undefined;
     this.recovery?.release();
     this.recovery = undefined;
     this.deleted.clear();

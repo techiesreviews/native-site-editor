@@ -1605,7 +1605,6 @@ async function recovered(copy: SavedDraft | null, current: SavedDraft | null, at
   await db.write([[reviewKey, current], changeRecord(reviewKey, current, at)]);
   const next = new DraftStore(storage(), db);
   await next.load("lex", loadRecovery);
-  assert.equal(next.otherDraftNotice?.(draft, "elsewhere"), undefined);
   assert.equal(next.alternatives.size, 0);
   assert.equal([...db.map.keys()].some(key => key.startsWith(leavingPrefix)), false);
   return next.get(draft, draft.path);
@@ -1684,11 +1683,50 @@ test("a review waits for its own file to save, even while another file keeps fai
   };
   next.save(aboutDraft);
   next.save({ ...draft, content: "chosen" });
-  await review.settle();
+  assert.equal(await review.settle(), false);
   assert.equal(next.alternatives.size, 1);
   blocked = false;
-  await review.settle();
+  assert.equal(await review.settle(), true);
   assert.ok(next.error);
   assert.equal(db.map.get(reviewKey)?.content, "chosen");
   assert.equal(next.alternatives.size, 0);
 });
+
+test("a sign-out while a copy settles keeps the copy", async () => {
+  const points = await forEachAwait(race => {
+    const db = memoryDrafts(), next = new DraftStore(storage(), db);
+    const done = (async () => {
+      const first = new DraftStore(storage(), db);
+      await first.load("lex", loadRecovery);
+      first.save(draft);
+      await first.flush(true);
+      await db.write([[reviewKey, { ...draft, content: "stored" }]]);
+      await next.load("lex", loadRecovery);
+      next.flush = race.port("flush", next.flush.bind(next));
+      return next.alternatives.get(reviewKey)![0].settle();
+    })();
+    return { db, next, done };
+  }, ({ next }) => { next.release(); }, async ({ db, done }) => {
+    assert.equal(await done, false);
+    assert.equal([...db.map.keys()].filter(name => name.startsWith(leavingPrefix)).length, 1);
+  });
+  assert.ok(points);
+});
+
+for (const damage of ["copy", "stored draft"]) {
+  test(`an unreadable ${damage} leaves both surrounding promotions in memory`, async () => {
+    const db = memoryDrafts(), next = new DraftStore(storage(), db);
+    const broken = { ...draft, path: "broken.md" };
+    // `{}` and null stand for damaged records on purpose.
+    for (const value of [draft, broken, aboutDraft]) {
+      const key = draftKey(value, value.path), parent = { ...value, content: "before" };
+      db.map.set(key, value === broken && damage === "stored draft" ? {} as SavedDraft : parent);
+      const copy = { key, value, savedAt: 10, parents: [parent] };
+      (db.map as Map<string, unknown>).set(leavingPrefix + key, value === broken && damage === "copy" ? null : copy);
+    }
+    await next.load(draft.account, loadRecovery);
+    assert.deepEqual([draft, aboutDraft].map(value => next.get(value, value.path)?.content), [draft.content, aboutDraft.content]);
+    assert.equal(next.notice, "Some drafts could not be recovered.");
+    assert.deepEqual([...db.map.keys()].filter(name => name.startsWith(leavingPrefix)), [leavingPrefix + draftKey(broken, broken.path)]);
+  });
+}

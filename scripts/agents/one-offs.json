@@ -43,7 +43,7 @@
     "src/components/url-change.css": { "spacing": 6 },
     "src/elements.css": { "spacing": 1, "fontSizes": 3 },
     "src/icons.css": { "localProperties": 4 },
-    "src/live-guest.css": { "spacing": 9, "timings": 1, "fontSizes": 1 },
+    "src/live-guest.css": { "spacing": 8, "timings": 1, "fontSizes": 1 },
     "src/page-builder/add-panel-dialog.css": { "spacing": 26, "radii": 1, "timings": 1, "zIndex": 1 },
     "src/page-builder/add-panel.css": { "spacing": 18, "radii": 3, "shadows": 2, "timings": 8, "zIndex": 3, "fontSizes": 1 },
     "src/page-builder/block-drag.css": { "spacing": 1, "radii": 4, "shadows": 1 },
