@@ -242,6 +242,10 @@ test('the published starter stays on screen when a reload still finds its drafts
   expect((await storedDrafts(page)).map(draft => draft.path)).toContain(template);
   await page.evaluate(() => { window.dispatchEvent(new Event('compare-drafts')); });
   await expect.poll(() => storedDrafts(page)).toEqual([]);
+  // The editor sends the page its new texts in one frame, and the page draws them in the next.
+  const frames = () => new Promise<void>(resolve => { requestAnimationFrame(() => requestAnimationFrame(() => resolve())); });
+  await page.evaluate(frames);
+  await hero.evaluate(frames);
   await expect(hero).toBeVisible();
 });
 
