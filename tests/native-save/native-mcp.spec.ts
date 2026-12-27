@@ -1088,7 +1088,7 @@ async function expectHistoryPins(page: Page, branch: string, count: number, time
 // the page's images and then for the pin to stay put, or it lands where the pin was (TOOLS-505).
 async function steadyPin(page: Page, pin: Locator) {
   await expect.poll(() => frame(page).locator("img").evaluateAll(images =>
-    images.every(image => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
+    images.length > 0 && images.every(image => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
   let last = "";
   await expect.poll(async () => {
     const box = JSON.stringify(await pin.boundingBox());
@@ -1157,6 +1157,7 @@ for (const delayedRestore of [false, true]) test(`Ask agent history stays in thi
     const imageHeld = new Promise<void>(resolve => { showImage = resolve; });
     await page.route("**/api/blob?*type=svg*", async route => { await imageHeld; await route.continue(); });
     await page.exposeFunction("showHeldImage", () => showImage());
+    const imageCame = page.waitForResponse(/\/api\/blob\?.*type=svg/);
     await page.evaluate(() => { location.hash = "#repo=501&branch=main&file=index.html"; });
     await expect(page.locator("#status")).toContainText("Up to date with main", { timeout: 30_000 });
     await expectHistoryPins(page, "main", 2);
@@ -1167,6 +1168,8 @@ for (const delayedRestore of [false, true]) test(`Ask agent history stays in thi
     // Answering needs remote agents; the card says so and keeps the question.
     const question = page.locator('.agent-pin[data-state="question"]');
     const asking = page.getByRole("dialog", { name: "Request 2" });
+    // Until the held image came, the frame can still show the other branch's page, whose images are all loaded.
+    await imageCame;
     await steadyPin(page, question);
     // A press as slow as on a busy machine.
     await question.click({ delay: 300 });
