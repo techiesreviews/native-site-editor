@@ -50,7 +50,8 @@ export async function recoverLeaving(store: DraftStore, db: DraftDatabase, left:
       path: value.path, content: value.content,
       async settle() {
         await store.flush();
-        if (store.waiting(key)) return false;
+        // After a sign-out nothing says whether this file's own words were stored, so the copy stays.
+        if (store.waiting(key) || store.alternatives.get(key) !== list) return false;
         try { await db.write([[name, null]]); }
         catch {
           store.notice = "Browser storage could not be updated. An old copy of a draft is still stored in this browser.";
@@ -76,11 +77,16 @@ export function reviewCopies(store: DraftStore, scope: DraftScope, file: SourceF
   const usual = [...bar.childNodes];
   let offered: Alternative | undefined;
   const message = document.createElement("span");
+  // A long path breaks anywhere, so the bar fits a phone.
+  message.style.overflowWrap = "anywhere";
   const open = textButton("Review other draft", () => {
+    if (state.reading) return finish(false);
     if (!offered) return;
+    const { path, content } = offered;
     state.reading = {
-      copy: offered, content: offered.content,
-      detached: offered.path === file.path ? undefined : store.get(scope, offered.path)?.content ?? "",
+      copy: offered, content,
+      // Read again whenever it is drawn: another tab or an agent may write this file meanwhile.
+      get detached() { return path === file.path ? undefined : { path, text: store.get(scope, path)?.content }; },
     };
     review();
   });
@@ -91,6 +97,7 @@ export function reviewCopies(store: DraftStore, scope: DraftScope, file: SourceF
     let settled = false;
     try { settled = await reading.copy.settle(); }
     finally { open.disabled = accept.disabled = false; }
+    if (state.reading !== reading) return;
     const focus = document.activeElement === document.body || document.activeElement === accept;
     if (!settled) {
       if (focus) accept.focus();
@@ -102,9 +109,14 @@ export function reviewCopies(store: DraftStore, scope: DraftScope, file: SourceF
   });
   accept.hidden = true;
   const state = {
-    reading: undefined as { copy: Alternative; content: string; detached?: string } | undefined,
+    reading: undefined as { copy: Alternative; content: string; readonly detached?: { path: string; text?: string } } | undefined,
     notice: undefined as string | undefined,
-    rendered(reviewing: boolean) { accept.hidden = !reviewing || !state.reading; },
+    /** Any other view of the file ends the comparison; the copy waits in the bar. */
+    rendered(reviewing: boolean) {
+      if (!reviewing) state.reading = undefined;
+      accept.hidden = !state.reading;
+      open.textContent = state.reading ? "Back to editing" : "Review other draft";
+    },
     show(conflict: boolean, deleted: boolean) {
       state.notice = undefined;
       let fallback: Alternative | undefined;

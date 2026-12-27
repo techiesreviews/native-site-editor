@@ -128,7 +128,8 @@ export interface PaneRender {
   /** Review: the text the draft is compared with, and its label. */
   original: string;
   originalLabel: string;
-  detached?: string;
+  /** Another file's draft to compare instead of this one's; `text` is missing when there is none. */
+  detached?: { path: string; text?: string };
   version?: VersionCompare;
 }
 export interface PaneView {
