@@ -851,7 +851,7 @@ Type: implicit. Tests: tests/live-text.test.ts, tests/live-text-converge.test.ts
 
 ## Recovering a shared file after a reload
 
-Each draft write keeps a snapshot of the shared file in its change record. A closing tab includes the same information in its recovery copy. The separate live database still serves earlier releases. Each writer numbers its snapshots in order.
+The editor saves a snapshot of the shared file with the draft’s change record. A closing tab includes it in its recovery copy. An agent commits its draft first. Once the editor applies that edit, it adds the snapshot if the stored draft still matches. The separate live database still serves earlier releases. Each tab numbers its snapshots in order across reloads.
 
 **States**
 

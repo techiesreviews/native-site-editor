@@ -5,7 +5,7 @@
 // carets and who wrote what (src/live-text-carets.ts). Each part keeps its own state; what more than one of them reads
 // or writes is here, read live through the context.
 
-import { applyChanges, type DraftTextStore, type TextChange } from "./draft-store";
+import { applyChanges, type DraftFile, type DraftTextStore, type TextChange } from "./draft-store";
 import type { DraftScope } from "./drafts";
 import type { LiveClock, LivePeer, LiveRoom } from "./live-room";
 import type { LiveAuthor } from "./live-author";
@@ -54,7 +54,7 @@ export interface ShareContext {
   readonly scope: DraftScope;
   readonly path: string;
   /** The file's draft as the share began: its key names the kept copy and the save notes. */
-  readonly start: Pick<import("./draft-store").DraftFile, "key" | "text" | "base">;
+  readonly start: Pick<DraftFile, "key" | "text" | "base">;
   readonly room: Room;
   /** The copy a room's tabs agreed on when two met (`meet`), by key. */
   readonly preferred: Map<string, Uint8Array>;

@@ -587,6 +587,11 @@ export class DraftStore {
   }
   /** A publish reply must compare with the stored revision in the same transaction. */
   waiting(key: string) { return this.latestWrite.has(key); }
+  /** A missing change record differs from a record written by an editor without live snapshots. */
+  async liveSnapshot(key: string) {
+    const record = await this.publishedDatabase?.get(changeKey(key));
+    return record ? { live: (record as SaveStamp).live } : undefined;
+  }
   get publishedDatabase() { return this.db && this.database; }
   /** Agent-only boundary: manual writes queued meanwhile immediately enter IndexedDB. */
   async fenceAgent(scope: DraftScope, paths: string[]) {
@@ -607,12 +612,32 @@ export class DraftStore {
       ((value.baseSha !== null && value.content === value.original && !replacedBytes(value)) ||
       (!value.opaque && !value.upload && this.baseline?.(value, value.path) === value.content))) changes.set(path, undefined);
   }
-  /** The records transaction already saved these exact records. Publish without another write. */
+  /** The records transaction already saved these exact drafts. Publish without rewriting them. */
   publishAgent<T>(scope: DraftScope, changes: Map<string, SavedDraft | undefined>, apply: () => T): T {
     if (this.publishing) throw new Error("An agent edit is already publishing.");
     this.publishing = new Map([...changes].map(([path, record]) => [draftKey(scope, path), record ?? null]));
-    try { return apply(); }
-    finally { this.publishing = undefined; }
+    try {
+      const result = apply();
+      // The guarded commit wrote the draft before its characters entered the shared copy. Attach
+      // their ids only if the same draft is still there. Never rewrite the agent's text or receipt.
+      for (const [key, record] of this.publishing) {
+        const live = this.liveCopies.get(key)?.();
+        if (!live) continue;
+        void this.database?.update([key, changeKey(key)], ([row, stamp]) => {
+          if (!record) {
+            // Restoring the original text leaves only the discard record.
+            const discarded = valid(key, stamp);
+            if (!row && discarded) return [[changeKey(key), { ...discarded, live }]];
+            return;
+          }
+          const saved = valid(key, row);
+          if (saved && isSaveStamp(stamp) && saved.updatedAt === record.updatedAt &&
+              saved.content === record.content && saved.baseSha === record.baseSha)
+            return [[changeKey(key), { ...stamp, live }]];
+        }).catch(() => { /* The separate live copy is still kept. */ });
+      }
+      return result;
+    } finally { this.publishing = undefined; }
   }
   private publishRecord(key: string) {
     const record = this.publishing!.get(key);

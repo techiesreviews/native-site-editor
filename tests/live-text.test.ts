@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { signal } from "@preact/signals-core";
 import { createDraftStore, type DraftPersistence } from "../src/draft-store";
-import { DraftStore, memoryDrafts, discardChange, draftKey, type DraftScope, type SavedDraft } from "../src/drafts";
+import { DraftStore, memoryDrafts, discardChange, changeRecord, draftKey, type DraftScope, type SavedDraft } from "../src/drafts";
 import { liveFold, liveState, startLiveText } from "../src/live-text";
 import { browserKeeper, liveTabId, type CopyKeeper, type KeptCopy } from "../src/live-text-kept";
 import { typedSince } from "../src/live-text-drafts";
@@ -2575,7 +2575,12 @@ test("only the current file reports a refused room and keeps its draft", async (
   }
 });
 
-for (const answer of ["prompt", "late", "never"]) for (const gap of ["draft", "copy", "missing draft", "missing copy", "neither", "delete", "stale draft after deletion", "agent", "remote", "old draft format", "legacy live", "delete original", "fold", "save", "normal flush", "delete unsent", "second reload"]) {
+// Fail either browser write independently. A muted writer leaves an edit only this browser can recover.
+for (const answer of ["prompt", "late", "never"]) for (const gap of [
+  "draft", "copy", "missing draft", "missing copy", "neither", "delete", "stale draft after deletion", "agent", "remote",
+  "old draft format", "legacy live", "delete original", "fold", "save", "normal flush", "delete unsent", "second reload",
+  "guarded agent", "agent restores base",
+]) {
   test(`reload (${gap}, room replies ${answer}) keeps the exact shared text`, async t => {
     const db = memoryDrafts(), key = draftKey(scope, path), copies = keeper(), room = fakeRoom(), time = fakeTimers();
     const load = async () => {
@@ -2608,7 +2613,16 @@ for (const answer of ["prompt", "late", "never"]) for (const gap of ["draft", "c
     if (gap === "delete unsent" || gap === "legacy live") lex.socket.me.mute = true;
     if (gap === "delete original") lex.type(10, "", 6);
     else if (gap === "remote") anna.type(4, "Warm ");
-    else if (gap === "agent") writeAs({ grant: "g", name: "Codex" }, () => lex.type(4, "Warm "));
+    else if (gap === "agent restores base") {
+      lex.socket.me.mute = true;
+      await db.write([[key, null], changeRecord(key, null, Date.now())]);
+      writeAs({ grant: "g", name: "Codex" }, () => persistence.publishAgent(scope, new Map([[path, undefined]]), () => lex.type(4, "", 6)));
+    } else if (gap === "guarded agent") {
+      const current = persistence.get(scope, path)!;
+      const record = { ...current, updatedAt: Date.now(), content: lex.text.replace("Daily", "Warm Daily") };
+      await db.write([[key, record], changeRecord(key, record, record.updatedAt)]);
+      writeAs({ grant: "g", name: "Codex" }, () => persistence.publishAgent(scope, new Map([[path, record]]), () => lex.type(4, "Warm ")));
+    } else if (gap === "agent") writeAs({ grant: "g", name: "Codex" }, () => lex.type(4, "Warm "));
     else lex.type(4, deleting ? "" : "Warm ", deleting ? 5 : 0);
     if (!lex.socket.me.mute) await until(() => lex.text === anna.text, "last edit shared");
     const version = "b".repeat(40);

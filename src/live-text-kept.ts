@@ -3,7 +3,7 @@
 // commit as the copy's own text rather than as an outside change. The commit names the copy and carries its record
 // (its `Live-Copy` line, shared/live-copy.ts). The overview is in src/live-text.ts.
 
-import { discardChange, draftKey } from "./drafts";
+import { draftKey } from "./drafts";
 import { liveSaves } from "./live-saves";
 import { MAX_LIVE_RECORD } from "../shared/live-copy";
 import { copyAt, metaOf, notesOf, occurrenceOn, readNote, takeNote, takenNotes, versionsOf, writeNote } from "./live-versions";
@@ -126,10 +126,10 @@ export function browserKeeper(started = performance.timeOrigin, tab = liveTabId(
  * difference would give those words new ids when the room answers late. Only compare revisions from
  * one writer. A draft overwritten by an older editor has no matching snapshot. */
 export async function readCopy({ store, keeper, start }: ShareContext) {
-  const storage = store.draftStorage, db = storage?.publishedDatabase;
-  if (!db || !storage) return keeper.read(start.key);
-  const [copy, stamp] = await Promise.all([keeper.read(start.key), db.get(discardChange(start.key)[0]).catch(() => undefined)]);
-  const paired = (stamp as { live?: unknown } | undefined)?.live;
+  const storage = store.draftStorage;
+  if (!storage?.publishedDatabase) return keeper.read(start.key);
+  const [copy, stamp] = await Promise.all([keeper.read(start.key), storage.liveSnapshot(start.key).catch(() => ({ live: undefined }))]);
+  const paired = stamp?.live;
   if (storage.waiting(start.key) || storage.alternatives.has(start.key)) return copy;
   if (!stamp && copy?.writer && start.text === start.base) return { ...copy, draft: start.text };
   if (copy && !copy.writer) return copy;
