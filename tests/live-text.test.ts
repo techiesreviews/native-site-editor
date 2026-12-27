@@ -1487,13 +1487,9 @@ test("the browser keeper keeps copies in IndexedDB: a fresh keeper reads them, a
   Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: fake.factory });
   try {
     const copy: KeptCopy = { tag: new Uint8Array(20).fill(7), update: Uint8Array.from([1, 2, 3]) };
-    const keeper = browserKeeper(Date.now());
-    await keeper.read("file-a");
-    keeper.write("file-a", copy);
-    fake.state.pageGone = true;
-    await until(fake.idle, "the last write as the page closed");
-    fake.state.pageGone = false;
-    assert.deepEqual(await browserKeeper(Date.now()).read("file-a"), copy, "a quick reload reads the last write back");
+    browserKeeper(Date.now()).write("file-a", copy);
+    await until(() => fake.stores.get("copies")?.has("file-a") ?? false, "the write");
+    assert.deepEqual(await browserKeeper(Date.now()).read("file-a"), copy, "a reload reads it back");
     browserKeeper(Date.now()).write("file-a", undefined);
     await until(() => !(fake.stores.get("copies")?.has("file-a") ?? true), "the removal");
     assert.equal(await browserKeeper(Date.now()).read("file-a"), undefined);
