@@ -282,18 +282,21 @@ function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, na
   const draw = () => {
     if (!ready || !last || waitingForWhole) return;
     frameLink.stale(String(last.n));
-    const payload: UpdatePayload = { ...last.payload, assetChanges: owed(), typedSeq: last.typed, context: frameLink.context() };
+    const payload: UpdatePayload = { ...last.payload, assetChanges: owed(), typedSeq: recovery.frameTyped(last.typed), context: frameLink.context() };
     recovery.posted(frameLink.render(payload, {}, payload.route), last.typed, last.receipts);
+    if (!last.receipts && !recovery.paused()) copy.show();
     waiting.hidden = true;
     frame.hidden = false;
   };
   const theme = () => { if (ready && colours) frameLink.send({ type: "theme", ...colours }); };
   const stopTheme = watchEditorTheme(({ colors }) => { colours = { focus: colors["preview-focus"], component: colors.component }; theme(); });
   frameLink.on("ready", () => {
+    recovery.ready();
     ready = true;
     inFrame.clear();
     theme();
     draw();
+    showStatus();
   });
   // Only a fresh draw starts this wait. The host may have lost the guest's identity or sent no further render.
   let retryWait: ReturnType<typeof setTimeout> | undefined;
@@ -311,8 +314,8 @@ function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, na
   // The sharing tab answers each letter. Its next render says how far it got, including refusals.
   frameLink.on("text-edit", (message) => {
     const seen = Number(message.context?.split("\n")[1]);
-    recovery.type({ t: "edit", seen, edit: { path: message.path, node: message.node, before: message.before, after: message.after, live: message.live }, seq: message.seq, session: message.session });
-    editBar.typing(message.seq);
+    const seq = recovery.type({ t: "edit", seen, edit: { path: message.path, node: message.node, before: message.before, after: message.after, live: message.live }, seq: message.seq, session: message.session });
+    editBar.typing(seq);
   });
 
   // Finish a composed character before the next page can replace the frame's text.

@@ -35,7 +35,7 @@ import type { SessionCaret } from "./live-session-carets";
 /** The guest page's address. */
 export const LIVE_SESSION_PATH = "/live";
 /** Lex's tab to guests: the page on show (its components and stylesheets only when they changed), each guest's typing
- * written so far (its frame's numbering) and each guest's colour, by guest id; and everyone's carets in the page's text
+ * written so far (its guest page's numbering) and each guest's colour, by guest id; and everyone's carets in the page's text
  * (TOOLS-219, src/live-session-carets.ts). For the edit bar (TOOLS-185): the page's pictures and links before a render
  * that changed them, and to one guest (`to`) whether their change was written (and why not), the page's sources and thumbnails.
  * `got` (TOOLS-385): one part of that guest's message in parts arrived, so their wait for its answer starts again. */
@@ -49,7 +49,7 @@ export type HostMessage =
   | { t: "sources"; to: string; ask: number; sources: Record<string, string> }
   | { t: "pictures"; to: string; pictures: Record<string, string> }
   | { t: "got"; to: string };
-/** A guest to Lex's tab: one text change typed in their copy, numbered as their frame numbered it; or where their caret
+/** A guest to Lex's tab: one text change typed in their copy, numbered by their guest page; or where their caret
  * is in the page's text as they type (none once they stop). Who sent it is the relay's word, not the message's.
  * From the edit bar (TOOLS-185): a picture, link or crop change (src/guest-changes.ts), numbered so its answer finds
  * it, with the number of the render it was made on (`seen`); a request for the page's sources (the image popup reads
@@ -128,7 +128,7 @@ export async function startSharing(ports: SharePorts) {
   const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
   const raw = b64u.encode(new Uint8Array(await crypto.subtle.exportKey("raw", key)));
   const link = `${location.origin}${LIVE_SESSION_PATH}?${new URLSearchParams({ s: token })}#${new URLSearchParams({ k: raw, site: ports.site, by: ports.host })}`;
-  // Each guest's typing handled so far, by their frame's numbering; and the guests in the session.
+  // Each guest's typing handled so far, by their guest page's numbering; and the guests in the session.
   const typed: Record<string, number> = {};
   // A retry can follow the original while it is still writing. Check inside the same queue.
   // An old number never writes again, even after its individual result has expired.

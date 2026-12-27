@@ -195,12 +195,11 @@ export function createGuestTextEdits(ports: TextEditPorts) {
       }
       ports.changed();
     },
-    /** The guest typed: letter `seq` (their frame's numbering) went to Lex's tab. */
+    /** The guest typed: letter `seq` (their guest page's numbering) went to Lex's tab. */
     typing(seq: number) {
       if (closed || !Number.isInteger(seq)) return;
       const was = typingAhead();
       textEpoch++;
-      // A fresh frame numbers its typing from 1 again: the last letter sent is the one to wait for.
       typedSent = seq;
       if (seq <= typedShown) typedShown = seq - 1;
       clearTimeout(typedTimer);
