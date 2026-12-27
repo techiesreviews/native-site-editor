@@ -341,6 +341,9 @@ export function makeCopy(s: ShareContext, Y: Yjs, resume: KeptCopy | undefined, 
     caretsMoved();
     // Caught up, it asks the others for what only it has (a resumed copy, its own changes); starting its own
     // copy, it tells the room, in case another did the same meanwhile.
+    // If replies cannot reach us, the room cannot ask for the last edits kept before reload.
+    // Send the same update a catch-up would send, without attributing old edits to a new author.
+    if (!caught && resume && s.editors && store.draftStorage) void send(REPLY, Y.encodeStateAsUpdate(doc), me);
     hello();
     foldsReady();
   }

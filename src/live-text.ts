@@ -83,7 +83,7 @@ import { liveAuthor, type LiveAuthor } from "./live-author";
 import { agentKey } from "./participant";
 import { saveAuthors, type SaveAuthors } from "./save-authors";
 import { sessionCarets, type FileCarets } from "./session-carets";
-import { browserKeeper, keptSaves, liveSaveReady, onLiveSave, type CopyKeeper } from "./live-text-kept";
+import { browserKeeper, readCopy, keptSaves, liveSaveReady, onLiveSave, type CopyKeeper } from "./live-text-kept";
 import { AGENT_CARETS, cut } from "./live-text-carets";
 import { INBOX_LIMIT, makeCopy, sameTag } from "./live-text-copy";
 import { changesBetween, LIVE_TEXT_CATCH_UP_MS, type AuthorUndo, type Room, type ShareContext, type Store, type Yjs } from "./live-text-shared";
@@ -388,10 +388,10 @@ function shareFile(ports: LiveTextPorts, scope: DraftScope, path: string, ended:
     let failed = false;
     try {
       // Alone, the kept copy is read first: without one, Yjs is not loaded (unless an agent wrote meanwhile: `unplaced`).
-      const first = keptOnly ? await keeper.read(start.key) : undefined;
+      const first = keptOnly ? await readCopy(context) : undefined;
       if (stopped || discarded || (keptOnly && (!first || first.base === undefined || editors))) return;
       const Y = await (ports.loadYjs ?? (() => import("yjs")))();
-      const kept = keptOnly ? first : await keeper.read(start.key);
+      const kept = keptOnly ? first : await readCopy(context);
       if (stopped || discarded) return;
       // A copy this tab shared before: kept unless the room agreed on another copy meanwhile; then this tab joins that
       // one and carries its own words of the kept copy over (`carryIn`).

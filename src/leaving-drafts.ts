@@ -40,7 +40,7 @@ export async function recoverLeaving(store: DraftStore, db: DraftDatabase, left:
       // A file without a text comparison follows the normal checked write rule.
       if (at > savedAt) return {};
       promoted = true;
-      return { value, at: savedAt };
+      return { value, at: savedAt, live: (raw as LeavingDraft).live };
     }, name);
     announced.add(key);
     if (promoted) store.announce?.([key]);

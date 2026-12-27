@@ -6,7 +6,7 @@
 
 import { applyChanges, diffRange, type DraftEvent, type TextChange } from "./draft-store";
 import { liveAuthor } from "./live-author";
-import { mergeText, runChanges } from "./text-merge";
+import { mergeText, runChanges, wordChanges } from "./text-merge";
 import { edgeTo as edgeFor, edges, items, metaOf, occurrenceOn, shaOf, takeNote, textAt, versionsOf, wordRuns, writeNote } from "./live-versions";
 import { noteKey, type KeptCopy } from "./live-text-kept";
 import { changesBetween, LOCAL, START, type CopyContext, type Doc, type Yjs } from "./live-text-shared";
@@ -110,7 +110,13 @@ export function makeDrafts(c: CopyContext) {
       // A commit the draft took in apart from the copy (it folded into the draft): the draft as kept, merged onto it as that fold did.
       const keptOver = kept.base === undefined ? undefined : textAt(Y, own, edges(Y, own), kept.base);
       if (keptOver !== undefined && file && keptOver !== file.base) began = mergeText(keptOver, began, file.base).text;
-      typeOwn(began, draft);
+      // Two old or unmatched records cannot prove that a missing word was deleted. Keep it.
+      // Edits made on this page while loading still apply, including deletions.
+      if (store.draftStorage && began !== start.text && file?.base === start.base && keptOver === start.base) {
+        const additions = wordChanges(began, start.text).filter(change => change.text).map(change => ({ ...change, end: change.start }));
+        typeOwn(began, applyChanges(began, additions).text);
+        typeOwn(start.text, draft);
+      } else typeOwn(began, draft);
     }
   }
   /** The draft as the own copy last took it: another tab's draft adopted meanwhile (`external`) is not this tab's typing. */

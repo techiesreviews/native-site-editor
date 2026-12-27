@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { signal } from "@preact/signals-core";
 import { createDraftStore, type DraftPersistence } from "../src/draft-store";
-import { draftKey, type DraftScope, type SavedDraft } from "../src/drafts";
+import { DraftStore, memoryDrafts, discardChange, draftKey, type DraftScope, type SavedDraft } from "../src/drafts";
 import { liveFold, liveState, startLiveText } from "../src/live-text";
 import { browserKeeper, liveTabId, type CopyKeeper, type KeptCopy } from "../src/live-text-kept";
 import { typedSince } from "../src/live-text-drafts";
@@ -2574,3 +2574,75 @@ test("only the current file reports a refused room and keeps its draft", async (
     assert.equal(errors.length, 1);
   }
 });
+
+for (const answer of ["prompt", "late", "never"]) for (const gap of ["draft", "copy", "missing draft", "missing copy", "neither", "delete", "stale draft after deletion", "agent", "remote", "old draft format", "legacy live", "delete original", "fold", "save", "normal flush", "delete unsent"]) {
+  test(`reload (${gap}, room replies ${answer}) keeps the exact shared text`, async t => {
+    const db = memoryDrafts(), key = draftKey(scope, path), copies = keeper(), room = fakeRoom(), time = fakeTimers();
+    const load = async () => {
+      const store = new DraftStore({ length: 0, key: () => null, getItem: () => null, setItem() {}, removeItem() {} }, db);
+      await store.load(scope.account, () => import("../src/drafts-recovery"));
+      return store;
+    };
+    const history: LiveVersion[] = [{ sha, text: base }];
+    const github: LiveTextPorts["github"] = () => ({ ...history.at(-1)!, newest: async () => history.at(-1),
+      before: async function* (of) { if (of !== sha) yield { sha, text: base }; } });
+    const persistence = await load(), anna = tab(room, base, { github }), lex = tab(room, base, { github, persistence, keeper: copies, clock: time.clock });
+    t.after(() => { anna.stop(); lex.stop(); });
+    await until(() => liveState(anna.store, key).copy !== undefined && liveState(anna.store, key).copy === liveState(lex.store, key).copy, "sharing");
+    const deleting = gap === "delete" || gap === "stale draft after deletion" || gap === "delete unsent";
+    anna.type(4, deleting ? "Warm Daily " : "Daily ");
+    await until(() => lex.text === anna.text, "first edit");
+    time.advance(250);
+    await persistence.flush();
+    const earlier = structuredClone(db.map), before = copies.copies.get(key);
+    assert.equal(before?.draft, lex.text);
+    if (gap === "delete unsent" || gap === "legacy live") lex.socket.me.mute = true;
+    if (gap === "delete original") lex.type(10, "", 6);
+    else if (gap === "remote") anna.type(4, "Warm ");
+    else if (gap === "agent") writeAs({ grant: "g", name: "Codex" }, () => lex.type(4, "Warm "));
+    else lex.type(4, deleting ? "" : "Warm ", deleting ? 5 : 0);
+    if (!lex.socket.me.mute) await until(() => lex.text === anna.text, "last edit shared");
+    const version = "b".repeat(40);
+    if (gap === "save") {
+      const copies = liveSaves.note!(scope, [{ path, content: lex.text }], lex.store);
+      history.push({ sha: version, text: lex.text, copies });
+      lex.store.markSaved(scope, path, { baseSha: version, original: lex.text });
+      assert.equal(await liveFold(anna.store, key, { sha: version, text: lex.text, copies }), true);
+    }
+    if (gap === "fold") {
+      const next = { sha: version, text: base.replace("seven", "eight") };
+      history.push(next);
+      assert.equal(await liveFold(lex.store, key, next), true);
+      assert.equal(await liveFold(anna.store, key, next), true);
+    }
+    const wanted = lex.text, file = lex.store.get(scope, path)!;
+    await persistence.flush(gap !== "normal flush");
+    lex.stop();
+    if (gap === "draft" || gap === "stale draft after deletion" || gap === "old draft format" || gap === "legacy live") {
+      db.map.clear();
+      for (const [k, v] of earlier) db.map.set(k, v);
+      if (gap === "legacy live") {
+        const last = copies.copies.get(key)!;
+        delete last.writer;
+        delete last.sequence;
+      }
+      if (gap === "old draft format") db.map.delete(discardChange(key)[0]);
+    } else if (gap === "missing draft" || gap === "delete original") db.map.clear();
+    else if (gap === "missing copy") copies.copies.delete(key);
+    else if (gap !== "neither") copies.copies.set(key, before);
+    const reloaded = await load(), clock = fakeTimers();
+    let hold = answer !== "prompt";
+    const held: (() => void)[] = [];
+    const slow = { open: (options: LiveRoomOptions) => room.open({ ...options, onMessage: bytes => {
+      if (hold) held.push(() => options.onMessage(bytes)); else options.onMessage(bytes);
+    } }) };
+    const back = tab(slow, file.base, { github, base: file.base, baseSha: file.baseSha!, keeper: copies, persistence: reloaded, clock: clock.clock });
+    t.after(() => back.stop());
+    await until(() => back.keptRead && (!hold || held.length > 0), "reply");
+    await quiet();
+    if (hold) clock.advance(LIVE_TEXT_CATCH_UP_MS);
+    await quiet();
+    if (answer === "late") { hold = false; for (const deliver of held) deliver(); await quiet(); }
+    assert.deepEqual([anna.text, back.text], [wanted, wanted]);
+  });
+}

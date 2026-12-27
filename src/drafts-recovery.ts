@@ -333,7 +333,7 @@ export function recoverDrafts(
 /** Decide against each current draft, optionally consuming its recovery copy atomically.
  * Undefined keeps the draft. Null removes it. A missing copy means another reader settled it. */
 export function reviseDrafts(db: DraftDatabase, keys: string[], decide: (current: SavedDraft | undefined, at: number, index: number) =>
-  { value?: SavedDraft | null; at?: number } | undefined, copy?: string) {
+  { value?: SavedDraft | null; at?: number; live?: unknown } | undefined, copy?: string) {
   const reads = keys.flatMap(key => [key, discardChange(key)[0]]);
   if (copy) reads.push(copy);
   return db.update(reads, rows => {
@@ -345,7 +345,7 @@ export function reviseDrafts(db: DraftDatabase, keys: string[], decide: (current
       const action = decide(discardHides(key, row, stamp) ? undefined : current, at, index);
       if (!action) return [];
       const changes: [string, SavedDraft | SaveStamp | null][] = copy ? [[copy, null]] : [];
-      if (action.value !== undefined) changes.push([key, action.value], changeRecord(key, action.value, Math.max(at, action.at ?? Date.now())));
+      if (action.value !== undefined) changes.push([key, action.value], changeRecord(key, action.value, Math.max(at, action.at ?? Date.now()), action.live));
       return changes;
     });
   });

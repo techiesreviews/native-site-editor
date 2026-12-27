@@ -81,12 +81,12 @@ const discardPrefix = "astro-site-editor:discard:v1:";
  * record whose `updatedAt` is the discard time. Every write of a draft writes its change record in the same
  * transaction, and a change older than the stored one is not written (`writeNewest`): the newest change wins.
  */
-export interface SaveStamp { savedAt: number }
+export interface SaveStamp { savedAt: number; live?: unknown }
 /** Whether a change record is a save's (`{ savedAt }`), which hides nothing, rather than a discard record. */
 export const isSaveStamp = (record: unknown): record is SaveStamp =>
   typeof record === "object" && record !== null && "savedAt" in record;
 /** A queued change of one draft: its key, the record (null removes it) and when this tab made it. */
-export type DraftChange = [key: string, value: SavedDraft | null, at: number];
+export type DraftChange = [key: string, value: SavedDraft | null, at: number, live?: unknown];
 const changeKey = (key: string) => discardPrefix + key.slice(prefix.length);
 /**
  * A draft's discard record, as a database change: kept beside the drafts,
@@ -112,8 +112,10 @@ export const changedAt = (key: string, record: unknown) => {
   return typeof time === "number" && Number.isFinite(time) ? time : -Infinity;
 };
 /** The change record of a change made at `at`. */
-export const changeRecord = (key: string, value: SavedDraft | null, at: number): [string, SavedDraft | SaveStamp] =>
-  value ? [changeKey(key), { savedAt: at }] : discardChange(key, at) as [string, SavedDraft];
+export const changeRecord = (key: string, value: SavedDraft | null, at: number, live?: unknown): [string, SavedDraft | SaveStamp] => {
+  const record = value ? { savedAt: at } : discardChange(key, at)[1]!;
+  return [changeKey(key), live ? { ...record, live } : record];
+};
 /**
  * Writes `changes`, each with its change record, in one transaction that first reads every draft's stored
  * change record: a change older than the stored one (another tab changed the draft after this one did) is
@@ -124,11 +126,11 @@ export const writeNewest = (database: Pick<DraftDatabase, "update">, changes: Dr
   const stale: string[] = [];
   return database.update(changes.flatMap(([key]) => [key, changeKey(key)]), (records) => {
     stale.length = 0;
-    return changes.flatMap(([key, value, at], index): [string, SavedDraft | SaveStamp | null][] => {
+    return changes.flatMap(([key, value, at, live], index): [string, SavedDraft | SaveStamp | null][] => {
       const stored = changedAt(key, records[2 * index + 1]);
       see?.(stored);
       if (stored > at) { stale.push(key); return []; }
-      return [[key, value], changeRecord(key, value, at)];
+      return [[key, value], changeRecord(key, value, at, live)];
     });
   }).then(() => stale);
 };
@@ -282,6 +284,8 @@ export class DraftStore {
   private failures = new Map<string, string>();
   private holds = new Map<DraftChange, () => void>();
   private copies = new Map<string, string>();
+  /** Live files supply the matching shared state only when a batch is written. */
+  readonly liveCopies = new Map<string, () => unknown>();
   private latestWrite = new Map<string, DraftChange>();
   private outcome(key: string, message?: string) {
     if (message) this.failures.set(key, message);
@@ -501,7 +505,7 @@ export class DraftStore {
     if (!this.latestWrite.size) return this.writing;
     const tab = crypto.randomUUID();
     const records = [...this.latestWrite.values()].map(([key, value, savedAt]): [string, LeavingDraft] =>
-      [leavingPrefix + key + tab, { key, value, savedAt, parents: this.parents.get(key) ?? [] }]);
+      [leavingPrefix + key + tab, { key, value, savedAt, parents: this.parents.get(key) ?? [], live: this.liveCopies.get(key)?.() }]);
     for (const [name, record] of records) this.copies.set(name, record.key);
     return this.database!.write(records).catch(async () => {
       // If the page survives and the batch did not fit, smaller files may still fit.
@@ -521,7 +525,10 @@ export class DraftStore {
     const batch = [...this.pending.values()];
     this.pending.clear();
     if (!batch.length) return this.writing;
-    for (const [key, value] of batch) {
+    for (const change of batch) {
+      const [key, value] = change;
+      const snapshot = this.liveCopies.get(key);
+      if (snapshot) change[3] = snapshot();
       this.inFlight.set(key, (this.inFlight.get(key) ?? 0) + 1);
       this.parents.get(key)?.push(value);
     }

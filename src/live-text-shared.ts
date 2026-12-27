@@ -19,7 +19,7 @@ import type { Carets } from "./live-text-carets";
 export type Yjs = typeof import("yjs");
 export type Doc = import("yjs").Doc;
 export type Room = Pick<LiveRoom, "send" | "close"> & Partial<Pick<LiveRoom, "setPresence">>;
-export type Store = Pick<DraftTextStore, "get" | "text" | "edit" | "subscribe" | "subscribeState" | "acceptBase">;
+export type Store = Pick<DraftTextStore, "get" | "text" | "edit" | "subscribe" | "subscribeState" | "acceptBase"> & Partial<Pick<DraftTextStore, "draftStorage">>;
 type DeleteSet = ReturnType<Yjs["createDeleteSet"]>;
 
 /** A tab that found others waits this long, after asking, for one of them to catch it up; then it starts from its own draft. */
@@ -54,7 +54,7 @@ export interface ShareContext {
   readonly scope: DraftScope;
   readonly path: string;
   /** The file's draft as the share began: its key names the kept copy and the save notes. */
-  readonly start: { readonly key: string };
+  readonly start: Pick<import("./draft-store").DraftFile, "key" | "text" | "base">;
   readonly room: Room;
   /** The copy a room's tabs agreed on when two met (`meet`), by key. */
   readonly preferred: Map<string, Uint8Array>;

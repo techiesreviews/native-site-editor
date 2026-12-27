@@ -89,7 +89,7 @@
 // @preact/signals-core signals, including persistence-only changes and clears.
 // The store itself needs no reactive library.
 
-import { draftKey, type DraftScope, type SavedDraft } from "./drafts";
+import { DraftStore, draftKey, type DraftScope, type SavedDraft } from "./drafts";
 import { githubScope, same } from "./workspace-session";
 import type { DraftAccess } from "./file-changes";
 
@@ -1026,6 +1026,7 @@ export function createDraftStore(options: DraftStoreOptions = {}) {
   }
 
   return {
+    draftStorage: persistence instanceof DraftStore ? persistence : undefined,
     open: (scope: DraftScope, path: string, source: Parameters<typeof open>[2]) => batch(() => open(scope, path, source)),
     get: (scope: DraftScope, path: string) => { const entry = files.get(draftKey(scope, path)); return entry && view(entry); },
     text: (scope: DraftScope, path: string) => files.get(draftKey(scope, path))?.text,

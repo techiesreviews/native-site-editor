@@ -3,12 +3,12 @@
 // commit as the copy's own text rather than as an outside change. The commit names the copy and carries its record
 // (its `Live-Copy` line, shared/live-copy.ts). The overview is in src/live-text.ts.
 
-import { draftKey } from "./drafts";
+import { discardChange, draftKey } from "./drafts";
 import { liveSaves } from "./live-saves";
 import { MAX_LIVE_RECORD } from "../shared/live-copy";
 import { copyAt, metaOf, notesOf, occurrenceOn, readNote, takeNote, takenNotes, versionsOf, writeNote } from "./live-versions";
 import type { LiveVersion } from "./live-text";
-import { LIVE_TEXT_CATCH_UP_MS, META, type CopyContext } from "./live-text-shared";
+import { LIVE_TEXT_CATCH_UP_MS, META, type CopyContext, type ShareContext } from "./live-text-shared";
 
 /** A copy this browser shared, kept to start from when the file opens again: its starting-text tag, its Yjs state and
  * the draft's text when it was kept (`draft`; none in copies kept before it was added). The draft and the copy are saved
@@ -16,6 +16,9 @@ import { LIVE_TEXT_CATCH_UP_MS, META, type CopyContext } from "./live-text-share
  * Only the shapes are checked on reading; a state Yjs cannot apply is dropped then (`load`). */
 export interface KeptCopy {
   tag: Uint8Array; update: Uint8Array; draft?: string;
+  /** Ordered only within one writer. Another page starts a new sequence. */
+  writer?: string;
+  sequence?: number;
   /** The version of GitHub's text the draft was over when kept (none in copies kept before copies held their versions,
    * which are not resumed), and the client ids this browser's words carry in the copy (ticket am-59). */
   base?: string; mine?: number[];
@@ -33,6 +36,8 @@ export interface KeptCopy {
 }
 /** Where kept copies live: this browser only (memory, then IndexedDB), never the server. */
 export interface CopyKeeper {
+  tab?: string;
+  started?: number;
   read(key: string): Promise<KeptCopy | undefined>;
   write(key: string, copy: KeptCopy | undefined): void;
 }
@@ -86,9 +91,11 @@ export function browserKeeper(started = performance.timeOrigin, tab = liveTabId(
     try {
       const copies = db?.transaction("copies", "readwrite").objectStore("copies");
       if (copy) copies?.put({ ...copy, at: Date.now(), by: tab }, key); else copies?.delete(key);
+      copies?.transaction.commit?.();
     } catch { /* Kept in memory only: a reload starts as a joiner. */ }
   };
   return {
+    tab, started,
     async read(key) {
       if (memory.has(key)) return memory.get(key);
       const db = await open();
@@ -111,6 +118,26 @@ export function browserKeeper(started = performance.timeOrigin, tab = liveTabId(
       else void open().then(db => put(db, key, copy));
     },
   };
+}
+
+/** The draft transaction holds its own copy, including the original character ids. Replaying a text
+ * difference would give those words new ids when the room answers late. Only compare revisions from
+ * one writer. A draft overwritten by an older editor has no matching snapshot. */
+export async function readCopy({ store, keeper, start }: ShareContext) {
+  const storage = store.draftStorage, db = storage?.publishedDatabase;
+  if (!db || !storage) return keeper.read(start.key);
+  const [copy, stamp] = await Promise.all([keeper.read(start.key), db.get(discardChange(start.key)[0]).catch(() => undefined)]);
+  const paired = (stamp as { live?: unknown } | undefined)?.live;
+  if (storage.waiting(start.key) || storage.alternatives.has(start.key)) return copy;
+  if (!stamp && copy?.writer && start.text === start.base) return { ...copy, draft: start.text };
+  if (copy && !copy.writer) return copy;
+  if (!isKept(paired) || !paired.writer || !Number.isSafeInteger(paired.sequence) || paired.draft !== start.text ||
+      (paired.by !== keeper.tab && (paired.at ?? 0) > (keeper.started ?? 0))) return copy;
+  if (copy && copy.writer === paired.writer && (copy.sequence ?? 0) > paired.sequence!) {
+    // The draft stopped at an earlier edit. The copy has already incorporated it, even for a deletion.
+    return { ...copy, draft: start.text };
+  }
+  return copy && copy.draft === start.text && copy.writer !== paired.writer ? copy : paired;
 }
 
 export const hex = (bytes: Uint8Array) => [...bytes].map(byte => byte.toString(16).padStart(2, "0")).join("");
@@ -192,19 +219,31 @@ export function makeNotes(c: CopyContext) {
   const { s, Y, doc, text, meta, ownClients, resume, carried } = c;
   const { store, scope, path, clock, keeper, start, savesWith } = s;
   let keeping: unknown;
+  const writer = crypto.randomUUID();
+  let sequence = 0;
+  const snapshot = (): KeptCopy | undefined => {
+    if (s.discarded) return;
+    const active = c.synced && !c.leaving;
+    const from = active ? doc : !c.synced && c.drafts.own;
+    const tag = active ? c.copyId : c.drafts.kept?.tag, base = active ? c.keptBase : c.drafts.ownBase;
+    if (!from || !tag || !base) return;
+    const draft = store.text(scope, path);
+    const took = [...c.took.clients].flatMap(([client, ranges]) => ranges.flatMap(({ clock, len }) => [client, clock, len]));
+    const saves = savesWith((resume ?? carried)?.saves);
+    return { tag, update: Y.encodeStateAsUpdate(from), draft, base, mine: [...ownClients], took,
+      writer, sequence: ++sequence, ...(saves.length ? { saves } : {}) };
+  };
   const keep = () => {
     clock.clearTimeout(keeping);
     keeping = undefined;
-    const draft = store.text(scope, path);
-    const tookIds = [...c.took.clients].flatMap(([client, ranges]) => ranges.flatMap(({ clock, len }) => [client, clock, len]));
-    const saves = savesWith((resume ?? carried)?.saves);
-    if (s.discarded) return;
-    if (c.synced && !c.leaving && c.copyId && c.keptBase) keeper.write(start.key, { tag: c.copyId, update: Y.encodeStateAsUpdate(doc),
-      ...(draft === undefined ? {} : { draft }), base: c.keptBase, mine: [...ownClients], took: tookIds, ...(saves.length ? { saves } : {}) });
-    // Not taking part yet: the own copy, which holds what the draft took on since it was kept.
-    else if (!c.synced && c.drafts.own && c.drafts.kept && c.drafts.ownBase) keeper.write(start.key, { tag: c.drafts.kept.tag, update: Y.encodeStateAsUpdate(c.drafts.own),
-      ...(draft === undefined ? {} : { draft }), base: c.drafts.ownBase, mine: [...ownClients], took: tookIds, ...(saves.length ? { saves } : {}) });
+    const copy = snapshot();
+    if (copy) keeper.write(start.key, copy);
   };
+  const pair = () => {
+    const copy = snapshot();
+    return copy && { ...copy, at: Date.now(), by: keeper.tab };
+  };
+  store.draftStorage?.liveCopies.set(start.key, pair);
 
   /** The key of the note of a save of `version`'s text in the copy (or `of`), once its items have all arrived: the one
    * this room's save from `from` wrote, else one no version took yet (from another version, or written before notes
@@ -305,7 +344,11 @@ export function makeNotes(c: CopyContext) {
   /** The copy changed: it is kept in a moment (KEEP_MS). */
   const keepSoon = () => { if (keeping === undefined) keeping = clock.setTimeout(keep, KEEP_MS); };
   /** The copy goes: whatever waits for a note stops waiting. */
-  const stop = () => { for (const end of [...notesWaiting]) end(); };
+  const stop = () => {
+    const live = store.draftStorage?.liveCopies;
+    if (live?.get(start.key) === pair) live.delete(start.key);
+    for (const end of [...notesWaiting]) end();
+  };
   return { keep, keepSoon, noteOf, noteRecord, noteFor, noteCopy, noteSave, saved, stop };
 }
 export type Notes = ReturnType<typeof makeNotes>;
