@@ -876,7 +876,7 @@ test("after close, ready() and send() reject even though the key had arrived", a
   await assert.rejects(sending);
 });
 
-test("a tab's socket that opened never asks for its status when it drops; one refused before opening stops", async () => {
+for (const refusal of [401, 403, 404]) test(`a dropped tab retries until the room refuses it with ${refusal}`, async () => {
   const fetched: string[] = [], sockets: FakeBrowserSocket[] = [];
   let status = 426;
   class FakeBrowserSocket extends EventTarget {
@@ -903,7 +903,7 @@ test("a tab's socket that opened never asks for its status when it drops; one re
     await settle();
     assert.deepEqual(fetched, [], "a socket that opened reconnects without the status request");
     await time.advance(1_000);
-    status = 401;
+    status = refusal;
     sockets[1].dispatchEvent(closeEvent(1006));
     await until(() => ended, "the refused tab to stop");
     assert.equal(fetched.length, 1, "one status request, for the socket that never opened");

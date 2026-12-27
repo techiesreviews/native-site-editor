@@ -5,6 +5,7 @@ import { mock, test } from "node:test";
 import { forEachAwait } from "./support/await-race";
 import { GUEST_RENDERS_KEPT, readSessionLink, sessionWire, startSharing, type GuestMessage, type SharePorts } from "../src/live-session";
 import { createShareControl, type ShareState } from "../src/share-control";
+import { guestRecovery } from "../src/guest-recovery";
 import { createGuestAsks, GUEST_NO_ANSWER } from "../src/guest-asks";
 import { GUEST_REASON_CHARS, type GuestChange } from "../src/guest-changes";
 import { shareWorkspace } from "../src/workspace-shares";
@@ -564,4 +565,84 @@ test("the workspace to share is the GitHub branch shown while a site is open; sh
   assert.equal(stamp.holds(), true, "a new load of the same branch keeps the session");
   change = "scope";
   assert.equal(stamp.holds(), false, "another project or branch ends it");
+});
+
+test("a guest drop cancels queued edits and the rest of an upload, even across a fast reconnect", async () => {
+  for (const cut of [0, 1, 2]) {
+    const sent: Uint8Array[] = [];
+    let lost = 0;
+    const wire = sessionWire(() => ({ send: async bytes => {
+      sent.push(bytes);
+      if (sent.length === cut) wire.reset();
+      return true;
+    } }), () => undefined, () => { lost++; });
+    wire.send({ data: "x".repeat(1_200_000) });
+    wire.send({ edit: "old" });
+    if (!cut) wire.reset();
+    await settle();
+    wire.send({ edit: "fresh" });
+    await settle();
+    assert.equal(sent.length, cut + 1);
+    assert.equal(lost, 0);
+  }
+});
+
+test("a failed guest send cancels the queued word even if the frame reached the host", async () => {
+  let sent = 0, drops = 0;
+  const wire = sessionWire(() => ({ send: async () => { sent++; return false; } }), () => undefined, () => { drops++; wire.reset(); });
+  wire.send({ edit: "one" });
+  wire.send({ edit: "two" });
+  await settle();
+  assert.deepEqual([sent, drops], [1, 1]);
+});
+
+test("a guest who lost the answer gets the same receipt on another socket without another write", async () => {
+  const room = heard();
+  const calls: string[] = [];
+  const session = await fakeSession({ ...rendering(), guestTextEdit: async change => { calls.push(change.after); return change.after === edit.after; }, refresh() {} }, () => true, { send: room.send });
+  const share = await session.started;
+  anna(session);
+  const message = { t: "edit", edit, seq: 1, session: 1, seen: 1 } satisfies GuestMessage;
+  await session.deliver("p1", "guest", message);
+  await settle();
+  session.options.onPeers!(new Map([["p3", { access: "guest", state: { name: "Anna", guest: "a".repeat(32) } }]]));
+  await session.deliver("p3", "guest", { ...message, recover: true });
+  const second = { ...message, seq: 2, recover: true, edit: { ...edit, after: "other" } };
+  await session.deliver("p3", "guest", second);
+  await session.deliver("p3", "guest", second);
+  await session.deliver("p3", "guest", { ...second, seq: 3, seen: 999 });
+  await settle();
+  share.stop();
+  assert.deepEqual(calls, [edit.after, "other"]);
+  assert.deepEqual(room.messages.filter(m => m.t === "receipt").map(m => [m.seq, m.done]), [[1, true], [1, true], [2, false], [2, false], [3, false]]);
+  const pages = room.messages.filter(m => m.t === "render");
+  assert.equal(pages.length, 2);
+  assert.deepEqual(pages[1].results, { ["a".repeat(32)]: [[1, true]] });
+});
+
+test("the sharing tab answers every numbered refusal and advances the page past it", async () => {
+  const room = heard();
+  const shown = rendering();
+  const session = await fakeSession({ ...shown, guestTextEdit: async () => assert.fail("invalid retry"), refresh: shown.render }, () => true, { send: room.send });
+  const share = await session.started;
+  anna(session);
+  const changes = [{ ...edit, after: "x".repeat(100_001) }, { ...edit, node: [-1] }, { ...edit, path: "other.html" }];
+  const retries: GuestMessage[] = [];
+  const guest = guestRecovery(message => { if (message.t === "edit" && message.recover) retries.push(message); });
+  changes.forEach((edit, i) => guest.type({ t: "edit", edit, seq: i + 1, session: 1, seen: 1 }));
+  guest.drop();
+  guest.posted(1, 0, true);
+  guest.drawn(1);
+  assert.equal(guest.paused(), true);
+  for (const retry of retries) await session.deliver("p1", "guest", retry);
+  await settle();
+  share.stop();
+  assert.deepEqual(room.messages.filter(m => m.t === "receipt").map(m => [m.seq, m.done]), [[1, false], [2, false], [3, false]]);
+  const typed = room.messages.at(-1)?.typed;
+  assert.deepEqual(typed, { ["a".repeat(32)]: 3 });
+  for (const message of room.messages) if (message.t === "receipt") guest.receipt(Number(message.seq), message.done === true);
+  guest.posted(2, typed["a".repeat(32)], true);
+  guest.drawn(2);
+  assert.equal(guest.paused(), false);
+  assert.ok(guest.refused().includes(changes[0].after));
 });

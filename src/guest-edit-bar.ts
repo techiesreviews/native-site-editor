@@ -347,6 +347,7 @@ export function createGuestEditBar(options: GuestEditBarOptions) {
       } else return false;
       return true;
     },
+    interrupt() { asks.close(); },
     /** The guest typed: letter `seq` (their frame's numbering) went to Lex's tab. */
     typing(seq: number) { textEdits.typing(seq); },
     close() {

@@ -65,7 +65,7 @@ export function createPreviewLink(port: FramePort) {
   // The route each posted render shows, until the frame acknowledges it.
   const posted = new Map<number, string>();
   const handlers = new Map<Heard, Set<(message: FrameMessage, painted?: Painted) => void>>();
-  const drawnHandlers: ((route: string) => void)[] = [];
+  const drawnHandlers: ((route: string, id: number) => void)[] = [];
   const current = () => painted?.token === token ? painted.sources : undefined;
   const end = (which: (entry: Pending) => boolean) => { for (const entry of [...pending.values()]) if (which(entry)) entry.done(); };
 
@@ -84,7 +84,7 @@ export function createPreviewLink(port: FramePort) {
     if (message.type === "ack") {
       const route = posted.get(message.id);
       for (const id of [...posted.keys()]) if (id <= message.id) posted.delete(id);
-      if (route !== undefined) for (const drawn of drawnHandlers) drawn(route);
+      if (route !== undefined) for (const drawn of drawnHandlers) drawn(route, message.id);
       return;
     }
     if (message.type === "typing-finished" || message.type === "patched" || message.type === "inspect-result" || message.type === "picture-result" || message.type === "image-measured" || message.type === "drop-containers") {
@@ -159,6 +159,7 @@ export function createPreviewLink(port: FramePort) {
       if (imageSources.size > 8) imageSources.delete(imageSources.keys().next().value!);
       posted.set(++lastId, shows);
       send({ type: "update", id: lastId, payload });
+      return lastId;
     },
     ask,
     /** Pending asks of `type` answer undefined now. */
@@ -175,7 +176,7 @@ export function createPreviewLink(port: FramePort) {
       return () => { set.delete(stored); };
     },
     /** Hear each route the frame drew, from its `ack` of a posted render. */
-    drawn(handler: (route: string) => void) {
+    drawn(handler: (route: string, id: number) => void) {
       drawnHandlers.push(handler);
     },
     /** The frame loads a fresh document: pending asks answer undefined, and the load number it returns is the one `ready` must carry. */

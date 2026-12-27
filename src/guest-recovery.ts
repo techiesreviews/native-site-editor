@@ -1,0 +1,100 @@
+// A socket accepting bytes does not confirm a write. Keep the guest's own words
+// until the sharing tab answers, or offer a copy if a retry cannot settle them.
+import { LIVE_HOST_LOST } from "../shared/live-room";
+import type { GuestMessage } from "./live-session";
+
+type Letter = Extract<GuestMessage, { t: "edit" }>;
+const place = ({ session, edit }: Letter) => JSON.stringify([session, edit.path, edit.node]);
+const words = (letters: Iterable<Letter>) => [...letters].map(letter => letter.edit.after).filter(Boolean).join("\n");
+
+export function guestRecovery(send: (message: GuestMessage) => void) {
+  const pending = new Map<number, Letter>();
+  const kept = new Map<string, Letter>();
+  const draws = new Map<number, { typed: number; receipts: boolean }>();
+  let paused = false, recovering = 0, outage = 0;
+  const keep = (letter: Letter) => {
+    const key = outage + place(letter);
+    if ((kept.get(key)?.seq ?? 0) < letter.seq) kept.set(key, letter);
+    pending.delete(letter.seq);
+  };
+  const finish = () => {
+    for (const letter of pending.values()) keep(letter);
+    draws.clear();
+    recovering = 0;
+  };
+  const resume = () => { finish(); paused = false; };
+  return {
+    paused: () => paused,
+    retrying: () => recovering > 0,
+    refused: () => words(kept.values()),
+    async copy(write: (text: string) => Promise<void>) {
+      const snapshot = new Map(kept);
+      const text = words(snapshot.values());
+      if (!text) return false;
+      try { await write(text); } catch { return false; /* The words stay selectable. */ }
+      for (const [key, letter] of snapshot) if (kept.get(key) === letter) kept.delete(key);
+      return true;
+    },
+    finish,
+    type(letter: Letter) {
+      pending.set(letter.seq, letter);
+      if (!paused) send(letter);
+    },
+    /** True when words offered for copying turned out to be written after all: a slow sharing tab answers late. */
+    receipt(seq: number, done: boolean) {
+      const letter = pending.get(seq);
+      if (!letter) {
+        const late = done ? [...kept].find(([, held]) => held.seq === seq) : undefined;
+        return late ? kept.delete(late[0]) : false;
+      }
+      if (done || !paused) pending.delete(seq);
+      else keep(letter);
+      return false;
+    },
+    drop() {
+      if (!paused) outage++;
+      paused = true;
+      draws.clear();
+      recovering = 0;
+    },
+    posted(id: number, typed: number, receipts: boolean) {
+      // Older hosts report only the last letter handled. They cannot check a retry.
+      if (!receipts) for (const seq of pending.keys()) if (seq <= typed) pending.delete(seq);
+      if (paused) draws.set(id, { typed, receipts });
+    },
+    drawn(id: number) {
+      const fresh = draws.get(id);
+      if (!fresh) return;
+      for (const n of draws.keys()) if (n <= id) draws.delete(n);
+      if (!recovering && pending.size && fresh.receipts) {
+        // Already posted pages cannot answer the retry.
+        draws.clear();
+        for (const letter of pending.values()) {
+          recovering = letter.seq;
+          send({ ...letter, recover: true });
+        }
+        return;
+      }
+      if (!recovering || fresh.typed >= recovering) resume();
+    },
+    // Only after a fresh draw. An unknown sender or unchanged page may get no answer.
+    expire() { if (recovering) resume(); },
+  };
+}
+
+export const rejoinGuest = (why: number | undefined, paused: boolean) =>
+  why === LIVE_HOST_LOST || why === 410 && paused;
+
+/** A page restored from the browser cache has no room. Finish its text just once. */
+export function guestEnding<T>(finish: () => Promise<T>, show: (result: T) => void) {
+  let left = false, ending = false;
+  return {
+    left: () => left,
+    pagehide() { left = true; },
+    async end() {
+      if (ending) return;
+      ending = left = true;
+      show(await finish());
+    },
+  };
+}
