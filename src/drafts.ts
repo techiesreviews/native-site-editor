@@ -298,7 +298,7 @@ export class DraftStore {
   /** The stored version and any earlier writes a closing page may still be waiting for. */
   private parents = new Map<string, (SavedDraft | null)[]>();
   readonly alternatives = new Map<string, Alternative[]>();
-  otherDraftNotice?: (scope: DraftScope, path: string) => string | undefined;
+  reviewCopies?: typeof import("./leaving-drafts").reviewCopies;
   /** Keys to read again once no write of this tab holds them: the write decides first what is newest. */
   private deferred = new Set<string>();
   private writes = new Set<Promise<void>>();
@@ -660,7 +660,7 @@ export class DraftStore {
     void this.flush();
     this.memory.clear();
     this.alternatives.clear();
-    this.otherDraftNotice = undefined;
+    this.reviewCopies = undefined;
     this.recovery?.release();
     this.recovery = undefined;
     this.deleted.clear();

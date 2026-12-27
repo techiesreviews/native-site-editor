@@ -202,3 +202,51 @@ test("review without a local draft can dismiss the closing tab's words", async (
   await expect(bar).toBeHidden();
   expect(await storedDraft(page, "index.html")).toBeUndefined();
 });
+
+async function leaveMissing(page: Page, baseURL: string | undefined, keepLocal: boolean) {
+  await openEditor(page, baseURL);
+  const missing = "docs/gone.md";
+  await page.evaluate(async ({ scope, missing, keepLocal }) => {
+    const { DraftStore, draftStore, indexedDbDrafts } = await import("/src/drafts.ts");
+    const closing = new DraftStore(localStorage, indexedDbDrafts());
+    await closing.load(scope.account, () => import("/src/drafts-recovery.ts"));
+    const draft = { ...scope, path: missing, version: 1 as const, baseSha: "a".repeat(40),
+      original: "before", content: "last words", updatedAt: Date.now() };
+    const now = Date.now;
+    Date.now = () => now() - 1000;
+    try { closing.save(draft); } finally { Date.now = now; }
+    await closing.flush(true);
+    if (keepLocal) draftStore().save({ ...draft, content: "local words" });
+    else draftStore().remove(scope, missing);
+    await draftStore().flush();
+  }, { scope, missing, keepLocal });
+  if (keepLocal) await page.evaluate(path => { location.hash = "repo=501&branch=main&file=" + path; }, missing);
+  await page.reload();
+  await expect(page.locator("#current-page")).toHaveAttribute("data-path", keepLocal ? missing : "index.html");
+  return page.locator("#content .code-editor__conflict");
+}
+
+test("a draft deleted on GitHub can review a closing copy before settling the deletion", async ({ page, baseURL }) => {
+  const bar = await leaveMissing(page, baseURL, true);
+  await bar.getByRole("button", { name: "Review other draft" }).click({ timeout: 5000 });
+  await expect(page.locator(".monaco-diff-editor .original .view-lines").first()).toContainText("last words");
+  await bar.getByRole("button", { name: "Keep my draft over this version" }).click();
+  await expect(bar).toContainText("GitHub deleted this file");
+  await bar.getByRole("button", { name: "Keep as new file" }).click();
+  await expect(bar).toBeHidden();
+  await expect(page.locator("#content .view-lines").first()).toContainText("local words");
+});
+
+test("a missing path with no local draft can be reviewed without opening it", async ({ page, baseURL }) => {
+  const bar = await leaveMissing(page, baseURL, false);
+  await expect(page.locator("#content .code-editor__notice")).not.toContainText("Open it to compare");
+  await expect(bar).toContainText("docs/gone.md");
+  await bar.getByRole("button", { name: "Review other draft" }).click();
+  await expect(page.locator("#content .view-lines").first()).toContainText("last words");
+  await bar.getByRole("button", { name: "Dismiss other tab's draft" }).click();
+  await expect(bar).toBeHidden();
+  await page.reload();
+  await expect(page.locator("#current-page")).toHaveAttribute("data-path", "index.html");
+  await expect(bar).toBeHidden();
+  expect(await storedDraft(page, "docs/gone.md")).toBeUndefined();
+});

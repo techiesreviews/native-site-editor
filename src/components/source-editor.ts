@@ -69,6 +69,7 @@ export interface SourceFile {
   onRefused?: () => Promise<unknown>;
   /** Restores a deletion or moves a renamed file back, from the Save panel. */
   onDiscardChange?: (change: FileChange) => void;
+  hasText?: (path: string) => boolean;
   /** Whether a draft is an edit of a file GitHub deleted since it began (this file's too). */
   deletedUpstream?: (path: string) => boolean;
   /** Settles such a draft: Discard draft, or Keep as new file (`keep`). */
@@ -127,6 +128,7 @@ export interface PaneRender {
   /** Review: the text the draft is compared with, and its label. */
   original: string;
   originalLabel: string;
+  detached?: string;
   version?: VersionCompare;
 }
 export interface PaneView {
@@ -845,22 +847,23 @@ export function mountSourceEditor(
   notice.setAttribute("role", "status");
   const conflictBar = node("div", "code-editor__conflict");
   conflictBar.setAttribute("role", "status");
-  const alternative = () => !conflict && !deletedUpstream ? draftStore().alternatives.get(key)?.[0] : undefined;
   const reviewLatest = textButton("Review latest GitHub version", () => {
     reviewingLatest = true;
     render("review");
     acceptLatest.hidden = false;
   });
-  const acceptLatest = textButton("Keep my draft over this version", async () => {
-    const other = alternative();
+  const acceptLatest = textButton("Keep my draft over this version", () => {
     acceptLatest.hidden = true;
-    if (other) await other.settle();
-    else store.acceptBase(scope, file.path, { text: file.source, baseSha: file.baseSha });
+    store.acceptBase(scope, file.path, { text: file.source, baseSha: file.baseSha });
+    finishReview();
+  });
+  function finishReview() {
+    if (disposed) return;
     conflict = false;
     reviewingLatest = false;
     update();
     render(mode);
-  });
+  }
   acceptLatest.hidden = true;
   // GitHub deleted the file: nothing to review, only to settle.
   const deletedUpstream = baseSha() !== null && Boolean(file.deletedUpstream?.(file.path));
@@ -876,6 +879,8 @@ export function mountSourceEditor(
       reviewLatest,
       acceptLatest,
     );
+  const copies = draftStore().reviewCopies?.(draftStore(), scope, file, conflictBar, toolbarHost !== null, textButton,
+    () => render("review"), () => { mode = "edit"; finishReview(); });
   const body = node("div", "code-editor__body");
   body.append(node("p", "empty-message", file.loadingMessage ?? "Opening editor…"));
   // toolbarHost: element → toolbar lives there; null → secondary pane without toolbar.
@@ -900,13 +905,6 @@ export function mountSourceEditor(
         conflict = false;
         reviewingLatest = false;
       }
-      const other = alternative();
-      if (!deletedUpstream) {
-        conflictBar.firstChild!.textContent = other ? "Another tab left a different draft." : "GitHub changed since this draft started.";
-        acceptLatest.textContent = other && !draftStore().get(scope, file.path) ? "Dismiss other tab's draft" : "Keep my draft over this version";
-        reviewLatest.textContent = other ? "Review other draft" : "Review latest GitHub version";
-      }
-      conflictBar.hidden = !conflict && !deletedUpstream && !other;
       publisher?.refresh();
       if (changes) refusal = undefined;
       refreshControls();
@@ -916,7 +914,9 @@ export function mountSourceEditor(
     }
   }
   function refreshControls() {
-    const message = file.readOnly ? "Read only" : draftStore().error ?? refusal ?? draftStore().notice ?? draftStore().otherDraftNotice?.(scope, file.path);
+    const showing = copies?.show(conflict, deletedUpstream);
+    conflictBar.hidden = !conflict && !deletedUpstream && !showing;
+    const message = file.readOnly ? "Read only" : draftStore().error ?? refusal ?? draftStore().notice ?? copies?.notice;
     notice.hidden = !message;
     notice.textContent = message ?? "";
     undo.disabled = !!file.readOnly || !store.canUndo(session);
@@ -931,8 +931,9 @@ export function mountSourceEditor(
     view.render({
       mode,
       version,
-      original: reviewingLatest ? alternative()?.content ?? file.source : base(),
-      originalLabel: reviewingLatest && alternative() ? "Other tab · read only" : baseSha() === null ? "New file" : "GitHub snapshot · read only",
+      original: copies?.reading?.content ?? (reviewingLatest ? file.source : base()),
+      detached: copies?.reading?.detached,
+      originalLabel: copies?.reading ? "Other tab · read only" : baseSha() === null ? "New file" : "GitHub snapshot · read only",
     });
   }
   const paneHost: PaneHost = {
