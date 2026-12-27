@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { addFiles } from "../support/add-files";
 import { animatedGif } from "./animated-gif";
 import { openPickerOn } from "./open-picker";
 import { onePagePdf } from "./pdf-fixture";
@@ -117,7 +118,7 @@ test("Adding settings: Smaller files is remembered for the site and adds a photo
   await media.getByRole("button", { name: "Back", exact: true }).click();
 
   const bytes = await widePhoto(page);
-  await media.locator('input[name="media-upload"]').setInputFiles({ name: "Smaller.jpg", mimeType: "image/jpeg", buffer: Buffer.from(bytes, "base64") });
+  await addFiles(media, { name: "Smaller.jpg", mimeType: "image/jpeg", buffer: Buffer.from(bytes, "base64") });
   // Copies only below the main's width: a 1,600 px main has no -1600 copy.
   await expect.poll(async () => (await storedDrafts(page)).map(draft => draft.path).filter(path => path.startsWith("media/images/smaller")).sort(), { timeout: 30_000 })
     .toEqual(["media/images/smaller-480.webp", "media/images/smaller-960.webp", "media/images/smaller.webp"]);
@@ -612,9 +613,7 @@ test("transparent PNG stays valid and no larger; oxipng WASM loads under editor 
   await page.locator("#explorer-toggle").click();
   await page.getByRole("tab", { name: "Media", exact: true }).click();
   const media = page.getByRole("region", { name: "Media", exact: true });
-  // Files added before the library is read are refused: "Repository images are loading."
-  await expect(media.getByRole("button", { name: "Details for images/studio-desk.svg", exact: true })).toBeVisible();
-  await media.locator('input[name="media-upload"]').setInputFiles({ name: "Alpha.png", mimeType: "image/png", buffer: Buffer.from(bytes, "base64") });
+  await addFiles(media, { name: "Alpha.png", mimeType: "image/png", buffer: Buffer.from(bytes, "base64") });
   await expect.poll(() => storedDraft(page, "media/images/alpha.png")).toBeDefined();
   await loaded;
   await saveUploads(page);
@@ -704,8 +703,7 @@ test("converted GIF cannot be chosen or used in an image picker; Close saves vid
   const before = await effectiveSource(page, baseURL, "index.html");
   // Slice 39's Image button replaced the Edit bar's Choose image…: open the picker by double-click.
   const picker = await openPickerOn(page, page.frameLocator(".native-preview-frame").locator(".hero img"));
-  await expect(picker.getByRole("button", { name: "Choose images/placeholder.svg", exact: true })).toBeVisible();
-  await picker.locator('input[name="media-upload"]').setInputFiles({ name: "Loop.gif", mimeType: "image/gif", buffer: animatedGif() });
+  await addFiles(picker, { name: "Loop.gif", mimeType: "image/gif", buffer: animatedGif() });
   const choice = picker.getByRole("button", { name: "Choose Loop.gif", exact: true });
   await expect(choice).toBeEnabled(); await expect(choice).toHaveAttribute("aria-pressed", "false");
   await choice.click(); await expect(picker.getByRole("button", { name: "Use", exact: true })).toBeDisabled();
@@ -858,9 +856,8 @@ test("the adding tray: a short line for a failed file, Retry an edged 36 px butt
   const media = page.getByRole("region", { name: "Media", exact: true }), tab = page.getByRole("tab", { name: "Media", exact: true });
   if (!await tab.isVisible()) await page.locator("#explorer-toggle").click();
   await tab.click();
-  await expect(media.getByRole("button", { name: "Details for images/studio-desk.svg", exact: true })).toBeVisible();
   const bytes = await photo(page);
-  await media.locator('input[name="media-upload"]').setInputFiles([
+  await addFiles(media, [
     { name: "Tray-good.png", mimeType: "image/png", buffer: Buffer.from(bytes, "base64") },
     { name: "phone-export.png", mimeType: "image/png", buffer: Buffer.from("not a picture at all, only words ".repeat(20)) },
   ]);
@@ -893,9 +890,8 @@ test("on a phone a failed file with a very long name still takes at most two lin
   const media = page.getByRole("region", { name: "Media", exact: true }), tab = page.getByRole("tab", { name: "Media", exact: true });
   if (!await tab.isVisible()) await page.locator("#explorer-toggle").click();
   await tab.click();
-  await expect(media.getByRole("button", { name: "Details for images/studio-desk.svg", exact: true })).toBeVisible();
   const long = `${"holiday-photo-".repeat(10)}final.png`;
-  await media.locator('input[name="media-upload"]').setInputFiles({ name: long, mimeType: "image/png", buffer: Buffer.from("not a picture at all, only words ".repeat(20)) });
+  await addFiles(media, { name: long, mimeType: "image/png", buffer: Buffer.from("not a picture at all, only words ".repeat(20)) });
   const tray = media.getByRole("region", { name: "Files being added", exact: true });
   await expect(tray.getByRole("status")).toHaveText("1 file couldn't be added", { timeout: 30_000 });
   const line = tray.getByRole("listitem");

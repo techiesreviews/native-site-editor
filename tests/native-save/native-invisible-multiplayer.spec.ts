@@ -1,6 +1,7 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { openEditor, openImagePicker, pickPicture, switchSiteMidUpload } from "../support/scenarios";
+import { addFiles } from "../support/add-files";
 import { editorMounted, storedDrafts } from "./drafts";
 
 // Invisible multiplayer (ticket 27): work started on main keeps going there after Lex opens
@@ -196,7 +197,7 @@ test("the image popup's trim, held across a branch switch as it closes, lands on
   // A photo in the spot first, on main as shown.
   await openPopup();
   await popup.getByRole("button", { name: "Replace", exact: true }).click();
-  await picker.locator('input[name="media-upload"]').setInputFiles({ name: "Quarters.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
+  await addFiles(picker, { name: "Quarters.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
   await expect(picker.getByRole("button", { name: "Choose Quarters.jpg", exact: true })).toHaveAttribute("aria-pressed", "true");
   await picker.getByRole("button", { name: "Use image", exact: true }).click();
   await expect(picker).toHaveCount(0);

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openEditor, openMedia } from "../support/scenarios";
+import { addFiles } from "../support/add-files";
 import { publishButton } from "./publish";
 import { storedDraft } from "./drafts";
 import { openPickerOn } from "./open-picker";
@@ -157,7 +158,7 @@ for (const picture of ["existing", "uploaded"] as const) {
     if (picture === "existing") {
       await picker.getByRole("button", { name: "Choose images/studio-desk.svg", exact: true }).click();
     } else {
-      await picker.locator("input[type=file]").setInputFiles({ name: "replacement.svg", mimeType: "image/svg+xml",
+      await addFiles(picker, { name: "replacement.svg", mimeType: "image/svg+xml",
         buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="teal"/></svg>') });
       await expect(picker.locator(".media-library__chosen-name")).toHaveText("replacement.svg");
     }
@@ -514,7 +515,7 @@ test("a video added inside Add → Media's picker is placed with the player as t
   await frame(page).locator("#scene p").click();
   const before = await replaceNewMedia(page);
   const picker = page.getByRole("dialog", { name: "Choose media", exact: true });
-  await picker.locator(".media-library__upload-input").setInputFiles({ name: "walk.mp4", mimeType: "video/mp4", buffer: Buffer.from(CLIP, "base64") });
+  await addFiles(picker, { name: "walk.mp4", mimeType: "video/mp4", buffer: Buffer.from(CLIP, "base64") });
   // Playwright's Chromium cannot encode it again: it is added unchanged.
   await page.getByRole("button", { name: "Add unchanged", exact: true }).click({ timeout: 60_000 });
   const use = picker.getByRole("button", { name: "Use video", exact: true });
@@ -537,7 +538,7 @@ test("a video added inside the background picker is placed with the player as te
   await page.keyboard.press("Escape");
   await bar(page).getByRole("button", { name: "Background video", exact: true }).click();
   const picker = page.getByRole("dialog", { name: "Choose video", exact: true });
-  await picker.locator(".media-library__upload-input").setInputFiles({ name: "walk.mp4", mimeType: "video/mp4", buffer: Buffer.from(CLIP, "base64") });
+  await addFiles(picker, { name: "walk.mp4", mimeType: "video/mp4", buffer: Buffer.from(CLIP, "base64") });
   await page.getByRole("button", { name: "Add unchanged", exact: true }).click({ timeout: 60_000 });
   const use = picker.getByRole("button", { name: "Use video", exact: true });
   await expect(use).toBeEnabled({ timeout: 60_000 });
