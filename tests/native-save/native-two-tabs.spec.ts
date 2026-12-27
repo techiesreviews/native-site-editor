@@ -203,9 +203,8 @@ test("review without a local draft can dismiss the closing tab's words", async (
   expect(await storedDraft(page, "index.html")).toBeUndefined();
 });
 
-async function leaveMissing(page: Page, baseURL: string | undefined, keepLocal: boolean) {
+async function leaveMissing(page: Page, baseURL: string | undefined, keepLocal: boolean, missing = "docs/gone.md") {
   await openEditor(page, baseURL);
-  const missing = "docs/gone.md";
   await page.evaluate(async ({ scope, missing, keepLocal }) => {
     const { DraftStore, draftStore, indexedDbDrafts } = await import("/src/drafts.ts");
     const closing = new DraftStore(localStorage, indexedDbDrafts());
@@ -306,4 +305,32 @@ test("comparing a file that cannot open reports no selection for the open file",
   await host.locator(".modified .view-lines").click();
   await expect(host.locator(".modified .monaco-editor")).toHaveClass(/focused/);
   await expect(host).toHaveAttribute("data-selection", "null");
+});
+
+test("a script another tab changed is named to open, and the open page keeps its own bar", async ({ page, baseURL }) => {
+  const bar = await leaveMissing(page, baseURL, false, "components/components.js");
+  await expect(page.locator("#content .code-editor__notice")).toContainText("Another tab left a draft of components/components.js. Open it to compare.");
+  await expect(bar).toBeHidden();
+});
+
+test("the comparison with another tab's copy can be left without deciding", async ({ page, baseURL }) => {
+  const bar = await leaveMissing(page, baseURL, false);
+  const labels = page.locator("#content .code-editor__diff-labels"), dismiss = bar.getByRole("button", { name: "Dismiss other tab's draft" });
+  await bar.getByRole("button", { name: "Review other draft" }).click();
+  await expect(labels).toContainText("Other tab · read only");
+  await expect(labels).toContainText("No draft in this tab");
+  await bar.getByRole("button", { name: "Back to editing" }).click();
+  await expect(labels).toHaveCount(0);
+  await expect(dismiss).toBeHidden();
+  // The open file's own words are back, and the copy still waits.
+  await expect(page.locator("#content .view-lines").first()).not.toContainText("last words");
+  await bar.getByRole("button", { name: "Review other draft" }).click();
+  await expect(dismiss).toBeVisible();
+});
+
+test("the bar fits a phone when the file another tab left has a long path", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const bar = await leaveMissing(page, baseURL, false, `docs/${"averylongfoldername".repeat(5)}/gone.md`);
+  await expect(bar).toContainText("gone.md");
+  expect(await bar.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
 });

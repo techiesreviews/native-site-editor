@@ -278,9 +278,10 @@ Type: implicit. Tests: tests/drafts.test.ts and tests/drafts-converge.test.ts co
 | recovery copy | binary copy or deletion | clean | keep the newest change and release the copy | `src/leaving-drafts.ts:41` |
 | recovery copy | next load | two versions | the closing tab has different text to compare | `src/leaving-drafts.ts:36` |
 | recovery copy | a copy or its stored draft cannot be read | recovery copy | keep it and continue with the next copy | `src/leaving-drafts.ts:20` |
-| two versions | review | two versions | compare before settling a GitHub deletion. If the path cannot open, the main editor shows both versions read only and reports no selection for its own file | `src/leaving-drafts.ts:119` |
-| two versions | Keep or Dismiss | two versions | keep the review open while saving. Allow a retry if this file still needs saving or the copy could not be removed | `src/leaving-drafts.ts:92` |
-| two versions | the write succeeds | clean | remove only the reviewed copy and return focus to the editor | `src/leaving-drafts.ts:54` |
+| two versions | review | two versions | compare before settling a GitHub deletion. If the path cannot open, the main editor shows both versions read only and reports no selection for its own file | `src/leaving-drafts.ts:130` |
+| two versions | Back to editing, or another view of the file | two versions | end the comparison. The copy waits in the bar | `src/leaving-drafts.ts:116` |
+| two versions | Keep or Dismiss | two versions | keep the review open while saving. Allow a retry if this file still needs saving or the copy could not be removed. A sign-out meanwhile keeps the copy | `src/leaving-drafts.ts:98` |
+| two versions | the write succeeds | clean | remove only the reviewed copy and return focus to the editor | `src/leaving-drafts.ts:55` |
 | clean | an agent's commit begins | fenced | all earlier writes must have landed | `src/drafts.ts:588` |
 | fenced | the agent's commit ends | clean | - | `src/drafts.ts:589` |
 

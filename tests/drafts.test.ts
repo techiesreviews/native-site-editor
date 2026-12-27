@@ -1692,10 +1692,32 @@ test("a review waits for its own file to save, even while another file keeps fai
   assert.equal(next.alternatives.size, 0);
 });
 
+test("a sign-out while a copy settles keeps the copy", async () => {
+  const points = await forEachAwait(race => {
+    const db = memoryDrafts(), next = new DraftStore(storage(), db);
+    const done = (async () => {
+      const first = new DraftStore(storage(), db);
+      await first.load("lex", loadRecovery);
+      first.save(draft);
+      await first.flush(true);
+      await db.write([[reviewKey, { ...draft, content: "stored" }]]);
+      await next.load("lex", loadRecovery);
+      next.flush = race.port("flush", next.flush.bind(next));
+      return next.alternatives.get(reviewKey)![0].settle();
+    })();
+    return { db, next, done };
+  }, ({ next }) => { next.release(); }, async ({ db, done }) => {
+    assert.equal(await done, false);
+    assert.equal([...db.map.keys()].filter(name => name.startsWith(leavingPrefix)).length, 1);
+  });
+  assert.ok(points);
+});
+
 for (const damage of ["copy", "stored draft"]) {
   test(`an unreadable ${damage} leaves both surrounding promotions in memory`, async () => {
     const db = memoryDrafts(), next = new DraftStore(storage(), db);
     const broken = { ...draft, path: "broken.md" };
+    // `{}` and null stand for damaged records on purpose.
     for (const value of [draft, broken, aboutDraft]) {
       const key = draftKey(value, value.path), parent = { ...value, content: "before" };
       db.map.set(key, value === broken && damage === "stored draft" ? {} as SavedDraft : parent);
