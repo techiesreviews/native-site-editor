@@ -824,7 +824,7 @@ its number unused.
 ### F-media-11 Remove and Recently removed
 - Try: Remove a used file, then restore it from Recently removed.
 - Good: The warning names the pages that use it; Recently removed restores it with one click, even after saving.
-- Files: `src/page-builder/media-library-delete.ts`, `src/page-builder/media-library-recently-removed.ts`, `src/page-builder/media-recently-removed.ts`
+- Files: `src/page-builder/media-library-delete.ts`, `src/page-builder/media-library-recently-removed.ts`, `src/page-builder/media-recently-removed.ts`, `src/page-builder/media-families.ts`, `src/page-builder/media-file-removal.ts`, `src/page-builder/recently-removed.ts`, `src/page-builder/agent-media-removal.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-media-cleanup.spec.ts`
 - Steps: `scripts/agents/shots/features/F-media-11.json`
