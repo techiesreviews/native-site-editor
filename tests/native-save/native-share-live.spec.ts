@@ -924,3 +924,56 @@ test("a send that fails after delivery still puts the guest’s word on the page
     expect(pageErrors).toEqual([]);
   } finally { await anna.context.close(); }
 });
+
+test("guest typing survives a frame reload, one Undo and a dropped connection", async ({ page: lex, context, browser, baseURL }) => {
+  test.setTimeout(90_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openEditor(lex, baseURL);
+  await editorMounted(lex);
+  const link = await share(lex);
+  const anna = await guest(browser);
+  try {
+    let cut = async () => {};
+    let block = false, missing = 0;
+    await anna.page.routeWebSocket(/\/api\/live\/guest/, socket => {
+      const server = socket.connectToServer();
+      cut = () => server.close({ code: 4000 });
+      socket.onMessage(message => {
+        if (block && typeof message !== "string") { missing++; return; }
+        server.send(message);
+      });
+    });
+    const frame = await joins(anna, link, "Anna");
+    const title = frame.locator(".hero h1");
+    const append = async (text: string) => {
+      await clickOnText(title);
+      await anna.page.keyboard.press("Control+End");
+      await anna.page.keyboard.type(text);
+    };
+    const before = heading + " together";
+    await append(" together");
+    await expect.poll(() => source(lex)).toContain(before + "</h1>");
+    const loaded = anna.page.waitForEvent("framenavigated", frame => frame.parentFrame() === anna.page.mainFrame());
+    await title.evaluate(() => { setTimeout(() => location.reload(), 0); });
+    await loaded;
+    await expect(title).toHaveText(before);
+    await append(" now");
+    await expect.poll(() => source(lex)).toContain(before + " now</h1>");
+    await anna.page.keyboard.press("Escape");
+    await lex.getByRole("banner").getByRole("button", { name: "Undo", exact: true }).click();
+    await expect.poll(() => source(lex)).toContain(before + "</h1>");
+    await expect(title).toHaveText(before);
+    block = true;
+    await append(" again");
+    await expect(title).toHaveText(before + " again");
+    await expect.poll(() => missing).toBeGreaterThanOrEqual(6);
+    await cut();
+    await expect(anna.page.locator(".live-guest__canvas")).toHaveAttribute("inert", "");
+    block = false;
+    await expect.poll(() => source(lex), { timeout: 20_000 }).toContain(before + " again</h1>");
+    await expect(anna.page.locator(".live-guest__canvas")).not.toHaveAttribute("inert", "");
+    await append("!");
+    await expect.poll(() => source(lex)).toContain(before + " again!</h1>");
+    expect(pageErrors).toEqual([]);
+  } finally { await anna.context.close(); }
+});

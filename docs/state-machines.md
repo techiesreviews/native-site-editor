@@ -923,6 +923,7 @@ Type: implicit. Tests: tests/guest-recovery.test.ts, tests/live-session.test.ts 
 
 **Must always hold**
 
+- Each guest page numbers edits and Undo groups across frame reloads. Only the frame sees its own count restart.
 - A socket opening cannot unlock typing. Only the frame can confirm it drew the fresh page.
 - A drop cancels queued sends, including unfinished uploads. The frame finishes a composed character and the guest keeps the words.
 - An older sharing tab gets no retries. The guest can copy words its page has not confirmed.
@@ -933,6 +934,8 @@ Type: implicit. Tests: tests/guest-recovery.test.ts, tests/live-session.test.ts 
 | --- | --- | --- | --- | --- |
 | joining | no answer in time | joining | the form offers Join again | `src/live-guest.ts:139` |
 | joining | first page | in | frame ready | `src/live-guest.ts:282` |
+| in | frame reloads | in | show unanswered words until confirmed and start a new Undo group | `src/guest-recovery.ts:41` |
+| drawing or recovering | frame reloads | same | ignore old draws and continue recovery on the new frame | `src/live-guest.ts:294` |
 | joining, in, drawing or recovering | socket drops or send fails | reconnecting | pause and forget old draws | `src/live-guest.ts:159`, `src/live-guest.ts:175` |
 | reconnecting | sharing tab lost | reconnecting | try again during its grace period | `src/live-guest.ts:183` |
 | reconnecting | whole page arrives | drawing | includes components and styles | `src/live-guest.ts:327` |
