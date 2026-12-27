@@ -1,5 +1,5 @@
 import { reviseDrafts } from "./drafts-recovery";
-import { draftKey, leavingPrefix, type Alternative, type DraftDatabase, type DraftStore, type LeavingDraft, type SavedDraft } from "./drafts";
+import { RECOVERY_INCOMPLETE, draftKey, leavingPrefix, type Alternative, type DraftDatabase, type DraftStore, type LeavingDraft, type SavedDraft } from "./drafts";
 
 const sameWords = (a?: SavedDraft | null, b?: SavedDraft | null) => !a || !b ? !a && !b :
   a.content === b.content && a.deleted === b.deleted && a.sourceSha === b.sourceSha &&
@@ -12,7 +12,7 @@ const text = (value?: SavedDraft | null) => value && !value.deleted && !value.op
 /** Each recovery copy has a unique key. Compare, promote and remove inside one
  * transaction so a second reader or a concurrent edit always sees the result. */
 export async function recoverLeaving(store: DraftStore, db: DraftDatabase, left: [string, unknown][],
-  valid: (key: string, value: unknown) => SavedDraft | undefined) {
+  valid: (key: string, value: unknown) => SavedDraft | undefined, announced: Set<string>) {
   store.otherDraftNotice = (scope, path) => {
     for (const [key, list] of store.alternatives) {
       const file = list[0]?.path;
@@ -20,8 +20,14 @@ export async function recoverLeaving(store: DraftStore, db: DraftDatabase, left:
     }
   };
   for (const [name, raw] of left) {
+    try { await recover(name, raw); }
+    catch { store.notice = RECOVERY_INCOMPLETE; }
+  }
+
+  async function recover(name: string, raw: unknown) {
     const { key, value, savedAt, parents } = raw as LeavingDraft;
-    if (!name.startsWith(leavingPrefix + key) || !Array.isArray(parents) || !Number.isFinite(savedAt) ||
+    if (typeof key !== "string" || !name.startsWith(leavingPrefix + key) || !Array.isArray(parents) || !Number.isFinite(savedAt) ||
+      parents.some(parent => parent !== null && !valid(key, parent)) ||
       (value !== null && !valid(key, value))) throw new Error("Unreadable recovery copy");
     let conflict = false, promoted = false;
     await reviseDrafts(db, [key], (current, at) => {
@@ -39,8 +45,9 @@ export async function recoverLeaving(store: DraftStore, db: DraftDatabase, left:
       promoted = true;
       return { value, at: savedAt };
     }, name);
+    announced.add(key);
     if (promoted) store.announce?.([key]);
-    if (!conflict || !value) continue;
+    if (!conflict || !value) return;
     const list = store.alternatives.get(key) ?? [];
     const other: Alternative = {
       path: value.path, content: value.content,
