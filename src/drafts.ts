@@ -783,8 +783,11 @@ export function indexedDbDrafts(name = draftDatabaseName, factory: IDBFactory | 
         const tx = into.transaction("drafts", "readwrite");
         const store = tx.objectStore("drafts"), done = committed(tx);
         // Still active when the reads resolve: the decision and its writes join the same transaction.
-        try { put(store, decide(await Promise.all(keys.map((key) => request(store.get(key))))) ?? []); }
-        catch (error) {
+        try {
+          put(store, decide(await Promise.all(keys.map((key) => request(store.get(key))))) ?? []);
+          // A reload can drop both an unfinished check and the closing copy queued behind it.
+          tx.commit?.();
+        } catch (error) {
           tx.abort();
           await done.catch(() => undefined); // Report the original error instead of the resulting abort.
           throw error;

@@ -1387,6 +1387,21 @@ async function leavingStore(t: TestContext) {
   return { fake, store, leave, settle, checked, reload };
 }
 const aboutDraft: SavedDraft = { ...draft, path: "src/about.astro", content: "about draft" };
+test("a checked draft commits as soon as the last comparison finishes, before the page goes away", async t => {
+  const { fake, settle } = await leavingStore(t);
+  const db = indexedDbDrafts("leaving-drafts", fake.factory);
+  const key = draftKey(draft, draft.path);
+  let checked = false;
+  void db.update([key, discardRecordKey(key)], () => {
+    checked = true;
+    fake.state.pageGone = true;
+    return [[key, draft], changeRecord(key, draft, draft.updatedAt)];
+  });
+  await settle();
+  assert.ok(checked);
+  assert.deepEqual(draftRows(fake).get(key), draft);
+  assert.deepEqual(fake.stores.get("drafts")!.get(discardRecordKey(key)), { savedAt: draft.updatedAt });
+});
 test("the last typing is stored when the page leaves before the database answers", async (t) => {
   const { fake, store, leave } = await leavingStore(t);
   store.save({ ...draft, content: "typed just before leaving" });

@@ -126,6 +126,39 @@ test("an edit survives a reload made right after it", async ({ page, baseURL }) 
   expect((await storedDraft(page, indexPath))?.content).toBe(edited);
 });
 
+test("a paste survives reload while a checked draft write still holds the store", async ({ page, baseURL }) => {
+  await open(page, baseURL);
+  const textbox = page.locator('#content [role="textbox"]').first();
+  await expect(textbox).toBeAttached({ timeout: 20_000 });
+  const edited = indexSource.replace("A native browser preview", "A paste before closing");
+  await page.evaluate(async text => {
+    await navigator.clipboard.writeText(text);
+    // Keep the editor's next checked transaction open until the old page goes away.
+    const get = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function (key) {
+      if (this.name === "drafts" && this.transaction.mode === "readwrite") {
+        IDBObjectStore.prototype.get = get;
+        const hold = () => {
+          try { get.call(this, key).onsuccess = hold; }
+          catch (error) {
+            if (!(error instanceof DOMException && error.name === "TransactionInactiveError")) throw error;
+          }
+        };
+        hold();
+        sessionStorage.setItem("checking", "yes");
+      }
+      return get.call(this, key);
+    };
+  }, edited);
+  await textbox.evaluate(el => (el as HTMLElement).focus());
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("ControlOrMeta+V");
+  await page.waitForFunction(() => sessionStorage.getItem("checking") === "yes");
+  await page.reload();
+  await expect(page.frameLocator(".native-preview-frame").locator(".hero h1")).toBeVisible({ timeout: 30_000 });
+  expect((await storedDraft(page, indexPath))?.content).toBe(edited);
+});
+
 test("drafts totalling well over 5 MB are kept and survive a reload", async ({ page, baseURL }) => {
   await open(page, baseURL);
   await expect(page.locator("#status")).toContainText("Up to date with main", { timeout: 30_000 });
