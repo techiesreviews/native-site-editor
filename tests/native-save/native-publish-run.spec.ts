@@ -362,7 +362,7 @@ test("two tabs on one branch save one at a time: the other is told, asks once, a
   second.release();
   // Held in the page itself: a request a route holds goes through to the server when its page closes, and then saves.
   await page.evaluate(() => {
-    const send = window.fetch;
+    const send = window.fetch.bind(window);
     window.fetch = (input, init) => {
       if (!String(input).startsWith("/api/publish?")) return send(input, init);
       document.body.dataset.publishing = "";
