@@ -94,6 +94,7 @@ export function fakeIndexedDB(legacy?: SavedDraft, beforeOpen?: () => Promise<vo
                 return key >= String(bound.lower) && key <= String(bound.upper);
               });
               return partial<IDBObjectStore>({
+                transaction: tx,
                 get: (key) => enqueue(() => local.get(name)!.get(String(key))),
                 put(value, key) {
                   const copy: unknown = structuredClone(value);

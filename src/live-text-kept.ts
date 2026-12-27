@@ -86,6 +86,7 @@ export function browserKeeper(started = performance.timeOrigin, tab = liveTabId(
     try {
       const copies = db?.transaction("copies", "readwrite").objectStore("copies");
       if (copy) copies?.put({ ...copy, at: Date.now(), by: tab }, key); else copies?.delete(key);
+      copies?.transaction.commit?.();
     } catch { /* Kept in memory only: a reload starts as a joiner. */ }
   };
   return {
