@@ -101,8 +101,10 @@ export function guestRecovery(send: (message: GuestMessage) => void) {
   };
 }
 
-export const rejoinGuest = (why: number | undefined, paused: boolean) =>
-  why === LIVE_HOST_LOST || why === 410 && paused;
+// A lost sharing tab can return during its grace period. After a guest's
+// own outage, a second refusal confirms that sharing has ended.
+export const rejoinGuest = (why: number | undefined, paused: boolean, refused?: "ended" | "invalid" | "later") =>
+  refused !== "invalid" && (why === LIVE_HOST_LOST || why === 410 && paused && refused !== "ended");
 
 /** A page restored from the browser cache has no room. Finish its text just once. */
 export function guestEnding<T>(finish: () => Promise<T>, show: (result: T) => void) {

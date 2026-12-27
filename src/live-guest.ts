@@ -24,7 +24,7 @@ import { watchEditorTheme } from "./theme";
 import { importSessionKey, randomId, readSessionLink, sessionWire, type GuestMessage, type HostMessage, type SessionPresence } from "./live-session";
 import type { LivePeer, LiveRoom } from "./live-room";
 import { initialOf, shownName } from "./participant";
-import { LIVE_HOST_GRACE_MS, LIVE_ROOM_CLOSED, type LiveAccess } from "../shared/live-room";
+import { LIVE_HOST_GRACE_MS, LIVE_HOST_LOST, LIVE_ROOM_CLOSED, type LiveAccess } from "../shared/live-room";
 import type { AssetChanges, UpdatePayload } from "./components/native-preview";
 import type { PageTextCaret } from "./components/page-caret-port";
 import type { JsonValue } from "../shared/agent-command";
@@ -180,18 +180,18 @@ async function join(shared: Shared, name: string): Promise<"in" | "ended" | "inv
     closed: (why: number | undefined) => {
       room = undefined;
       if (ending.left()) return;
-      if (rejoinGuest(why, view?.paused() === true)) void rejoin(Date.now() + LIVE_HOST_GRACE_MS);
+      if (rejoinGuest(why, view?.paused() === true)) void rejoin(Date.now() + LIVE_HOST_GRACE_MS, why);
       else void ending.end();
     },
   };
   // The sharing tab's connection dropped: it may be back in a moment, so try again until the grace runs out.
-  const rejoin = async (until: number) => {
+  const rejoin = async (until: number, why: number = LIVE_HOST_LOST) => {
     dropped();
     while (!ending.left() && Date.now() < until) {
       const entry = await enter(shared, key, presence, hooks);
       if (ending.left()) { if ("room" in entry) entry.room.close(); return; }
       if ("room" in entry) { room = entry.room; view?.people(entry.room.peers()); return; }
-      if (entry.refused === "invalid") break;
+      if (!rejoinGuest(why, true, entry.refused)) break;
       await new Promise((done) => setTimeout(done, REJOIN_EVERY_MS));
     }
     if (!ending.left()) void ending.end();
