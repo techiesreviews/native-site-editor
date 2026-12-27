@@ -280,3 +280,30 @@ for (const keep of [true, false]) {
     expect((await storedDraft(page, "docs/gone.md"))?.content).toBe(keep ? "chosen words" : undefined);
   });
 }
+
+test("comparing a file that cannot open reports no selection for the open file", async ({ page, baseURL }) => {
+  await openEditor(page, baseURL);
+  await page.evaluate(async scope => {
+    const { mountCodeEditor } = await import("/src/components/code-editor.ts");
+    const { draftKey, draftStore } = await import("/src/drafts.ts");
+    const { reviewCopies } = await import("/src/leaving-drafts.ts");
+    const store = draftStore(), path = "docs/gone.md";
+    store.reviewCopies = reviewCopies;
+    store.alternatives.set(draftKey(scope, path), [{ path, content: "last words", settle: async () => true }]);
+    store.save({ ...scope, path, version: 1, baseSha: "b".repeat(40), original: "before", content: "words of the file that cannot open", updatedAt: Date.now() });
+    const host = document.createElement("div");
+    host.id = "compare";
+    host.style.cssText = "position:fixed;inset:0;z-index:999;background:white";
+    document.body.append(host);
+    mountCodeEditor(host, { key: "compare", scope, path: "docs/open.md", source: "open words", baseSha: "a".repeat(40),
+      onContextChange: value => { host.dataset.selection = JSON.stringify(value?.selection ?? null); } });
+  }, scope);
+  const host = page.locator("#compare");
+  await host.locator(".view-lines").first().click();
+  await expect(host).toHaveAttribute("data-selection", /startLine/);
+  await host.getByRole("button", { name: "Review other draft" }).click();
+  await expect(host.locator(".original .view-lines")).toContainText("last words");
+  await host.locator(".modified .view-lines").click();
+  await expect(host.locator(".modified .monaco-editor")).toHaveClass(/focused/);
+  await expect(host).toHaveAttribute("data-selection", "null");
+});

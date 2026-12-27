@@ -637,7 +637,8 @@ export const monacoView: PaneViewFactory = (host) => {
       view?.revealRangeInCenterIfOutsideViewport(target);
     },
     selection() {
-      const selection = view?.getSelection();
+      // Another file's words can be shown for comparing: a selection there is none in this file.
+      const selection = view?.getModel() === model ? view.getSelection() : null;
       return selection
         ? { startLine: selection.startLineNumber, startColumn: selection.startColumn, endLine: selection.endLineNumber, endColumn: selection.endColumn }
         : null;
