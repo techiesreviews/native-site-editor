@@ -52,7 +52,7 @@ import type { CheckboxControl, EditBarControl, EditBarModel, SelectControl } fro
 import type { VariantField } from "./variant-fields";
 import type { VariantFiles } from "../../shared/variant-lookup";
 import { handleChunkLoadFailure } from "../chunk-recovery";
-import { elementPathAt, locateNativeElementRange, parseMarked, type ElementRange } from "../native-source-location";
+import { elementPathAt, locateNativeElement, locateNativeElementRange, parseMarked, type ElementRange } from "../native-source-location";
 import type { InsertPoint } from "../components/insert-controls";
 import { componentLabel, nativeInsertEdit } from "../native-insert";
 import {
@@ -121,6 +121,8 @@ export interface ComponentDeps {
   site: () => NativeSite | undefined;
   /** Every page, component and stylesheet's current source. */
   sources: () => Record<string, string>;
+  /** `sources()[path]` without reading the other files; `sources` answers when a host leaves it out. */
+  source?: (path: string) => string | undefined;
   /** The site's files for its Variant lookup (shared/variant-lookup.ts); late reads refresh the bar. */
   variantFiles: VariantFiles;
   editor: () => CodeEditor | undefined;
@@ -318,10 +320,12 @@ export function createComponentTools(deps: ComponentDeps) {
   doneButton.addEventListener("click", () => void backToPage());
 
   const site = () => deps.site();
+  // One file's source: the per-row reads below (Page Structure asks them of every row after each letter) use this.
+  const sourceOf = (path: string) => deps.source ? deps.source(path) : deps.sources()[path];
   const isComponent = (tag: string) => Boolean(site() && Object.hasOwn(site()!.components, tag));
   const templateOf = (tag: string) => {
     const file = site()?.components[tag];
-    return file ? { path: file, source: deps.sources()[file] ?? "" } : undefined;
+    return file ? { path: file, source: sourceOf(file) ?? "" } : undefined;
   };
   const tagOfFile = (path: string | undefined) =>
     path && site() ? Object.entries(site()!.components).find(([, file]) => file === path)?.[0] : undefined;
@@ -351,10 +355,10 @@ export function createComponentTools(deps: ComponentDeps) {
   const instances = new Map<string, { site: ReturnType<typeof site>; source: string; found: Omit<Located, "within"> | undefined }>();
   /** The instance written at `node` in `path`, read from the current source. */
   function instanceAt(path: string, nodePath: number[], within?: string): Located | undefined {
-    const sources = deps.sources(), source = sources[path];
+    const source = sourceOf(path);
     if (source === undefined || !nodePath.length) return undefined;
     const key = `${path}\n${nodePath.join()}`, known = instances.get(key);
-    const fresh = known && known.site === site() && known.source === source && (!known.found || (sources[known.found.templatePath] ?? "") === known.found.template);
+    const fresh = known && known.site === site() && known.source === source && (!known.found || (sourceOf(known.found.templatePath) ?? "") === known.found.template);
     let found = fresh ? known.found : readInstanceAt(path, source, nodePath);
     // A read that found no instance (most rows) is kept too.
     if (!fresh) {
@@ -366,7 +370,23 @@ export function createComponentTools(deps: ComponentDeps) {
     found = { ...found, node: [...nodePath] };
     return within !== undefined ? { ...found, within } : found;
   }
+  // A letter typed on the page moves every instance's range but changes at most one's own markup, so what
+  // each instance's slots show is kept by its template and markup.
+  const slotReads = new Map<string, Pick<Located, "slots" | "states">>();
+  function readSlots(template: string, instance: Instance, markup: string) {
+    const key = `${template}\0${markup}`;
+    let read = slotReads.get(key);
+    if (!read) {
+      read = { slots: templateSlots(template), states: slotStates(template, instance) };
+      slotReads.set(key, read);
+      if (slotReads.size > 200) slotReads.delete(slotReads.keys().next().value!);
+    }
+    return read;
+  }
   function readInstanceAt(path: string, source: string, nodePath: number[]): Omit<Located, "within"> | undefined {
+    // The start tag is quick to find, its end is not: most elements are no component.
+    const opening = locateNativeElement(source, nodePath);
+    if (!opening || !isComponent(opening.name)) return undefined;
     const range = locateNativeElementRange(source, nodePath);
     if (!range?.close || !isComponent(range.tag.name)) return undefined;
     const template = templateOf(range.tag.name)!;
@@ -374,7 +394,7 @@ export function createComponentTools(deps: ComponentDeps) {
     return {
       path, source, node: [...nodePath], range, tag: range.tag.name,
       templatePath: template.path, template: template.source,
-      instance, slots: templateSlots(template.source), states: slotStates(template.source, instance),
+      instance, ...readSlots(template.source, instance, source.slice(range.start, range.end)),
     };
   }
 
@@ -406,7 +426,7 @@ export function createComponentTools(deps: ComponentDeps) {
    */
   function locate(selection: ElementMenuTarget | undefined, around = false): Located | undefined {
     if (!selection?.path || !selection.node?.length || !site()) return undefined;
-    const source = deps.sources()[selection.path];
+    const source = sourceOf(selection.path);
     if (source === undefined) return undefined;
     const chain = elementChain(source, selection.node);
     if (!chain) return undefined;
@@ -565,7 +585,7 @@ export function createComponentTools(deps: ComponentDeps) {
 
   function makeComponentOfferedFor(target: ElementMenuTarget): boolean {
     if (mode.now() || isComponent(target.tag) || target.host || !target.node?.length || tagOfFile(target.path) || locate(target)) return false;
-    const source = deps.sources()[target.path];
+    const source = sourceOf(target.path);
     const chain = source === undefined ? undefined : elementChain(source, target.node);
     return Boolean(chain && makeComponentOffered(chain.map(element => element.localName)));
   }

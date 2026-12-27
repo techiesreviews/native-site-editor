@@ -159,6 +159,7 @@ export function createPageBuilderHost(ports: PageBuilderHostPorts) {
     return {
       site: () => runtime.site,
       sources: () => runtime.sources(),
+      source: path => runtime.siteSource(path),
       variantFiles: nativeVariantFiles,
       structureFields: true,
       files: () => runtime.files(),
