@@ -108,6 +108,12 @@ test("an unknown guest or an unchanged page cannot keep a retry locked", () => {
   recovery.expire();
   assert.equal(recovery.paused(), false);
   assert.equal(recovery.refused(), "still here");
+  // A slow sharing tab answers after the wait: only a written answer takes its words out of the box.
+  assert.equal(recovery.receipt(9, true), false);
+  assert.equal(recovery.receipt(1, false), false);
+  assert.equal(recovery.refused(), "still here");
+  assert.equal(recovery.receipt(1, true), true);
+  assert.equal(recovery.refused(), "");
 });
 
 test("410 while waiting gives the host time to return, 410 while editing ends the session", () => {

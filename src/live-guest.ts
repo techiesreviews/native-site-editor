@@ -51,11 +51,11 @@ const remember = (name: string) => { try { localStorage.setItem(NAME_KEY, name);
 
 function note(title: string, detail?: string, copy?: HTMLElement) {
   const box = element("section", "live-guest__note");
-  const status = element("div");
+  const status = element("div", "live-guest__note-said");
   status.setAttribute("role", "status");
   status.append(element("h1", "live-guest__note-title", title));
+  if (detail) status.append(element("p", "live-guest__note-detail", detail));
   box.append(status);
-  if (detail) box.append(element("p", "live-guest__note-detail", detail));
   if (copy) box.append(copy);
   root.replaceChildren(box);
 }
@@ -321,7 +321,7 @@ function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, na
   return {
     receive(message: HostMessage) {
       if (message.t === "receipt" && message.to === me) {
-        if (typeof message.done === "boolean") recovery.receipt(message.seq, message.done);
+        if (typeof message.done === "boolean" && recovery.receipt(message.seq, message.done)) showStatus();
         return;
       }
       if (waitingForWhole && message.t === "render") {
@@ -332,7 +332,7 @@ function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, na
       if (message.t === "render" && message.payload && typeof message.payload === "object") {
         const results = message.results?.[me];
         if (Array.isArray(results)) for (const result of results) {
-          if (Array.isArray(result) && typeof result[1] === "boolean") recovery.receipt(result[0], result[1]);
+          if (Array.isArray(result) && typeof result[1] === "boolean" && recovery.receipt(result[0], result[1])) showStatus();
         }
         take(message.payload.assetChanges);
         const typed = message.typed && typeof message.typed[me] === "number" ? message.typed[me] : 0;

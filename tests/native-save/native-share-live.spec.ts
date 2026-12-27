@@ -808,10 +808,12 @@ test("a guest's dropped line locks typing until a fresh page and restores the mi
     await expect(title).toHaveText(heading + " midword字");
     await anna.context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await anna.page.bringToFront();
-    await copy.click();
+    await copy.focus();
+    await anna.page.keyboard.press("Enter");
     await expect(anna.page.getByRole("button", { name: "Text copied" })).toBeVisible();
     await expect.poll(() => anna.page.evaluate(() => navigator.clipboard.readText())).toBe(heading + " midword字 unanswered");
     await expect(anna.page.locator(".live-guest__copy")).toBeHidden();
+    await expect(anna.page.locator(".live-guest__bar")).toBeFocused();
 
     // The host changes the same heading before the guest returns. Leave the guest's words for copying.
     await clickOnText(title);
@@ -871,6 +873,7 @@ test("a guest's dropped line locks typing until a fresh page and restores the mi
     await lex.locator(".repository-menu__trigger").click();
     await editRow(lex).click();
     await expect(ended(anna.page)).toBeVisible();
+    await expect(anna.page.getByRole("status").filter({ hasText: "This edit link has ended." })).toContainText("Ask for a new link");
     await expect(words).toContainText("字 guest");
     await expect(words).toContainText("字 host offline");
     await expect(anna.page.locator(".live-guest__note-detail")).not.toContainText("字 guest");
