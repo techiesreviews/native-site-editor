@@ -1364,7 +1364,7 @@ async function leavingStore(t: TestContext) {
   const fake = fakeIndexedDB(), db = indexedDbDrafts("leaving-drafts", fake.factory);
   /** Checked writes (`update`) the store started. */
   const checked = { count: 0 };
-  const store = new DraftStore(storage(), { ...db, update: (keys, decide) => { checked.count++; return db.update(keys, decide); } });
+  const store = new DraftStore(storage(), { ...db, update: (...args) => { checked.count++; return db.update(...args); } });
   await store.load("lex", loadRecovery);
   // The fake runs each request on its own setImmediate turn: settled once it has been idle for two turns in a row
   // (a transaction a failure starts is queued within the turn that failed). Counted in turns, not milliseconds, so a
@@ -1383,8 +1383,9 @@ async function leavingStore(t: TestContext) {
     await next.load("lex", loadRecovery);
     return next;
   };
-  const leave = async () => { void store.flush(true); fake.state.pageGone = true; await settle(); return reload(); };
-  return { fake, store, leave, settle, checked, reload };
+  const close = () => { void store.flush(true); db.cancelChecks?.(); fake.state.pageGone = true; };
+  const leave = async () => { close(); await settle(); return reload(); };
+  return { fake, store, leave, settle, checked, reload, close };
 }
 const aboutDraft: SavedDraft = { ...draft, path: "src/about.astro", content: "about draft" };
 test("a checked draft commits as soon as the last comparison finishes, before the page goes away", async t => {
@@ -1452,14 +1453,14 @@ test("a leaving page keeps its own words without overwriting another tab's newer
   assert.equal((fake.stores.get("drafts")!.get(discardRecordKey(key)) as { savedAt: number }).savedAt, later);
 });
 test("a failed older write of a file does not hold back the newer one still waiting when the page leaves", async (t) => {
-  const { fake, store, settle, reload } = await leavingStore(t);
+  const { fake, store, settle, reload, close } = await leavingStore(t);
   store.save({ ...draft, content: "older" });
   void store.flush();
   store.save({ ...draft, content: "newer" });
   void store.flush();
   fake.state.failPutAt = 1;
   // The older write fails while the newer one waits for its answer: the page leaves right then.
-  store.onError = () => { void store.flush(true); fake.state.pageGone = true; };
+  store.onError = close;
   await settle();
   assert.equal(fake.state.pageGone, true);
   await reload();

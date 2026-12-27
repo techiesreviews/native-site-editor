@@ -132,7 +132,7 @@ export const writeNewest = (database: Pick<DraftDatabase, "update">, changes: Dr
       if (stored > at) { stale.push(key); return []; }
       return [[key, value], changeRecord(key, value, at, live)];
     });
-  }).then(() => stale);
+  }, "draft").then(() => stale);
 };
 /** Reads one request's answer inside a transaction another module runs, as src/agent-records.ts does. */
 export type DraftRead = <T>(request: IDBRequest<T>, use: (value: T) => void) => void;
@@ -246,7 +246,9 @@ export interface DraftDatabase {
    * so nothing another tab commits falls between the reading and the writing. `decide` runs while
    * the transaction holds them; it returns nothing to write nothing. Resolves once it commits.
    */
-  update(keys: string[], decide: (records: unknown[]) => [string, SavedDraft | SaveStamp | null][] | void): Promise<void>;
+  update(keys: string[], decide: (records: unknown[]) => [string, SavedDraft | SaveStamp | null][] | void, kind?: "draft"): Promise<void>;
+  /** Only on final page exit, after queuing a copy of every outstanding draft. */
+  cancelChecks?(): void;
 }
 /**
  * What a store writes through once loaded: the recovery, or its stand-in. `write` writes the newest
@@ -739,6 +741,7 @@ export function openDraftDatabase(name = draftDatabaseName, factory: IDBFactory 
 /** The manual editor retains its existing per-file recovery through DraftStore. */
 export function indexedDbDrafts(name = draftDatabaseName, factory: IDBFactory | undefined = globalThis.indexedDB): DraftDatabase {
   const connection = openDraftDatabase(name, factory);
+  const checks = new Set<IDBTransaction>();
   const request = <T>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error("Browser draft storage failed."));
@@ -777,21 +780,27 @@ export function indexedDbDrafts(name = draftDatabaseName, factory: IDBFactory | 
         try { return write(connection.current, changes); } catch (error) { return Promise.reject(error); }
       return connection.open().then((into) => write(into, changes));
     },
+    cancelChecks() {
+      // The page can no longer receive the reads. Release the store for the closing copy.
+      for (const tx of checks) try { tx.abort(); } catch { /* Already finished. */ }
+      checks.clear();
+    },
     // Synchronous when open, as `write`: the transaction is queued before this returns.
-    update(keys, decide) {
+    update(keys, decide, kind) {
       const run = async (into: IDBDatabase) => {
         const tx = into.transaction("drafts", "readwrite");
         const store = tx.objectStore("drafts"), done = committed(tx);
+        if (kind === "draft") checks.add(tx);
         // Still active when the reads resolve: the decision and its writes join the same transaction.
         try {
           put(store, decide(await Promise.all(keys.map((key) => request(store.get(key))))) ?? []);
           // A reload can drop both an unfinished check and the closing copy queued behind it.
           tx.commit?.();
         } catch (error) {
-          tx.abort();
+          try { tx.abort(); } catch { /* Already aborted. */ }
           await done.catch(() => undefined); // Report the original error instead of the resulting abort.
           throw error;
-        }
+        } finally { checks.delete(tx); }
         await done;
       };
       return connection.current ? run(connection.current) : connection.open().then(run);
@@ -839,7 +848,10 @@ export function draftStore() {
     // answers, so it commits a recovery copy; a hidden page still gets them. beforeunload writes nothing: the editor
     // often cancels it (unsaved edits), and a checked write started there would hold the store until the
     // page is gone, so pagehide's write behind it would be dropped too.
-    window.addEventListener("pagehide", () => void store.flush(true));
+    window.addEventListener("pagehide", event => {
+      void store.flush(true);
+      if (!event.persisted) database?.cancelChecks?.();
+    });
     window.addEventListener("pageshow", event => { if (event.persisted) void store.flush(); });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") void store.flush();
