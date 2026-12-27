@@ -14,7 +14,8 @@ import "./ui/inline-field/inline-field.css";
 import "./ui/row-menu/row-menu.css";
 import "./components/person-chip.css";
 import "./live-guest.css";
-import { guestRecovery } from "./guest-recovery";
+import { guestCopy } from "./guest-copy";
+import { guestRecovery, guestEnding, rejoinGuest } from "./guest-recovery";
 import { runtimeDoc } from "./components/preview-frame-doc";
 import { createPreviewLink, iframeFramePort } from "./components/preview-link";
 import { createGuestCarets, sessionCaretList } from "./components/guest-carets";
@@ -23,7 +24,7 @@ import { watchEditorTheme } from "./theme";
 import { importSessionKey, randomId, readSessionLink, sessionWire, type GuestMessage, type HostMessage, type SessionPresence } from "./live-session";
 import type { LivePeer, LiveRoom } from "./live-room";
 import { initialOf, shownName } from "./participant";
-import { LIVE_HOST_GRACE_MS, LIVE_HOST_LOST, LIVE_ROOM_CLOSED, type LiveAccess } from "../shared/live-room";
+import { LIVE_HOST_GRACE_MS, LIVE_ROOM_CLOSED, type LiveAccess } from "../shared/live-room";
 import type { AssetChanges, UpdatePayload } from "./components/native-preview";
 import type { PageTextCaret } from "./components/page-caret-port";
 import type { JsonValue } from "../shared/agent-command";
@@ -48,11 +49,14 @@ const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", 
 const remembered = () => { try { return localStorage.getItem(NAME_KEY) ?? ""; } catch { return ""; } };
 const remember = (name: string) => { try { localStorage.setItem(NAME_KEY, name); } catch { /* A private window keeps nothing. */ } };
 
-function note(title: string, detail?: string) {
+function note(title: string, detail?: string, copy?: HTMLElement) {
   const box = element("section", "live-guest__note");
-  box.setAttribute("role", "status");
-  box.append(element("h1", "live-guest__note-title", title));
+  const status = element("div");
+  status.setAttribute("role", "status");
+  status.append(element("h1", "live-guest__note-title", title));
+  box.append(status);
   if (detail) box.append(element("p", "live-guest__note-detail", detail));
+  if (copy) box.append(copy);
   root.replaceChildren(box);
 }
 
@@ -151,25 +155,23 @@ async function join(shared: Shared, name: string): Promise<"in" | "ended" | "inv
   const presence: SessionPresence = { name, guest: me };
   let room: LiveRoom | undefined;
   let view: ReturnType<typeof showSession> | undefined;
-  let left = false;
   // The page comes only from the sharing tab, as the relay names the sender: another guest cannot send a page of its own.
   const wire = sessionWire<HostMessage>(() => room, (message, from) => {
-    if (!left && from.access === "editor") view?.receive(message);
+    if (!ending.left() && from.access === "editor") view?.receive(message);
   }, () => {
     // A failed send need not be followed by a close event. Replace that connection ourselves.
-    if (!room || left) return;
+    if (!room || ending.left()) return;
     room.close();
     room = undefined;
     void rejoin(Date.now() + LIVE_HOST_GRACE_MS);
   });
-  const ended = async () => {
-    left = true;
+  const ending = guestEnding(() => {
     wire.reset();
-    const words = await view?.finish();
+    return view?.finish() ?? Promise.resolve(undefined);
+  }, copy => {
     view?.close();
-    const detail = shared.by ? `${shared.by} stopped sharing. Ask for a new link to edit again.` : "Ask for a new link to edit again.";
-    note(ENDED, words ? `${detail} Copy your unconfirmed text below.\n${words}` : detail);
-  };
+    note(ENDED, shared.by ? `${shared.by} stopped sharing. Ask for a new link to edit again.` : "Ask for a new link to edit again.", copy);
+  });
   const dropped = () => { wire.reset(); view?.reconnecting(); };
   const hooks = {
     dropped,
@@ -177,22 +179,22 @@ async function join(shared: Shared, name: string): Promise<"in" | "ended" | "inv
     peers: (peers: ReadonlyMap<string, LivePeer>) => view?.people(peers),
     closed: (why: number | undefined) => {
       room = undefined;
-      if (left) return;
-      if (why === LIVE_HOST_LOST || why === 410 && view?.paused()) void rejoin(Date.now() + LIVE_HOST_GRACE_MS);
-      else void ended();
+      if (ending.left()) return;
+      if (rejoinGuest(why, view?.paused() === true)) void rejoin(Date.now() + LIVE_HOST_GRACE_MS);
+      else void ending.end();
     },
   };
   // The sharing tab's connection dropped: it may be back in a moment, so try again until the grace runs out.
   const rejoin = async (until: number) => {
     dropped();
-    while (!left && Date.now() < until) {
+    while (!ending.left() && Date.now() < until) {
       const entry = await enter(shared, key, presence, hooks);
-      if (left) { if ("room" in entry) entry.room.close(); return; }
+      if (ending.left()) { if ("room" in entry) entry.room.close(); return; }
       if ("room" in entry) { room = entry.room; view?.people(entry.room.peers()); return; }
       if (entry.refused === "invalid") break;
       await new Promise((done) => setTimeout(done, REJOIN_EVERY_MS));
     }
-    if (!left) void ended();
+    if (!ending.left()) void ending.end();
   };
   let entry: Entry;
   try { entry = await enter(shared, key, presence, hooks); } catch { return "later"; }
@@ -203,8 +205,8 @@ async function join(shared: Shared, name: string): Promise<"in" | "ended" | "inv
   view.people(entry.room.peers());
   // Leaving says so at once, so Lex's list of people is right. A page brought back from the browser's cache has no
   // room any more: it says the session is over for it.
-  addEventListener("pagehide", () => { left = true; wire.reset(); room?.close(); }, { once: true });
-  addEventListener("pageshow", (event) => { if (event.persisted) void ended(); });
+  addEventListener("pagehide", () => { ending.pagehide(); wire.reset(); room?.close(); }, { once: true });
+  addEventListener("pageshow", (event) => { if (event.persisted) void ending.end(); });
   return "in";
 }
 
@@ -219,17 +221,15 @@ function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, na
   people.setAttribute("aria-label", "In this session");
   const status = element("span", "live-guest__status", shared.by ? `Waiting for ${shared.by}…` : "Reconnecting…");
   status.setAttribute("role", "status");
-  const waitingText = status.textContent;
+  const copy = guestCopy(recovery);
+  const canvas = element("div", "live-guest__canvas");
   const showStatus = () => {
     canvas.inert = recovery.paused();
-    const words = recovery.refused();
-    status.hidden = !canvas.inert && !words;
-    status.classList.toggle("live-guest__status--copy", !canvas.inert && Boolean(words));
-    status.textContent = canvas.inert ? waitingText : words ? `Copy your unconfirmed text below.\n${words}` : "";
+    status.hidden = !canvas.inert;
+    if (!canvas.inert) copy.show();
   };
   status.hidden = true;
-  bar.append(mark, element("span", "live-guest__site", site), status, people);
-  const canvas = element("div", "live-guest__canvas");
+  bar.append(mark, element("span", "live-guest__site", site), status, people, copy.box);
   const waiting = element("p", "live-guest__waiting", shared.by ? `Waiting for ${shared.by}'s page…` : "Waiting for the page…");
   waiting.setAttribute("role", "status");
   const frame = element("iframe", "live-guest__frame");
@@ -295,12 +295,20 @@ function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, na
     theme();
     draw();
   });
+  // Only a fresh draw starts this wait. The host may have lost the guest's identity or sent no further render.
+  let retryWait: ReturnType<typeof setTimeout> | undefined;
   frameLink.drawn((_, id) => {
     if (!recovery.paused()) return;
     recovery.drawn(id);
+    if (!recovery.retrying()) { clearTimeout(retryWait); retryWait = undefined; }
+    else retryWait ??= setTimeout(() => {
+      retryWait = undefined;
+      recovery.expire();
+      showStatus();
+    }, JOIN_WAIT_MS);
     showStatus();
   });
-  // The text typed here goes to Lex's tab, which writes it; the next render says it is written (`typed`).
+  // The sharing tab answers each letter. Its next render says how far it got, including refusals.
   frameLink.on("text-edit", (message) => {
     const seen = Number(message.context?.split("\n")[1]);
     recovery.type({ t: "edit", seen, edit: { path: message.path, node: message.node, before: message.before, after: message.after, live: message.live }, seq: message.seq, session: message.session });
@@ -313,15 +321,11 @@ function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, na
   return {
     receive(message: HostMessage) {
       if (message.t === "receipt" && message.to === me) {
-        recovery.receipt(message.seq, message.done === true);
-        if (!message.done) {
-          editBar.refusedTyping();
-          showStatus();
-        }
+        if (typeof message.done === "boolean") recovery.receipt(message.seq, message.done);
         return;
       }
       if (waitingForWhole && message.t === "render") {
-        if (!message.colours?.[me] || !message.payload?.components || !message.payload.styles || !message.payload.componentStyles) return;
+        if (!message.payload?.components || !message.payload.styles || !message.payload.componentStyles) return;
         waitingForWhole = false;
       }
       if (editBar.receive(message)) return;
@@ -365,6 +369,8 @@ function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, na
     },
     paused: recovery.paused,
     reconnecting() {
+      clearTimeout(retryWait);
+      retryWait = undefined;
       recovery.drop();
       waitingForWhole = true;
       showStatus();
@@ -372,10 +378,13 @@ function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, na
       editBar.interrupt();
     },
     async finish() {
+      clearTimeout(retryWait);
       recovery.drop();
       showStatus();
       await finishTyping();
-      return recovery.words();
+      recovery.finish();
+      copy.show();
+      return copy.box;
     },
     close() {
       stopTheme();

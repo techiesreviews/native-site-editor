@@ -348,7 +348,6 @@ export function createGuestEditBar(options: GuestEditBarOptions) {
       return true;
     },
     interrupt() { asks.close(); },
-    refusedTyping() { if (selected) answered(selected, "Text changed. Copy your words from the top bar."); },
     /** The guest typed: letter `seq` (their frame's numbering) went to Lex's tab. */
     typing(seq: number) { textEdits.typing(seq); },
     close() {

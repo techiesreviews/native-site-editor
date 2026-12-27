@@ -874,7 +874,7 @@ Type: implicit. Tests: tests/live-session.test.ts.
 **Must always hold**
 
 - The sharing tab checks each numbered retry in the same queue as the original letter. A repeated number never writes twice.
-- A receipt confirms a successful write. The render number for typing also advances after a refusal so the frame can show the current page.
+- The sharing tab answers numbered edits from known guests even when it refuses the text or the place. Only a positive receipt confirms a write. The render number for typing also advances after a refusal so the frame can show the current page.
 - A retry needs the original page, the same element and the expected words at the moment of writing. If the check fails, the guest can copy the words.
 - After a drop every guest gets the whole page again.
 - A session ends when another site opens.
@@ -886,10 +886,10 @@ Type: implicit. Tests: tests/live-session.test.ts.
 | not sharing | Share | starting | a site is open, not starting already | `src/share-control.ts:51` |
 | starting | room ready | sharing | the site did not change | `src/share-control.ts:66` |
 | starting | no room in time | not sharing | - | `src/live-session.ts:352` |
-| sharing | guest returns on a new socket | sharing | send the whole page even if the guest kept their name and id | `src/live-session.ts:328` |
+| sharing | guest returns on a new socket | sharing | send the whole page even if the guest kept their name and id | `src/live-session.ts:329` |
 | sharing | numbered retry | sharing | answer a repeat from the saved result, check the place before writing a missing letter | `src/live-session.ts:217`, `src/live-session.ts:368` |
-| sharing | socket drops | reconnecting | - | `src/live-session.ts:344` |
-| reconnecting | back | sharing | whole page sent again | `src/live-session.ts:343` |
+| sharing | socket drops | reconnecting | - | `src/live-session.ts:345` |
+| reconnecting | back | sharing | whole page sent again | `src/live-session.ts:344` |
 | sharing | Stop, or another site | ended | - | `src/share-control.ts:30` |
 
 ## Edit together: the guest side
@@ -900,9 +900,10 @@ Type: implicit. Tests: tests/guest-recovery.test.ts, tests/live-session.test.ts 
 
 **Kept in**
 
-- src/live-guest.ts:152 - room, view, left
+- src/live-guest.ts:156 - room and view
+- src/guest-recovery.ts:85 - left and ending
 - src/live-guest.ts:262 - ready, last
-- src/guest-recovery.ts:14 - pending and refused letters, pause and render number
+- src/guest-recovery.ts:11 - pending letters, words kept for copying, pause and render numbers
 
 **States**
 
@@ -925,14 +926,16 @@ Type: implicit. Tests: tests/guest-recovery.test.ts, tests/live-session.test.ts 
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
-| joining | no answer in time | joining | the form offers Join again | `src/live-guest.ts:135` |
+| joining | no answer in time | joining | the form offers Join again | `src/live-guest.ts:139` |
 | joining | first page | in | frame ready | `src/live-guest.ts:282` |
-| joining, in, drawing or recovering | socket drops or send fails | reconnecting | pause and forget old draws | `src/live-guest.ts:156`, `src/live-guest.ts:173` |
-| reconnecting | sharing tab lost | reconnecting | try again during its grace period | `src/live-guest.ts:186` |
-| reconnecting | whole page arrives | drawing | includes this guest | `src/live-guest.ts:323` |
-| drawing | frame confirms this draw | recovering | pending letters and a host that checks retries | `src/guest-recovery.ts:46` |
-| drawing or recovering | frame confirms this draw | in | the page covers every retry and the guest has each answer | `src/guest-recovery.ts:46` |
-| any | session ends or grace runs out | ended | finish typing and keep unconfirmed text in the end note | `src/live-guest.ts:165` |
+| joining, in, drawing or recovering | socket drops or send fails | reconnecting | pause and forget old draws | `src/live-guest.ts:159`, `src/live-guest.ts:175` |
+| reconnecting | sharing tab lost | reconnecting | try again during its grace period | `src/live-guest.ts:183` |
+| reconnecting | whole page arrives | drawing | includes components and styles | `src/live-guest.ts:327` |
+| drawing | frame confirms this draw | recovering | pending letters and a host that checks retries | `src/guest-recovery.ts:60` |
+| drawing or recovering | frame confirms this draw | in | the page covers every retry. Keep words without a receipt for copying | `src/guest-recovery.ts:60` |
+| recovering | no further page covers the retry within ten seconds | in | the guest already saw a fresh page. Keep unanswered words for copying | `src/guest-recovery.ts:76` |
+| in or ended | Copy | same | clear only the words the clipboard accepted | `src/guest-recovery.ts:30` |
+| any | session ends or grace runs out | ended | finish typing and keep unconfirmed text in the end note | `src/live-guest.ts:168` |
 
 ## Typing on the page
 
@@ -959,7 +962,7 @@ Type: implicit. Tests: tests/page-structure-controller.test.ts, tests/guest-text
 
 **Must always hold**
 
-- Letters are written in order.
+- Letters are written in order. When one write includes several letters, it confirms them together.
 - A letter says which text it was typed on, and that text is one the source had.
 
 **Moves**
@@ -969,9 +972,9 @@ Type: implicit. Tests: tests/page-structure-controller.test.ts, tests/guest-text
 | not typing | click into text | typing | - | `src/components/native-preview-runtime.js:3115` |
 | typing | a letter | queued | - | `src/components/native-preview-runtime.js:3168` |
 | queued | its turn | written | the element is found | `src/controllers/page-structure-controller.ts:779` |
-| queued | someone else changed the text | written | moved past their change when it does not overlap | `src/controllers/page-structure-controller.ts:804` |
-| queued | overlaps their change | refused | - | `src/controllers/page-structure-controller.ts:809` |
-| refused | drawn again | typing | - | `src/controllers/page-structure-controller.ts:898` |
+| queued | someone else changed the text | written | moved past their change when it does not overlap | `src/controllers/page-structure-controller.ts:808` |
+| queued | overlaps their change | refused | - | `src/controllers/page-structure-controller.ts:810` |
+| refused | drawn again | typing | - | `src/controllers/page-structure-controller.ts:905` |
 
 ## Undo history of a page
 
