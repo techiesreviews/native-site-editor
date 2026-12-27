@@ -358,11 +358,20 @@ test("two tabs on one branch save one at a time: the other is told, asks once, a
   const other = await context.newPage();
   await openEditor(other, baseURL);
   await expect(publishButton(other)).toBeEnabled();
-  const first = await holdPublish(page), second = await holdPublish(other);
+  const second = await holdPublish(other);
   second.release();
+  // Held in the page itself: a request a route holds goes through to the server when its page closes, and then saves.
+  await page.evaluate(() => {
+    const send = window.fetch;
+    window.fetch = (input, init) => {
+      if (!String(input).startsWith("/api/publish?")) return send(input, init);
+      document.body.dataset.publishing = "";
+      return new Promise(() => {});
+    };
+  });
   await showPublish(page);
   await publishButton(page).click();
-  await expect.poll(() => first.sent.length).toBe(1);
+  await expect(page.locator("body")).toHaveAttribute("data-publishing");
   await showPublish(other);
   await publishButton(other).click();
   await expect(other.locator(".publish-menu__message")).toHaveText("Another tab is publishing this branch. Publish again when it is done.");
