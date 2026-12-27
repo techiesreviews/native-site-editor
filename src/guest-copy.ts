@@ -38,7 +38,6 @@ export function guestCopy(recovery: ReturnType<typeof guestRecovery>) {
     if (words.textContent !== text) words.textContent = text;
     const label = copied ? "Text copied" : blocked ? "Select the text to copy it" : LABEL;
     if (status.textContent !== label) status.textContent = label;
-    copy.classList.toggle("is-done", copied);
     copy.title = copied ? "Text copied" : "Copy unconfirmed text";
     copy.setAttribute("aria-label", copy.title);
     copy.setAttribute("aria-disabled", String(copied));
