@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseMediaRecords, serializeMediaRecords } from "../shared/media-records";
+import { MEDIA_RECORDS_PATH, parseMediaRecords, serializeMediaRecords } from "../shared/media-records";
 import { recordFileRemovals, recordRemoval, planRestore, recentlyRemoved, pruneRemoved, removedToday, sweepRemovedCopies } from "../src/page-builder/recently-removed";
 import { memoryUploadBytes, uploadKey, gitBlobSha } from "../src/uploads";
-import { createMediaWorkspace, applyMediaWorkspaceBatch, type MediaWorkspaceContext } from "../src/page-builder/media-workspace";
+import { createMediaWorkspace, removedRecords, applyMediaWorkspaceBatch, type MediaWorkspaceContext } from "../src/page-builder/media-workspace";
 import { mediaDraftTransaction, type MediaDraftHost } from "../src/page-builder/media-draft-transaction";
 import { listChanges, publishFiles } from "../src/file-changes";
 import type { SavedDraft } from "../src/drafts";
@@ -264,4 +264,84 @@ test("Files scans the library once per batch and restores only selected members 
   assert.deepEqual(next.removed?.map(entry => entry.path), ["media/a.webp", "c.png", "note.txt", "b.png"]);
   assert.deepEqual(planRestore(next, { path: family[0].path, id: "main" }, [], date).members, family.slice(0, 2));
   assert.equal(scans, single);
+});
+
+test("agent removal expands a copy once, protects online stills and restores the whole family", async () => {
+  async function remove(selected: string[]) {
+    let reads = 0;
+    const f = engine(true, () => reads++);
+    f.branch.set("still.webp", "still");
+    f.drafts.set(MEDIA_RECORDS_PATH, { ...f.scope, version: 1, path: MEDIA_RECORDS_PATH, baseSha: null,
+      original: "", updatedAt: 1, content: serializeMediaRecords({ ...parseMediaRecords(undefined),
+        onlineVideos: [{ service: "vimeo", id: "123456", still: "still.webp", stillCopied: true }] }) });
+    await f.workspace.load();
+    const expected = new Map(f.context.paths.map(path => [path, f.context.assetVersion(path)]));
+    await assert.rejects(f.workspace.remove(["still.webp"], false, true, expected), /Online video/);
+    assert.equal(f.steps.length, 0);
+    reads = 0;
+    await f.workspace.remove(selected, false, true, expected);
+    const count = reads;
+    const entries = (await f.workspace.load()).removed!;
+    const main = entries.find(entry => entry.path === "a.png")!;
+    assert.deepEqual(main.family?.map(member => member.path), ["a-480.png", "media/originals/a.heic"]);
+    assert.equal(entries.length, selected.includes("a-crop.png") ? 2 : 1);
+    await f.workspace.restore([{ path: main.path, id: main.sha! }]);
+    for (const path of ["a.png", "a-480.png", "media/originals/a.heic", "still.webp"]) assert.ok(f.context.paths.includes(path));
+    assert.equal(f.context.paths.includes("a-crop.png"), !selected.includes("a-crop.png"));
+    return count;
+  }
+  assert.equal(await remove(["a-480.png"]), await remove(["a-480.png", "a.png", "a-crop.png"]));
+});
+
+test("a stale asset version outside the snapshot needs a browser copy to restore", async () => {
+  const f = engine();
+  f.context.assetVersion = () => "stale";
+  const records = await removedRecords(f.context, parseMediaRecords(undefined), ["gone.png"]);
+  const entry = records.removed![0];
+  assert.equal(entry.sha, undefined);
+  assert.ok(entry.browserKey);
+  assert.equal(await (await f.removedCopies.get(entry.browserKey))?.text(), "gone.png");
+  assert.deepEqual(planRestore(records, { path: entry.path, id: entry.browserKey }, f.context.paths, date).members,
+    [{ path: "gone.png", browserKey: entry.browserKey }]);
+});
+
+test("Media and Files match direct family lookups for every partial selection and restore", async () => {
+  const { mediaFamilyOf, familyMembers, mediaFamilies, removalFamilies } = await import("../src/page-builder/media-families");
+  const { agentRemovalPaths } = await import("../src/page-builder/agent-media-removal");
+  const paths = ["photo-480.webp", "clip.vtt", "photo.webp", "media/originals/photo.tif", "clip.mp4", "clip.jpg", "loose.txt"];
+  const f = engine();
+  f.branch.clear();
+  const records = parseMediaRecords(undefined);
+  for (const path of paths) {
+    f.branch.set(path, "sha-" + path);
+    records.files[path] = { decorative: true };
+  }
+  const groups = mediaFamilies(paths).map(familyMembers);
+  const indexed = removalFamilies(paths);
+  for (let mask = 1; mask < 2 ** paths.length; mask++) {
+    const selected = paths.filter((_, i) => mask & (1 << i));
+    const direct = (path: string) => {
+      const family = mediaFamilyOf(path, paths);
+      return family ? familyMembers(family) : [path];
+    };
+    assert.deepEqual(selected.flatMap(indexed.members), selected.flatMap(direct));
+    const expanded = selected.flatMap(path => groups.find(group => group.includes(path)) ?? [path]);
+    assert.deepEqual(agentRemovalPaths(selected, indexed), [...new Set(expanded)]);
+    const remaining = new Set(selected);
+    let expected = records;
+    for (const group of selected.map(direct).sort((a, b) => b.length - a.length)) {
+      if (!remaining.has(group[0])) continue;
+      const family = group.filter(path => remaining.delete(path)).map(path => ({ path, sha: f.branch.get(path) }));
+      expected = recordRemoval(expected, { main: group[0], family, date });
+    }
+    const files = selected.map(path => ({ path, sha: f.branch.get(path) }));
+    const actual = recordFileRemovals(records, files, paths, date, () => undefined);
+    assert.deepEqual(actual, expected);
+    assert.deepEqual(await removedRecords(f.context, records, selected), expected);
+    let restored = actual;
+    for (const entry of actual.removed!) {
+      restored = planRestore(restored, { path: entry.path, id: entry.sha! }, paths.filter(path => !selected.includes(path)), date).records;
+    }
+    assert.deepEqual(restored.files, records.files);
+  }
 });

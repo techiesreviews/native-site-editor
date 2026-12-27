@@ -846,3 +846,34 @@ test("a move under a file is refused, the file named, at once and without the ch
     assert.deepEqual(h.memory.steps(), []);
   }
 });
+
+test("an agent deleting a mixed folder respects a kept main or external original and groups only its media for restore", async () => {
+  const main = "images/photo.webp", copy = "images/photo-480w.webp", note = "images/note.txt";
+  const target = { path: "images", name: "images", folder: true };
+  const original = "media/originals/photo.HEIC";
+  for (const kept of [main, original, undefined]) {
+    const records = { version: 2, collections: [], files: kept ? { [kept]: { alwaysKeep: true } } : {} };
+    const h = fixture(true, { ...imageFamily, [note]: "note", [MEDIA_RECORDS_PATH]: JSON.stringify(records) });
+    if (kept) {
+      // The planner also protects the family before the controller expands a copy to its main.
+      const { filesRemovalPlan } = await import("../src/page-builder/media-file-removal");
+      const partial = await filesRemovalPlan(h.ports, h.ports.edits.peek, [{ path: copy }, { path: note }], h.ports.edits.stamp(), undefined, true);
+      assert.ok("refuse" in partial);
+      assert.match(partial.refuse, /Always keep/);
+    }
+    const result = await h.controller.deleteFileTarget(target, undefined, true);
+    if (kept) {
+      assert.match(result ?? "", /Always keep/);
+      assert.deepEqual(h.memory.steps(), []);
+      for (const path of [main, copy, original, note]) assert.ok(h.memory.workspace.exists(path));
+      continue;
+    }
+    assert.equal(result, undefined);
+    const after = parseMediaRecords(h.memory.workspace.source(MEDIA_RECORDS_PATH));
+    assert.deepEqual(after.removed?.map(entry => entry.path), [main]);
+    assert.deepEqual(after.removed![0].family?.map(member => member.path), [copy, original]);
+    for (const path of [main, copy, original, note]) assert.equal(h.memory.workspace.exists(path), false);
+    assert.ok(h.memory.undo());
+    for (const path of [main, copy, original, note]) assert.ok(h.memory.workspace.exists(path));
+  }
+});
