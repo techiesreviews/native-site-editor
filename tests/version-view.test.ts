@@ -47,7 +47,7 @@ after(() => {
 registerHooks({
   load: (url, context, next) => /\.css$|\?raw$/.test(url) ? { format: "module", source: "export default '';", shortCircuit: true } : next(url, context),
 });
-const { createVersionView } = await import("../src/version-view.ts");
+const { createLazyVersionView } = await import("../src/lazy-version-view.ts");
 const { ApiError } = await import("../src/github-reads.ts");
 const { AccountChanged } = await import("../src/account-writes.ts");
 
@@ -107,7 +107,7 @@ function fixture(race?: AwaitRace, awaits = ["api", "loadConfirmDialog", "ask", 
     errorMessage: (error) => { errors.push(error); },
     refuse: (message) => { refused.push(message); },
   } satisfies VersionViewPorts;
-  const versions = createVersionView(ports);
+  const versions = createLazyVersionView(ports);
   return {
     versions, appStore, session, said, refused, compared, viewing, reads, posts, opened, snapshots, histories, drafts, errors,
     refreshes: () => refreshes,
@@ -136,6 +136,15 @@ async function show(f: ReturnType<typeof fixture>) {
 }
 // The bar's buttons: Back to latest, then Restore this version.
 const click = (bar: HTMLElement | undefined, index: number) => (bar?.children[index] as HTMLElement).click();
+
+test("the first History click stays with its file while the version tools load", async () => {
+  const f = fixture();
+  const opening = f.versions.history.open();
+  f.appStore.openFile.value = "other.html";
+  await opening;
+  assert.equal(f.histories.length, 0);
+  assert.equal((await f.history()).path, "other.html");
+});
 
 test("an earlier version chosen in History shows in the preview and beside the code, and History marks it", async () => {
   const f = fixture(), history = await f.history();
