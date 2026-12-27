@@ -14,6 +14,7 @@ import type { ExplorerHost, PagesAndFilesPorts } from "./pages-and-files-host";
 import { setIcon } from "./icons";
 import { button, node } from "./ui/dom";
 import { pickFiles } from "./uploads";
+import "./components/files-tree.css";
 import "./components/files-found.css";
 import { markDone } from "./ui/done-mark";
 import { foundCount, sayFound } from "./ui/say-found";
