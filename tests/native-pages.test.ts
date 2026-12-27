@@ -33,6 +33,37 @@ function outline(site: NativeSiteTree): string[] {
   return lines;
 }
 
+test("pages sort numbers naturally and break label ties by route without setting up each comparison", (t) => {
+  const routes = deriveNativeRoutes(["index.html", "404.html", "a/sub/index.html", "z.html", "ten.html", "two/index.html", "two/a.html", "two/b.html", "two/c.html"]);
+  const titles = {
+    "/z.html": "A",
+    "/ten.html": "Part 10",
+    "/two/": "Part 2",
+    "/two/a.html": "Café",
+    "/two/b.html": "CAFE",
+    "/two/c.html": "CAFE",
+    "/404.html": "A",
+  };
+  const collators = t.mock.method(Intl, "Collator");
+  const comparisons = t.mock.method(String.prototype, "localeCompare");
+  const site = buildNativePagesTree({ routes, titles });
+  assert.deepEqual(outline(site), [
+    "Home /",
+    "A /a/ [no page]",
+    "  Sub /a/sub/",
+    "A /z.html",
+    "Part 2 /two/ [page two/index.html]",
+    "  Café /two/a.html",
+    "  CAFE /two/b.html",
+    "  CAFE /two/c.html",
+    "Part 10 /ten.html",
+    "A /404.html",
+  ]);
+  buildNativePagesTree({ routes, titles });
+  assert.ok(collators.mock.callCount() <= 1);
+  assert.equal(comparisons.mock.callCount(), 0);
+});
+
 test("the site's pages as one tree: a page's subpages are under it, a folder with no page is a row with none; home first, 404 last", () => {
   const files = [
     "index.html",
@@ -75,30 +106,6 @@ test("the site's pages as one tree: a page's subpages are under it, a folder wit
   const work = site.children.find((node) => node.route === "/work/")!;
   assert.equal(nativeSubpageCount(work), 4);
   assert.deepEqual(nativeTreePages(site).map((node) => node.route), ["/", "/about/", "/contact/", "/work/", "/work/archive/", "/work/archive/old/", "/work/fern-and-kettle/", "/work/notes.html", "/work/zebra/", "/videos/", "/videos/tutorials/", "/404.html"]);
-});
-
-test("pages sort numbers naturally and break label ties by route without setting up each comparison", (t) => {
-  const routes = deriveNativeRoutes(["index.html", "404.html", "ten.html", "two/index.html", "two/a.html", "two/b.html", "two/c.html"]);
-  const titles = {
-    "/ten.html": "Part 10",
-    "/two/": "Part 2",
-    "/two/a.html": "Café",
-    "/two/b.html": "CAFE",
-    "/two/c.html": "CAFE",
-    "/404.html": "A",
-  };
-  const comparisons = t.mock.method(String.prototype, "localeCompare");
-  const site = buildNativePagesTree({ routes, titles });
-  assert.deepEqual(outline(site), [
-    "Home /",
-    "Part 2 /two/ [page two/index.html]",
-    "  Café /two/a.html",
-    "  CAFE /two/b.html",
-    "  CAFE /two/c.html",
-    "Part 10 /ten.html",
-    "A /404.html",
-  ]);
-  assert.equal(comparisons.mock.callCount(), 0);
 });
 
 test("new drafts are marked, and a row with no page is new when everything under it is", () => {

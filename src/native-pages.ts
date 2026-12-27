@@ -41,11 +41,12 @@ export interface NativePagesInput {
   isNew?: (file: string) => boolean;
 }
 
-const pageLabels = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+let pageLabels: Intl.Collator | undefined;
 
-const compare = (a: NativePageNode, b: NativePageNode) =>
-  pageLabels.compare(a.label, b.label) ||
-  (a.route < b.route ? -1 : a.route > b.route ? 1 : 0);
+function compare(a: NativePageNode, b: NativePageNode): number {
+  pageLabels ??= new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+  return pageLabels.compare(a.label, b.label) || (a.route < b.route ? -1 : a.route > b.route ? 1 : 0);
+}
 
 /**
  * The site as a tree of pages by URL: each page's subpages are the pages
