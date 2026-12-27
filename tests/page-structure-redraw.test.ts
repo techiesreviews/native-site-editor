@@ -321,7 +321,14 @@ test("a redraw scrolls the selected row into view as the frame draws, not within
     redrawSidebar.update(redrawPage("v2"));
     choose("v2", [0]);
     await frame();
-    return { during, after, chosenLater: [...rows] };
+    const chosenLater = [...new Set(rows)];
+    // A paragraph added above by another redraw before the frame: the row is followed to its new place.
+    rows.length = 0;
+    choose("v3", [2]);
+    redrawSidebar.update(redrawPage("v3"));
+    redrawSidebar.update(redrawPage("v4", 1));
+    await frame();
+    return { during, after, chosenLater, moved: [...rows] };
   });
-  assert.deepEqual(scrolled, { during: [], after: ["2"], chosenLater: ["0"] });
+  assert.deepEqual(scrolled, { during: [], after: ["2"], chosenLater: ["0"], moved: ["3"] });
 }));

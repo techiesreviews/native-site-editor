@@ -82,6 +82,7 @@ test("a kept instance is read again once its template, the site or its page chan
       sources[path] = '<!doctype html><html><body><main><p>New</p><site-card data-tone="dark">Two</site-card></main></body></html>';
       out.movedAway = tools.structure(path, [0, 0]);
       out.movedTo = attributes([0, 1]);
+      out.pastEnd = tools.structure(path, [0, 1, 5]);
       out.host = tools.structure(path, [0, 1])?.host.node;
       sources[path] = sources[path].replace('data-tone="dark"', 'data-tone="light"');
       out.attributeChanged = attributes([0, 1]);
@@ -97,7 +98,7 @@ test("a kept instance is read again once its template, the site or its page chan
     assert.deepEqual(result, {
       listsUnread: { links: 0, images: 0 }, lists: [["/"], ["/images/a.jpg"]], listsRead: { links: 1, images: 1 }, listsAgain: [1, 1], listsReadOnce: { links: 1, images: 1 },
       first: [""], again: [""], templateChanged: ["", "x"], notComponent: undefined,
-      movedAway: undefined, movedTo: ["data-tone=dark"], host: [0, 1], attributeChanged: ["data-tone=light"],
+      movedAway: undefined, pastEnd: undefined, movedTo: ["data-tone=dark"], host: [0, 1], attributeChanged: ["data-tone=light"],
       siteReads: 0, filled: [true, false], filledMoved: [true, false], emptied: [false, false],
     });
   } finally {
