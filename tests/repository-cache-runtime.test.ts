@@ -197,7 +197,26 @@ test("MCP tools/list and editor authentication read zero listing keys with a lar
   } finally { await h.worker.dispose(); }
 });
 
-test("durable fallback stores exactly 262144 UTF-8 bytes and clears an older copy at 262145", async () => {
+test("durable fallback drops only revalidation pages when the complete listing fits without them", async () => {
+  const h = await countedSession();
+  try {
+    const repositories = Array.from({ length: 800 }, (_, id) => ({ ...repo, id, name: `site-${id}`, full_name: `lex/site-${id}` }));
+    const value: RepositoryCache = {
+      fetchedAt: Date.now(), repositories, installations: [{ id: 1, login: "lex", type: "User" }],
+      pages: { listing: { data: { repositories } } },
+    };
+    assert.ok(Buffer.byteLength(JSON.stringify(value)) > 262144);
+    assert.equal((await h.putCache(value)).status, 204);
+    const saved = (await h.fallback()).value;
+    assert.ok(saved);
+    assert.deepEqual(saved, { ...value, pages: {} });
+    h.github.requests.length = 0;
+    assert.deepEqual(await (await h.list()).json(), value.repositories);
+    assert.equal(h.github.requests.length, 0);
+  } finally { await h.worker.dispose(); }
+});
+
+test("durable fallback stores exactly 262144 UTF-8 bytes and clears an older copy when the listing alone exceeds that", async () => {
   const h = await countedSession();
   try {
     const alarm = await h.storage(h.id).getAlarm();
@@ -213,7 +232,9 @@ test("durable fallback stores exactly 262144 UTF-8 bytes and clears an older cop
     assert.deepEqual(await (await h.list()).json(), [repo]);
     assert.equal(h.counters.readKeys.filter(isCacheKey).length, 0, "memory hit reads no durable listing");
     assert.equal(h.counters.byCategory.data.calls, 0);
-    assert.equal((await h.putCache(cacheWithBytes(262145))).status, 204);
+    const tooLarge = { ...exact, pages: {}, repositories: [{ ...repo, name: "é" }] };
+    tooLarge.repositories[0].name += "x".repeat(262145 - Buffer.byteLength(JSON.stringify(tooLarge)));
+    assert.equal((await h.putCache(tooLarge)).status, 204);
     assert.equal((await h.fallback()).value, null);
     assert.equal((await h.storage(h.id).list({ prefix: "repositoryCache:" })).size, 0);
     assert.equal(await h.storage(h.id).getAlarm(), alarm, "cache retention never extends sign-in");
@@ -223,7 +244,7 @@ test("durable fallback stores exactly 262144 UTF-8 bytes and clears an older cop
 test("oversized GitHub listings remain in memory; a fresh isolate fetches normally", async () => {
   const { outputFiles } = await build({ entryPoints: ["worker/index.ts"], bundle: true, write: false, format: "esm", platform: "browser", external: ["cloudflare:workers"], target: "es2022" });
   let calls = 0;
-  const largeRepo = { ...repo, name: "x".repeat(140000) };
+  const largeRepo = { ...repo, name: "x".repeat(270000) };
   const createWorker = () => new Miniflare(convertV4MiniflareOptions({
     modules: true, script: outputFiles[0].text, compatibilityDate: "2026-09-17",
     durableObjects: { SESSIONS: { className: "SessionStore", useSQLite: true } },

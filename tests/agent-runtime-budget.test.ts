@@ -339,8 +339,8 @@ test("repository cache: 262144 stored bytes; 262145 stores 0 content bytes; auth
   try {
     const { cookie } = await signIn(h.worker), sessionId = cookie.split("=")[1], stub = h.namespace.get(sessionId);
     const put = (size: number) => {
-      const value: RepositoryCache = { fetchedAt: Date.now(), repositories: [repo], installations: [], pages: { padding: { data: "é" } } };
-      value.pages.padding.data += "x".repeat(size - bytes(value));
+      const value: RepositoryCache = { fetchedAt: Date.now(), repositories: [{ ...repo, name: "é" }], installations: [], pages: {} };
+      value.repositories[0].name += "x".repeat(size - bytes(value));
       return stub.fetch(new Request("https://session.internal/repository-cache", { method: "PUT", body: JSON.stringify({ token: "github-private-token", generation: 1, value }) }));
     };
     assert.equal((await put(262144)).status, 204);
