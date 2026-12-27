@@ -250,3 +250,33 @@ test("a missing path with no local draft can be reviewed without opening it", as
   await expect(bar).toBeHidden();
   expect(await storedDraft(page, "docs/gone.md")).toBeUndefined();
 });
+
+for (const keep of [true, false]) {
+  const name = keep ? "Keep my draft over this version" : "Dismiss other tab's draft";
+  test(`${name} waits for this file and lets you retry`, async ({ page, baseURL }) => {
+    const bar = await leaveMissing(page, baseURL, keep);
+    await bar.getByRole("button", { name: "Review other draft" }).click();
+    const words = page.locator("#content .monaco-diff-editor .original .view-lines").first();
+    await expect(words).toContainText("last words");
+    await page.evaluate(async scope => {
+      const store = (await import("/src/drafts.ts")).draftStore();
+      const flush = store.flush.bind(store), gate = Promise.withResolvers<void>();
+      Object.assign(window, { releaseWrite: gate.resolve, restoreWrite: () => { store.flush = flush; } });
+      store.flush = () => gate.promise;
+      const path = "docs/gone.md", draft = store.get(scope, path);
+      if (draft) store.save({ ...draft, content: "chosen words" });
+      else store.remove(scope, path);
+    }, scope);
+    const button = bar.getByRole("button", { name });
+    await button.click();
+    await expect(button).toBeDisabled();
+    await page.evaluate(() => (window as Window & { releaseWrite(): void }).releaseWrite());
+    await expect(button).toBeEnabled();
+    await expect(words).toContainText("last words");
+    await page.evaluate(() => (window as Window & { restoreWrite(): void }).restoreWrite());
+    await button.click();
+    await expect(button).toBeHidden();
+    await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("#content"))).toBe(true);
+    expect((await storedDraft(page, "docs/gone.md"))?.content).toBe(keep ? "chosen words" : undefined);
+  });
+}

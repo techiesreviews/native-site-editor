@@ -49,17 +49,18 @@ export async function recoverLeaving(store: DraftStore, db: DraftDatabase, left:
       path: value.path, content: value.content,
       async settle() {
         await store.flush();
-        if (store.waiting(key)) return;
+        if (store.waiting(key)) return false;
         try { await db.write([[name, null]]); }
         catch {
           store.notice = "Browser storage could not be updated. An old copy of a draft is still stored in this browser.";
           store.onNotice?.();
-          return;
+          return false;
         }
         const index = list.indexOf(other);
         if (index >= 0) list.splice(index, 1);
         if (!list.length) store.alternatives.delete(key);
         store.onNotice?.();
+        return true;
       },
     };
     list.push(other);
@@ -70,7 +71,7 @@ export async function recoverLeaving(store: DraftStore, db: DraftDatabase, left:
 /** Borrow the conflict bar until the reviewed copy is settled. A missing file
  * can be read here without putting its words into the open file's editor. */
 export function reviewCopies(store: DraftStore, scope: DraftScope, file: SourceFile, bar: HTMLElement,
-  primary: boolean, textButton: typeof import("./ui/text-button/text-button").textButton, review: () => void, finish: () => void) {
+  primary: boolean, textButton: typeof import("./ui/text-button/text-button").textButton, review: () => void, finish: (focus: boolean) => void) {
   const usual = [...bar.childNodes];
   let offered: Alternative | undefined;
   const message = document.createElement("span");
@@ -81,20 +82,28 @@ export function reviewCopies(store: DraftStore, scope: DraftScope, file: SourceF
       detached: offered.path === file.path ? undefined : store.get(scope, offered.path)?.content ?? "",
     };
     review();
-    accept.hidden = false;
   });
   const accept = textButton("", async () => {
     const reading = state.reading;
-    if (!reading) return;
+    if (!reading || accept.disabled) return;
+    open.disabled = accept.disabled = true;
+    let settled = false;
+    try { settled = await reading.copy.settle(); }
+    finally { open.disabled = accept.disabled = false; }
+    const focus = document.activeElement === document.body || document.activeElement === accept;
+    if (!settled) {
+      if (focus) accept.focus();
+      return;
+    }
     accept.hidden = true;
-    await reading.copy.settle();
     state.reading = undefined;
-    finish();
+    finish(focus);
   });
   accept.hidden = true;
   const state = {
     reading: undefined as { copy: Alternative; content: string; detached?: string } | undefined,
     notice: undefined as string | undefined,
+    rendered(reviewing: boolean) { accept.hidden = !reviewing || !state.reading; },
     show(conflict: boolean, deleted: boolean) {
       state.notice = undefined;
       let fallback: Alternative | undefined;

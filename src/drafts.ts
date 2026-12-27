@@ -48,7 +48,7 @@ export interface LeavingDraft extends SaveStamp {
   value: SavedDraft | null;
   parents: (SavedDraft | null)[];
 }
-export interface Alternative { path: string; content: string; settle(): Promise<void> }
+export interface Alternative { path: string; content: string; settle(): Promise<boolean> }
 export const draftKey = (scope: DraftScope, path: string) =>
   prefix +
   JSON.stringify([
