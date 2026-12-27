@@ -182,8 +182,12 @@ test("drafts that are GitHub's version now are dropped by blob SHA: a stale edit
     "stale.html": merged, "mine.html": merged, "new.css": await textBlobSha("a{}"), "other.css": await textBlobSha("c{}"),
     "kept.txt": sha("a"), "logo.png": sha("f"),
   };
-  const dropped = await pruneUnchanged(store, scope, store.list(scope), (path) => (branch[path] ? { sha: branch[path] } : undefined));
+  const texts: string[][] = [];
+  const dropped = await pruneUnchanged(store, scope, store.list(scope), (path) => (branch[path] ? { sha: branch[path] } : undefined), undefined,
+    (path, text, sha) => { texts.push([path, text, sha]); });
   assert.deepEqual(dropped.sort(), ["gone.txt", "logo.png", "new.css", "stale.html"]);
+  // Each text that goes is handed over as GitHub's; a deletion and an upload have none.
+  assert.deepEqual(texts.sort(), [["new.css", "a{}", branch["new.css"]], ["stale.html", "<p>merged</p>", merged]]);
   assert.deepEqual(kinds(store), ["D kept.txt", "M mine.html", "A other.css"]);
 });
 

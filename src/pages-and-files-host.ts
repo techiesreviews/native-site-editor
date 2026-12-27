@@ -746,6 +746,11 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
     reload: () => view.loadSnapshot(),
     foldIn: (commit, live) => import("./outside-merge").then(module => module.foldIn(ports, { adopt, showSaved, seeHead: savePublish.seeHead, drafts: draftStore }, commit, live)),
     forget: (scope, path) => ports.editorModule?.forgetDraftModel(scope, path),
+    // The text index skips new drafts, so the text of one that goes is kept here: nothing would read it again.
+    settled: (path, text, sha) => {
+      const base = ports.runtime.base.sources;
+      if (ports.runtime.engaged && !base.has(path) && ports.repo.entryAt(path)?.sha === sha) base.set(path, text);
+    },
     redraw: () => {
       ports.editorModule?.refreshDrafts();
       filesTreeController.render();

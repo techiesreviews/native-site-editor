@@ -50,6 +50,7 @@ function fixture() {
     reload: async () => { loads++; },
     findEntry: (path) => { const answer = deferred<Entry>(); entries.set(path, answer); return answer.promise; },
     forget: (_s, path) => { log.push(`forget ${path}`); },
+    settled: (path, text) => { log.push(`settled ${path} ${text} ${drafts.has(path) ? "before" : "after"} it goes`); },
     forgetAuthors: (_s, path) => { authorsForgotten.push(path); },
     redraw: () => { log.push("redraw"); },
     changed: () => { log.push("changed"); },
@@ -453,7 +454,18 @@ test("pruned drafts are forgotten and redrawn when a save's refresh adopts a sna
   f.entries.get("same.html")!.resolve({ path: "same.html", sha: "c1b0730e0133447badcfd47fd144e254807b06e1", mode: "100644", type: "blob" });
   await check;
   assert.equal(f.drafts.has("same.html"), false);
-  assert.deepEqual(f.log, ["forget same.html", "redraw"]);
+  assert.deepEqual(f.log, ["settled same.html x before it goes", "forget same.html", "redraw"]);
+});
+
+test("a draft found to be GitHub's version hands over no text once its branch is no longer shown", async () => {
+  const f = fixture();
+  f.drafts.set("same.html", draft("same.html", { content: "x" }));
+  const check = f.controller.checkDeleted(f.ports.stamp());
+  f.hooks.get = () => { f.state.generation++; };
+  f.entries.get("same.html")!.resolve({ path: "same.html", sha: "c1b0730e0133447badcfd47fd144e254807b06e1", mode: "100644", type: "blob" });
+  await check;
+  assert.equal(f.drafts.has("same.html"), false);
+  assert.deepEqual(f.log, []);
 });
 
 test("a save refresh adopting during deleted-check lookups drops all stale answers, including the first await", async () => {
