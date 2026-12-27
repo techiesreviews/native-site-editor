@@ -24,8 +24,9 @@ class FakeElement {
 test("a slow copy shows its check for the full time beside newer words", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement: () => new FakeElement() } });
-  const write = Promise.withResolvers<void>();
-  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => write.promise } });
+  let finishWrite!: () => void;
+  const write = new Promise<void>(resolve => { finishWrite = resolve; });
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => write } });
   t.after(() => { Reflect.deleteProperty(globalThis, "document"); Reflect.deleteProperty(navigator, "clipboard"); });
   const recovery = guestRecovery(() => {});
   const keep = (after: string) => {
@@ -39,7 +40,7 @@ test("a slow copy shows its check for the full time beside newer words", async t
   button.click();
   keep("second");
   copy.show();
-  write.resolve();
+  finishWrite();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(button.title, "Text copied");
   assert.equal(words.textContent, "second");
