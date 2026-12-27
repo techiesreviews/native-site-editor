@@ -944,7 +944,7 @@ Type: implicit. Tests: tests/guest-recovery.test.ts, tests/live-session.test.ts 
 | drawing or recovering | frame confirms this draw | in | the page covers every retry. Keep words without a receipt for copying | `src/guest-recovery.ts:65` |
 | recovering | no further page covers the retry within ten seconds | in | the guest already saw a fresh page. Keep unanswered words for copying | `src/guest-recovery.ts:81` |
 | in | the sharing tab says late that kept words were written | in | take those words out of the box | `src/guest-recovery.ts:44` |
-| in or ended | Copy | same | clear only the words the clipboard accepted | `src/guest-recovery.ts:30` |
+| in or ended | Copy | same | show the check for 2.5 seconds and clear only the words the clipboard accepted | `src/guest-recovery.ts:30` |
 | any | session ends or grace runs out | ended | finish typing and keep unconfirmed text in the end note | `src/live-guest.ts:168` |
 
 ## Typing on the page
