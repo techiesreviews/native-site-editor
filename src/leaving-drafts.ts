@@ -1,3 +1,4 @@
+// Recover the copies a closing tab left and show different words in the source editor’s conflict bar.
 import type { SourceFile } from "./components/source-editor";
 import { reviseDrafts } from "./drafts-recovery";
 import { RECOVERY_INCOMPLETE, draftKey, leavingPrefix, type Alternative, type DraftDatabase, type DraftStore, type DraftScope, type LeavingDraft, type SavedDraft } from "./drafts";
