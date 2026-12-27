@@ -2669,3 +2669,21 @@ for (const answer of ["prompt", "late", "never"]) for (const gap of [
     assert.deepEqual([anna.text, back.text], [wanted, wanted]);
   });
 }
+
+test("discarding all drafts cannot bring an agent edit back when the file reopens", async t => {
+  const db = memoryDrafts(), key = draftKey(scope, path);
+  const persistence = new DraftStore({ length: 0, key: () => null, getItem: () => null, setItem() {}, removeItem() {} }, db);
+  await persistence.load(scope.account, () => import("../src/drafts-recovery"));
+  const room = fakeRoom(), copies = keeper(), lex = tab(room, base, { persistence, keeper: copies });
+  t.after(() => lex.stop());
+  await quiet();
+  writeAs({ grant: "g", name: "Codex" }, () => lex.type(4, "Discard me "));
+  await until(() => copies.copies.get(key)?.draft === lex.text, "the agent's words kept");
+  await persistence.flush();
+  assert.ok(lex.store.drop(scope, path, true));
+  lex.store.open(scope, path, { text: base, baseSha: sha });
+  await quiet(); await quiet();
+  await persistence.flush();
+  assert.equal(lex.text, base);
+  assert.equal(persistence.get(scope, path), undefined);
+});

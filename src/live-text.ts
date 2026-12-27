@@ -594,7 +594,17 @@ export function startLiveText(ports: LiveTextPorts): LiveText {
   // the file's carets from here.
   const stopSession = sessionCarets.watchGuests(() => { if (sessionCarets.on()) current?.draw?.(); });
   sessionCarets.offerFile(() => current?.carets?.());
-  const stopStore = ports.store.subscribe(event => { if (event.type === "file") check(); });
+  const stopStore = ports.store.subscribe(event => {
+    if (event.type !== "file") return;
+    if (event.change === "dropped") {
+      // Discard all closes the file first. Stop its copy before clearing it, since stopping writes it once more.
+      if (current?.key === event.key) { current.stop(); current = undefined; }
+      aways.get(event.key)?.stop();
+      aways.delete(event.key);
+      (ports.keeper ?? (pageKeeper ??= browserKeeper())).write(event.key, undefined);
+    }
+    check();
+  });
   // `clear` (sign-out, another workspace) says nothing per file: any settled change looks again, which is cheap.
   const stopState = ports.store.subscribeState(check);
   return port(() => {
