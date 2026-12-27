@@ -40,11 +40,16 @@ export function guestRecovery(send: (message: GuestMessage) => void) {
       pending.set(letter.seq, letter);
       if (!paused) send(letter);
     },
+    /** True when words offered for copying turned out to be written after all: a slow sharing tab answers late. */
     receipt(seq: number, done: boolean) {
       const letter = pending.get(seq);
-      if (!letter) return;
+      if (!letter) {
+        const late = done ? [...kept].find(([, held]) => held.seq === seq) : undefined;
+        return late ? kept.delete(late[0]) : false;
+      }
       if (done || !paused) pending.delete(seq);
       else keep(letter);
+      return false;
     },
     drop() {
       if (!paused) outage++;

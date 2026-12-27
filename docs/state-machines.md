@@ -901,7 +901,7 @@ Type: implicit. Tests: tests/guest-recovery.test.ts, tests/live-session.test.ts 
 **Kept in**
 
 - src/live-guest.ts:156 - room and view
-- src/guest-recovery.ts:85 - left and ending
+- src/guest-recovery.ts:90 - left and ending
 - src/live-guest.ts:262 - ready, last
 - src/guest-recovery.ts:11 - pending letters, words kept for copying, pause and render numbers
 
@@ -931,9 +931,10 @@ Type: implicit. Tests: tests/guest-recovery.test.ts, tests/live-session.test.ts 
 | joining, in, drawing or recovering | socket drops or send fails | reconnecting | pause and forget old draws | `src/live-guest.ts:159`, `src/live-guest.ts:175` |
 | reconnecting | sharing tab lost | reconnecting | try again during its grace period | `src/live-guest.ts:183` |
 | reconnecting | whole page arrives | drawing | includes components and styles | `src/live-guest.ts:327` |
-| drawing | frame confirms this draw | recovering | pending letters and a host that checks retries | `src/guest-recovery.ts:60` |
-| drawing or recovering | frame confirms this draw | in | the page covers every retry. Keep words without a receipt for copying | `src/guest-recovery.ts:60` |
-| recovering | no further page covers the retry within ten seconds | in | the guest already saw a fresh page. Keep unanswered words for copying | `src/guest-recovery.ts:76` |
+| drawing | frame confirms this draw | recovering | pending letters and a host that checks retries | `src/guest-recovery.ts:65` |
+| drawing or recovering | frame confirms this draw | in | the page covers every retry. Keep words without a receipt for copying | `src/guest-recovery.ts:65` |
+| recovering | no further page covers the retry within ten seconds | in | the guest already saw a fresh page. Keep unanswered words for copying | `src/guest-recovery.ts:81` |
+| in | the sharing tab says late that kept words were written | in | take those words out of the box | `src/guest-recovery.ts:44` |
 | in or ended | Copy | same | clear only the words the clipboard accepted | `src/guest-recovery.ts:30` |
 | any | session ends or grace runs out | ended | finish typing and keep unconfirmed text in the end note | `src/live-guest.ts:168` |
 
