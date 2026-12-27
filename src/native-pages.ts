@@ -41,8 +41,10 @@ export interface NativePagesInput {
   isNew?: (file: string) => boolean;
 }
 
+const pageLabels = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+
 const compare = (a: NativePageNode, b: NativePageNode) =>
-  a.label.localeCompare(b.label, undefined, { sensitivity: "base", numeric: true }) ||
+  pageLabels.compare(a.label, b.label) ||
   (a.route < b.route ? -1 : a.route > b.route ? 1 : 0);
 
 /**
