@@ -2575,7 +2575,7 @@ test("only the current file reports a refused room and keeps its draft", async (
   }
 });
 
-for (const answer of ["prompt", "late", "never"]) for (const gap of ["draft", "copy", "missing draft", "missing copy", "neither", "delete", "stale draft after deletion", "agent", "remote", "old draft format", "legacy live", "delete original", "fold", "save", "normal flush", "delete unsent"]) {
+for (const answer of ["prompt", "late", "never"]) for (const gap of ["draft", "copy", "missing draft", "missing copy", "neither", "delete", "stale draft after deletion", "agent", "remote", "old draft format", "legacy live", "delete original", "fold", "save", "normal flush", "delete unsent", "second reload"]) {
   test(`reload (${gap}, room replies ${answer}) keeps the exact shared text`, async t => {
     const db = memoryDrafts(), key = draftKey(scope, path), copies = keeper(), room = fakeRoom(), time = fakeTimers();
     const load = async () => {
@@ -2586,7 +2586,8 @@ for (const answer of ["prompt", "late", "never"]) for (const gap of ["draft", "c
     const history: LiveVersion[] = [{ sha, text: base }];
     const github: LiveTextPorts["github"] = () => ({ ...history.at(-1)!, newest: async () => history.at(-1),
       before: async function* (of) { if (of !== sha) yield { sha, text: base }; } });
-    const persistence = await load(), anna = tab(room, base, { github }), lex = tab(room, base, { github, persistence, keeper: copies, clock: time.clock });
+    const anna = tab(room, base, { github });
+    let persistence = await load(), lex = tab(room, base, { github, persistence, keeper: copies, clock: time.clock });
     t.after(() => { anna.stop(); lex.stop(); });
     await until(() => liveState(anna.store, key).copy !== undefined && liveState(anna.store, key).copy === liveState(lex.store, key).copy, "sharing");
     const deleting = gap === "delete" || gap === "stale draft after deletion" || gap === "delete unsent";
@@ -2596,6 +2597,14 @@ for (const answer of ["prompt", "late", "never"]) for (const gap of ["draft", "c
     await persistence.flush();
     const earlier = structuredClone(db.map), before = copies.copies.get(key);
     assert.equal(before?.draft, lex.text);
+    if (gap === "second reload") {
+      lex.stop();
+      persistence = await load();
+      lex = tab(room, base, { github, persistence, keeper: copies, clock: time.clock });
+      await until(() => lex.keptRead && lex.text === anna.text, "first reload");
+      await quiet();
+      lex.socket.me.mute = true;
+    }
     if (gap === "delete unsent" || gap === "legacy live") lex.socket.me.mute = true;
     if (gap === "delete original") lex.type(10, "", 6);
     else if (gap === "remote") anna.type(4, "Warm ");
@@ -2618,7 +2627,7 @@ for (const answer of ["prompt", "late", "never"]) for (const gap of ["draft", "c
     const wanted = lex.text, file = lex.store.get(scope, path)!;
     await persistence.flush(gap !== "normal flush");
     lex.stop();
-    if (gap === "draft" || gap === "stale draft after deletion" || gap === "old draft format" || gap === "legacy live") {
+    if (gap === "second reload" || gap === "draft" || gap === "stale draft after deletion" || gap === "old draft format" || gap === "legacy live") {
       db.map.clear();
       for (const [k, v] of earlier) db.map.set(k, v);
       if (gap === "legacy live") {

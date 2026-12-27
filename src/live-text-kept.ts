@@ -16,7 +16,7 @@ import { LIVE_TEXT_CATCH_UP_MS, META, type CopyContext, type ShareContext } from
  * Only the shapes are checked on reading; a state Yjs cannot apply is dropped then (`load`). */
 export interface KeptCopy {
   tag: Uint8Array; update: Uint8Array; draft?: string;
-  /** Ordered only within one writer. Another page starts a new sequence. */
+  /** Ordered within one tab across its reloads. Another tab starts a new sequence. */
   writer?: string;
   sequence?: number;
   /** The version of GitHub's text the draft was over when kept (none in copies kept before copies held their versions,
@@ -52,6 +52,8 @@ const isKept = (value: unknown): value is KeptCopy => {
     && (copy.draft === undefined || typeof copy.draft === "string") && (copy.base === undefined || typeof copy.base === "string")
     && [copy.mine, copy.took].every(ids => ids === undefined || (Array.isArray(ids) && ids.every(id => Number.isSafeInteger(id))))
     && (copy.saves === undefined || (Array.isArray(copy.saves) && copy.saves.every(item => typeof item === "string")))
+    && (copy.writer === undefined || typeof copy.writer === "string")
+    && (copy.sequence === undefined || (Number.isSafeInteger(copy.sequence) && copy.sequence >= 0))
     && (copy.at === undefined || Number.isFinite(copy.at)) && (copy.by === undefined || typeof copy.by === "string");
 };
 /** This tab's id: the same after a reload (sessionStorage is the tab's own), so the copy its page kept as it went is its own.
@@ -219,8 +221,9 @@ export function makeNotes(c: CopyContext) {
   const { s, Y, doc, text, meta, ownClients, resume, carried } = c;
   const { store, scope, path, clock, keeper, start, savesWith } = s;
   let keeping: unknown;
-  const writer = crypto.randomUUID();
-  let sequence = 0;
+  const previous = resume ?? carried;
+  const writer = keeper.tab ?? previous?.writer ?? crypto.randomUUID();
+  let sequence = previous?.writer === writer ? previous.sequence ?? 0 : 0;
   const snapshot = (): KeptCopy | undefined => {
     if (s.discarded) return;
     const active = c.synced && !c.leaving;
@@ -240,8 +243,10 @@ export function makeNotes(c: CopyContext) {
     if (copy) keeper.write(start.key, copy);
   };
   const pair = () => {
-    const copy = snapshot();
-    return copy && { ...copy, at: Date.now(), by: keeper.tab };
+    try {
+      const copy = snapshot();
+      return copy && { ...copy, at: Date.now(), by: keeper.tab };
+    } catch { return undefined; } // A failed snapshot must never prevent the draft write.
   };
   store.draftStorage?.liveCopies.set(start.key, pair);
 

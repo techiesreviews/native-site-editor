@@ -278,20 +278,33 @@ for (const lost of ["copies", "drafts"]) test(`a reload that lost the last write
     await openEditor(lex.page, baseURL);
     await insert(anna.page, '<h1 data-key="hero-title">', "Fresh bread: ");
     await expect.poll(() => source(lex.page)).toContain("Fresh bread: A native");
-    // Both stores have the earlier text. Only one gets the last edit before this page goes away.
+    // Wait for the surviving write. Losing both would test a different case.
+    const kept = () => lex.page.evaluate(() => new Promise<string[]>((resolve, reject) => {
+      const open = indexedDB.open("native-site-editor-live");
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const rows = open.result.transaction("copies").objectStore("copies").getAll();
+        open.result.close();
+        rows.onsuccess = () => resolve(rows.result.map(row => String(row.draft)));
+        rows.onerror = () => reject(rows.error);
+      };
+    }));
+    await expect.poll(kept).toContainEqual(expect.stringContaining("Fresh bread: A native"));
     await lex.page.evaluate(async lost => {
       await (await import("/src/drafts.ts")).draftStore().flush();
-      const put = IDBObjectStore.prototype.put;
+      const put = Object.getOwnPropertyDescriptor(IDBObjectStore.prototype, "put")!.value as IDBObjectStore["put"];
       IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
         return this.name === lost ? undefined as never : put.apply(this, args);
       };
     }, lost);
     await insert(lex.page, "Fresh bread: ", "warm ");
     await expect.poll(() => source(anna.page)).toContain("Fresh bread: warm A native");
+    if (lost === "drafts") await expect.poll(kept).toContainEqual(expect.stringContaining("Fresh bread: warm A native"));
+    else await lex.page.evaluate(async () => (await import("/src/drafts.ts")).draftStore().flush());
     hold = true;
     await lex.page.reload();
     await expect.poll(() => asked && held.length > 0, { timeout: 20_000 }).toBe(true);
-    // Let the five-second catch-up expire, then deliver the room's replies in order.
+    // fixed-wait: deliver the replies after the five-second catch-up has expired.
     await lex.page.waitForTimeout(6_500);
     hold = false;
     for (const deliver of held) deliver();
