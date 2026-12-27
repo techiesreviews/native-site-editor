@@ -258,3 +258,49 @@ test("Anna's tab takes Sam's commit while Lex's tab hears nothing from the room;
     for (const tab of tabs) await tab.context.close();
   }
 });
+
+for (const lost of ["copies", "drafts"]) test(`a reload that lost the last write to ${lost} keeps the word once in both tabs and the save`, async ({ browser, baseURL }) => {
+  const anna = await browserTab(browser), tabs = [anna];
+  try {
+    await openEditor(anna.page, baseURL);
+    const lex = await browserTab(browser, anna.context);
+    tabs.push(lex);
+    let hold = false, asked = false;
+    const held: (() => void)[] = [];
+    await lex.context.routeWebSocket(/\/api\/live\/room/, ws => {
+      const server = ws.connectToServer();
+      ws.onMessage(message => { if (hold && typeof message !== "string") asked = true; server.send(message); });
+      server.onMessage(message => {
+        if (hold && typeof message !== "string") held.push(() => ws.send(message));
+        else ws.send(message);
+      });
+    });
+    await openEditor(lex.page, baseURL);
+    await insert(anna.page, '<h1 data-key="hero-title">', "Fresh bread: ");
+    await expect.poll(() => source(lex.page)).toContain("Fresh bread: A native");
+    // Both stores have the earlier text. Only one gets the last edit before this page goes away.
+    await lex.page.evaluate(async lost => {
+      await (await import("/src/drafts.ts")).draftStore().flush();
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
+        return this.name === lost ? undefined as never : put.apply(this, args);
+      };
+    }, lost);
+    await insert(lex.page, "Fresh bread: ", "warm ");
+    await expect.poll(() => source(anna.page)).toContain("Fresh bread: warm A native");
+    hold = true;
+    await lex.page.reload();
+    await expect.poll(() => asked && held.length > 0, { timeout: 20_000 }).toBe(true);
+    // Let the five-second catch-up expire, then deliver the room's replies in order.
+    await lex.page.waitForTimeout(6_500);
+    hold = false;
+    for (const deliver of held) deliver();
+    await publishButton(lex.page).click();
+    await expect(lex.page.locator(".publish-menu__message")).toContainText("Saved to GitHub", { timeout: 30_000 });
+    const saved = await (await anna.page.request.get(`${baseURL}/__demo/file?path=${file}`)).text();
+    for (const text of [await source(anna.page), await source(lex.page), saved]) {
+      expect(text).toContain("Fresh bread: warm A native");
+      expect(count(text, "warm ")).toBe(1);
+    }
+  } finally { for (const tab of tabs) await tab.context.close(); }
+});

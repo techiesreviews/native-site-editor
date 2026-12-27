@@ -849,6 +849,30 @@ Type: implicit. Tests: tests/live-text.test.ts, tests/live-text-converge.test.ts
 | apart | the page shows again | joining | a new share takes over | `src/live-text.ts:433` |
 | any | discard or close | stopped | - | `src/live-text.ts:435` |
 
+## Recovering a shared file after a reload
+
+Each draft write keeps a snapshot of the shared file in its change record. A closing tab includes the same information in its recovery copy. The separate live database still serves earlier releases. Each writer numbers its snapshots in order.
+
+**States**
+
+| State | Meaning |
+| --- | --- |
+| paired | the draft matches the text in its snapshot |
+| live copy ahead | the same writer kept a later snapshot in the live database |
+| uncertain | the records lack a common writer or the text no longer matches |
+
+**Moves**
+
+| From | Event | To | Guard | Code |
+| --- | --- | --- | --- | --- |
+| loading | the live copy is missing or behind | paired | the snapshot belongs to this draft and the tab can read it | `src/live-text-kept.ts` |
+| loading | the live copy has a higher number | live copy ahead | both snapshots name the same writer | `src/live-text-kept.ts` |
+| loading | an older editor wrote one side | uncertain | no matching revision | `src/live-text-kept.ts` |
+| paired or live copy ahead | the room answers or the wait ends | joining | reuse the original character ids | `src/live-text-copy.ts` |
+| uncertain | the two texts differ over the same base | joining | keep added words and do not infer a deletion from missing words | `src/live-text-drafts.ts` |
+
+A real deletion can look like a lost write when an older editor leaves no revision. In that case the words can return. If a closing tab left a conflicting draft, the existing comparison stays available.
+
 ## Edit together: the sharing side
 
 Shares the page with guests by a link and writes what they type.
