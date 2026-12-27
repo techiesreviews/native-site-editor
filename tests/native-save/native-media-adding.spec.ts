@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { addFiles } from "../support/add-files";
+import { addFiles, libraryRead } from "../support/add-files";
 import { animatedGif } from "./animated-gif";
 import { openPickerOn } from "./open-picker";
 import { onePagePdf } from "./pdf-fixture";
@@ -90,6 +90,8 @@ async function adding(page: Page) {
   const heading = media.getByRole("heading", { name: "Adding settings", exact: true }), more = media.getByRole("button", { name: "More", exact: true });
   await expect(heading.or(more)).toBeVisible();
   if (await heading.isVisible()) return media;
+  // More opens nothing until the library is read.
+  await libraryRead(media);
   await more.click();
   await page.getByRole("menu", { name: "More", exact: true }).getByRole("menuitem", { name: "Adding settings", exact: true }).click();
   await expect(heading).toBeFocused();
