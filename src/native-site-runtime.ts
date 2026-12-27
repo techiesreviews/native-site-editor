@@ -137,6 +137,16 @@ export function createNativeSiteRuntime(ports: NativeSiteRuntimePorts) {
     return out;
   }
 
+  /** `nativeSources()[path]`, reading that one file only: Page Structure asks per row after every letter typed. */
+  function nativeSiteSource(path: string): string | undefined {
+    const site = nativeSite;
+    if (!site) return undefined;
+    const holds = (files: Record<string, string>) => Object.values(files).includes(path);
+    const drawn = holds(site.routes) || holds(site.components) || [...state.componentStyles.values()].includes(path);
+    if (!drawn && !state.styleFiles.has(path) && !state.missingStyleFiles.has(path)) return undefined;
+    return textNow(path) ?? (drawn ? "" : undefined);
+  }
+
   // The text of `path` now, the one answer for the preview, media text and agent reads.
   // `usage` adds what only usage reads take (scripts, data, notes…): an opaque draft's text read
   // for usage, and GitHub's indexed text of a file the preview never read. The preview's readers
@@ -314,6 +324,7 @@ export function createNativeSiteRuntime(ports: NativeSiteRuntimePorts) {
     files: nativeFiles,
     newDraftPaths: scopeNewDraftPaths,
     sources: nativeSources,
+    siteSource: nativeSiteSource,
     prefix: nativePrefix,
     shownPaths: nativeShownPaths,
     readPredicted: readNativePredicted,
