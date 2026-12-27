@@ -302,3 +302,26 @@ test("a template part's keyboard menu gives focus back to its part through an em
   assert.equal(await menu.isVisible(), false);
   assert.match(await focusedText() ?? "", /Read more b/);
 }));
+
+// Scrolling lays the new rows out; in the redraw's own task that held up the next letter typed.
+test("a redraw scrolls the selected row into view as the frame draws, not within the redraw", () => inBrowser(async page => {
+  const scrolled = await page.evaluate(async () => {
+    const rows: (string | undefined)[] = [];
+    Element.prototype.scrollIntoView = function (this: HTMLElement) { rows.push(this.dataset.node); };
+    const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const choose = (painted: string, node: number[]) => redrawSidebar.select({ path: "index.html", node, tag: "p", paintedSource: painted } as Parameters<typeof redrawSidebar.select>[0]);
+    choose("v1", [2]);
+    redrawSidebar.update(redrawPage("v1"));
+    const during = [...rows];
+    await frame();
+    const after = [...rows];
+    // Another row chosen before the frame: only that one is scrolled to.
+    rows.length = 0;
+    choose("v2", [2]);
+    redrawSidebar.update(redrawPage("v2"));
+    choose("v2", [0]);
+    await frame();
+    return { during, after, chosenLater: [...rows] };
+  });
+  assert.deepEqual(scrolled, { during: [], after: ["2"], chosenLater: ["0"] });
+}));

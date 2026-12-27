@@ -54,6 +54,21 @@ test("a source is the mounted editor's, then the draft's, then GitHub's", () => 
   assert.equal(runtime.source("missing.html"), undefined);
 });
 
+test("one site file's source is what the whole site's sources hold for it", () => {
+  const { runtime } = setup([draft("about.html", "drafted about"), draft("gone.css", "kept", { deleted: true })], { "index.html": "typed" });
+  assert.equal(runtime.siteSource("index.html"), undefined);
+  runtime.site = { routes: { "/": "index.html", "/about/": "about.html" }, components: { "site-card": "components/site-card/site-card.html" } };
+  runtime.base.sources.set("site.css", "body {}");
+  runtime.base.sources.set("notes.html", "not of the site");
+  runtime.state.styleFiles.add("site.css").add("gone.css");
+  runtime.state.missingStyleFiles.add("missing.css");
+  runtime.state.componentStyles.set("site-card", "components/site-card/site-card.css");
+  const all = runtime.sources();
+  for (const path of ["index.html", "about.html", "components/site-card/site-card.html", "components/site-card/site-card.css", "site.css", "gone.css", "missing.css", "notes.html", "nowhere.html"])
+    assert.equal(runtime.siteSource(path), all[path], path);
+  assert.deepEqual([all["index.html"], all["components/site-card/site-card.html"], all["notes.html"]], ["typed", "", undefined]);
+});
+
 test("the media text also reads an opaque draft's cached text and the wider index", () => {
   const { runtime, clean } = setup([draft("logo.svg", "", { opaque: true, sourceSha: "b".repeat(40) })]);
   assert.equal(runtime.textSource("logo.svg"), undefined);

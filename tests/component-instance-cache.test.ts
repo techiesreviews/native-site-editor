@@ -46,9 +46,11 @@ test("a kept instance is read again once its template, the site or its page chan
       const editor = { isMounted: () => true, captureHistoryHost: () => ({ isCurrent: () => true }) } satisfies Partial<SourceEditor>;
       // A Structure read builds neither list; a field reads each once (ticket 38).
       const calls = { links: 0, images: 0 };
+      // Nor does it read the whole site: Page Structure asks per row after every letter typed.
+      let siteReads = 0;
       const panelHost = document.createElement("div"), codeTitle = document.createElement("div");
       document.body.append(panelHost, codeTitle);
-      const tools = instanceCacheTools({ site: () => site, edits: instanceCacheEdits(m.workspace), sources: () => sources,
+      const tools = instanceCacheTools({ site: () => site, edits: instanceCacheEdits(m.workspace), sources: () => { siteReads++; return sources; }, source: file => sources[file],
         editor: () => editor as SourceEditor, // The one cast: a structure read reaches only the ports above.
         currentPath: () => path, selection: () => undefined, previewPage: () => path,
         preview: () => ({ selectAfterUpdate() {}, selectNode() {} }),
@@ -60,6 +62,8 @@ test("a kept instance is read again once its template, the site or its page chan
       const attributes = (node: number[]) => tools.structure(path, node)?.attributes.map(item => `${item.name}=${item.value}`);
       const out: Record<string, unknown> = {};
       const model = tools.structure(path, [0, 0])!;
+      tools.menuItems({ path, node: [0], tag: "main" });
+      out.siteReads = siteReads;
       out.listsUnread = { ...calls };
       out.lists = [model.links.map(link => link.value), [...model.images]];
       out.listsRead = { ...calls };
@@ -81,12 +85,20 @@ test("a kept instance is read again once its template, the site or its page chan
       out.host = tools.structure(path, [0, 1])?.host.node;
       sources[path] = sources[path].replace('data-tone="dark"', 'data-tone="light"');
       out.attributeChanged = attributes([0, 1]);
+      // What its slots show follows the instance's own markup, and stays right when only its place moves.
+      const filled = () => tools.structure(path, [0, 1])?.slots.map(slot => slot.filled);
+      out.filled = filled();
+      sources[path] = sources[path].replace("New", "Newer");
+      out.filledMoved = filled();
+      sources[path] = sources[path].replace("Two", "");
+      out.emptied = filled();
       return out;
     });
     assert.deepEqual(result, {
       listsUnread: { links: 0, images: 0 }, lists: [["/"], ["/images/a.jpg"]], listsRead: { links: 1, images: 1 }, listsAgain: [1, 1], listsReadOnce: { links: 1, images: 1 },
       first: [""], again: [""], templateChanged: ["", "x"], notComponent: undefined,
       movedAway: undefined, movedTo: ["data-tone=dark"], host: [0, 1], attributeChanged: ["data-tone=light"],
+      siteReads: 0, filled: [true, false], filledMoved: [true, false], emptied: [false, false],
     });
   } finally {
     await browser.close();
