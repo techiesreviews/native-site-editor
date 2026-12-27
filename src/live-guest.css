@@ -143,11 +143,11 @@ button, input { font: inherit; color: inherit; }
   user-select: text;
 }
 .live-guest__copy-button {
-  --icon-btn-size: max(var(--size-control), var(--size-tap));
+  width: max(var(--size-control), var(--size-tap));
+  height: max(var(--size-control), var(--size-tap));
   grid-column: 2;
   grid-row: 1 / 3;
   align-self: start;
   cursor: pointer;
 }
-.live-guest__copy-button.is-done { --icon-btn-text-color: var(--success-fg); --icon-btn-hover-text-color: var(--success-fg); }
 .live-guest__copy :focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
