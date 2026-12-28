@@ -5,6 +5,7 @@
 // editor and the preview, and hands them in as live ports.
 
 import type { Directory, Snapshot, TreeEntry } from "../shared/types";
+import { MEDIA_RECORDS_PATH } from "../shared/media-records-path";
 import { NATIVE_CONFIG_PATH, NATIVE_HOME_PAGE, NATIVE_REDIRECTS_PATH, nativePageMovedUrl, nativeSiteSettings } from "../shared/native-project";
 import { nativePageRoute } from "../shared/native-routes";
 import { isNewDraft, newDraftPaths } from "../shared/site-overlay";
@@ -747,9 +748,10 @@ export function createPagesAndFilesHost(ports: PagesAndFilesPorts) {
     reload: () => view.loadSnapshot(),
     foldIn: (commit, live) => import("./outside-merge").then(module => module.foldIn(ports, { adopt, showSaved, seeHead: savePublish.seeHead, drafts: draftStore }, commit, live)),
     forget: (scope, path) => ports.editorModule?.forgetDraftModel(scope, path),
-    // The text index skips new drafts, so the text of one that goes is kept here: nothing would read it again.
+    // The loader skips files held as drafts. Keep the text the preview and Media still need.
     settled: (path, text, sha) => {
-      if (ports.runtime.engaged && isNativeTextFile(path) && ports.repo.entryAt(path)?.sha === sha) ports.runtime.base.sources.set(path, text);
+      if (!ports.runtime.engaged || ports.repo.entryAt(path)?.sha !== sha) return;
+      if (isNativeTextFile(path) || path === NATIVE_CONFIG_PATH || path === MEDIA_RECORDS_PATH) ports.runtime.base.sources.set(path, text);
     },
     redraw: () => {
       ports.editorModule?.refreshDrafts();

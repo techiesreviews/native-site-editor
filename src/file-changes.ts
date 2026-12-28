@@ -106,7 +106,7 @@ export async function textBlobSha(text: string): Promise<string> {
  * from, a new file GitHub now has too), a deletion of a file GitHub no
  * longer has. `entry` is each path's file on the branch (undefined: none),
  * compared by blob SHA, so nothing is read. `dropping` has each text draft
- * just before it goes and can return false to leave it to a newer load. Returns the paths dropped.
+ * just before it goes and can return false to keep the draft. Returns the paths dropped.
  */
 export async function pruneUnchanged(
   store: DraftAccess, scope: DraftScope, drafts: SavedDraft[],
