@@ -216,7 +216,7 @@ test('the Starter site drafted into an empty repository offers Layout and Tone o
 });
 
 // A reload can come before the browser has stored that a save's drafts are gone. They are then dropped as equal to
-// GitHub's files once the page shows; their texts must stay, or every component goes blank until the next reload.
+// GitHub's files once the page shows. Without their text, only Recent work remains in the preview.
 test('the published starter stays on screen when a reload still finds its drafts', { tag: '@native-static' }, async ({ page, baseURL }) => {
   test.skip(!process.env.ASE_NATIVE_STARTER_SOURCE, 'Run test:browser:native-static -- --spec native-static-starter-create.');
   const template = 'components/section-hero/section-hero.html';
@@ -251,12 +251,18 @@ test('the published starter stays on screen when a reload still finds its drafts
   expect((await storedDrafts(page)).map(draft => draft.path)).toContain(template);
   await page.evaluate(() => { window.dispatchEvent(new Event('compare-drafts')); });
   await expect.poll(() => storedDrafts(page)).toEqual([]);
-  // The editor sends the page its new texts in one frame, and the page draws them in the next.
-  const frames = () => new Promise<void>(resolve => { requestAnimationFrame(() => requestAnimationFrame(() => resolve())); });
-  await page.evaluate(frames);
-  await hero.evaluate(frames);
+  // Watch every frame after the drafts go. A late redraw can hide the heading even after it first looked right.
+  const stayedVisible = await hero.evaluate(async () => {
+    const until = performance.now() + 1_500;
+    do {
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      const heading = document.querySelector('section-hero > h1[slot="title"]');
+      if (!heading?.getClientRects().length || heading.textContent?.trim() !== 'A short, clear headline for the page.') return false;
+    } while (performance.now() < until);
+    return true;
+  });
+  expect(stayedVisible, 'the heading stayed on screen through later redraws').toBe(true);
   await expect(hero).toBeVisible();
-  await expect(hero).toHaveText('A short, clear headline for the page.');
 });
 
 /** Chooses Starter site in an empty repository: the whole starter is then drafts. */
