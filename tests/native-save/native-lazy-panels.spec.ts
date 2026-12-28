@@ -105,6 +105,16 @@ async function draftIndex(page: Page) {
   await page.keyboard.press("ControlOrMeta+V");
   await expect.poll(async () => (await storedDrafts(page)).map(draft => draft.path)).toEqual(["index.html"]);
 }
+
+test("Files keeps the shaded change letter when the list loads after an edit", async ({ page, baseURL }) => {
+  await openEditor(page, baseURL);
+  await page.locator('#content [role="textbox"]').first().press("Space");
+  const explorer = await openFiles(page);
+  const marker = explorer.locator('.file-row[data-path="index.html"] > .file-status.is-M');
+  await expect(marker).toBeVisible();
+  await expect(marker).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+});
+
 const discardDialog = (page: Page) => page.getByRole("dialog", { name: "Discard 1 unsaved change?" });
 
 test("Pages works again after its page actions fail to load and recovery", async ({ page, baseURL }) => {

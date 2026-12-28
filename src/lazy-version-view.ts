@@ -12,9 +12,15 @@ export function createLazyVersionView(ports: VersionViewPorts): ReturnType<typeo
     if (!versions) {
       const request = ++opening, at = ports.workspaceSession.begin(), path = ports.appStore.openFile.value;
       const panel = document.getElementById("changes");
-      const [module] = await Promise.all([load(), ports.loadHistory()]);
-      if (request !== opening || !at.holds() || path !== ports.appStore.openFile.value || panel !== document.getElementById("changes")) return;
-      versions = module.createVersionView(ports);
+      const current = () => request === opening && at.holds() && path === ports.appStore.openFile.value && panel === document.getElementById("changes");
+      try {
+        const [module] = await Promise.all([load(), ports.loadHistory()]);
+        if (!current()) return;
+        versions = module.createVersionView(ports);
+      } catch (error) {
+        if (current()) throw error;
+        return;
+      }
     }
     await versions.history.open(force);
   }
