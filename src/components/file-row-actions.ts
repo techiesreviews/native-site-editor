@@ -5,6 +5,8 @@ import { iconButton } from "../ui/icon-button/icon-button";
 import { renameSelection } from "../native-files";
 import { dragHasFiles } from "../uploads";
 import { createRowMenu, type MenuItem } from "./row-menu";
+// The change letters in the row actions override the base tree styles.
+import "./files-tree.css";
 import "./file-row-actions.css";
 import { rowActions } from "./row-actions";
 
