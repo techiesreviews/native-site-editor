@@ -285,7 +285,7 @@ its number unused.
 
 ### F-pages-08 Files tab
 - Try: Open the explorer on Files.
-- Good: The head row's switch, search and + New, no heading row; rows one height with names lined up and icons by kind, a type column on a wide panel; the open file is tinted (L3, L9). Change letters keep their shaded backgrounds even on first open. Typing in the search lists the site's files whose name or folder has it, each opening on a click; a screen reader hears how many were found, or "No file matches". A file dropped on a found file marks that row and goes into its folder (for a file at the top of the repository, the list is marked). Opened again, the panel starts afresh, as on Pages. A rename or copy that finishes after another search was typed leaves that search alone.
+- Good: The head row's switch, search and + New, no heading row; rows one height with names lined up and icons by kind, a type column on a wide panel; the open file is tinted (L3, L9). The change letters A, M, R and D keep their shaded backgrounds even on first open. Typing in the search lists the site's files whose name or folder has it, each opening on a click; a screen reader hears how many were found, or "No file matches". A file dropped on a found file marks that row and goes into its folder (for a file at the top of the repository, the list is marked). Opened again, the panel starts afresh, as on Pages. A rename or copy that finishes after another search was typed leaves that search alone.
 - Files: `src/controllers/files-tree-controller.ts`, `src/components/files-tree.css`, `src/components/file-row-actions.ts`, `src/components/file-type-icons.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-files-tab.spec.ts`, `tests/native-save/native-lazy-panels.spec.ts`

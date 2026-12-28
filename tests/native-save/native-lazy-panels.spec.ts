@@ -106,13 +106,28 @@ async function draftIndex(page: Page) {
   await expect.poll(async () => (await storedDrafts(page)).map(draft => draft.path)).toEqual(["index.html"]);
 }
 
-test("Files keeps the shaded change letter when the list loads after an edit", async ({ page, baseURL }) => {
+test("Files keeps the change letters shaded whichever stylesheet loads first", async ({ page, baseURL }) => {
   await openEditor(page, baseURL);
   await page.locator('#content [role="textbox"]').first().press("Space");
   const explorer = await openFiles(page);
-  const marker = explorer.locator('.file-row[data-path="index.html"] > .file-status.is-M');
-  await expect(marker).toBeVisible();
-  await expect(marker).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  const marker = (kind: string) => explorer.locator(`.file-row > .file-status.is-${kind}`);
+  await expect(explorer.locator('.file-row[data-path="index.html"] > .file-status.is-M')).toBeVisible();
+  await expect(marker("M")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+
+  const file = explorer.locator('.file-row[data-path="robots.txt"]');
+  await file.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Duplicate" }).click();
+  await expect(marker("A")).toBeVisible();
+  await file.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await page.getByRole("dialog", { name: "Delete robots.txt?" }).getByRole("button", { name: "Delete" }).click();
+  await expect(marker("D")).toBeVisible();
+
+  // The catalogue can load the tree styles separately from the row actions.
+  await page.addStyleTag({ path: "src/components/files-tree.css" });
+  for (const kind of ["A", "M", "D"]) {
+    await expect(marker(kind)).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  }
 });
 
 const discardDialog = (page: Page) => page.getByRole("dialog", { name: "Discard 1 unsaved change?" });
