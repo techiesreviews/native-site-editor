@@ -789,7 +789,7 @@ test("guest retries follow the browser's repaired lists, paragraphs and tables",
     const tab = await browser.newPage();
     await tab.addScriptTag({ content: bundle.outputFiles[0].text });
     const results = await tab.evaluate(() => {
-      const { retry } = window as Window & { retry(seen: string, now: string, node: number[]): boolean };
+      const { retry } = window as Window & { retry: (seen: string, now: string, node: number[]) => boolean };
       const cases: [string, number[]][] = [
         ["<main><ul><li><b>A</b><li>B</ul></main>", [0, 0, 0, 0]],
         ["<main><p>B<section><b>A</b></section></main>", [0, 1, 0]],
