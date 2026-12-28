@@ -28,6 +28,7 @@ import { b64u, sessionWire } from "./live-wire";
 // The wire and the room key's encoding live in src/live-wire.ts, which preview links' pages share without this module.
 export { importSessionKey, randomId, sessionWire } from "./live-wire";
 import type { GuestContext, GuestEditHandlers, GuestTextEdit, MirrorMessage, NativePreview } from "./components/native-preview";
+import { sameGuestPlace } from "./guest-place";
 import { sameGuestTag, GUEST_OTHER_PAGE, GUEST_REASON_CHARS, guestPicturePath, guestReason, readGuestChange, type GuestChange, type GuestPageChange } from "./guest-changes";
 import type { PageTextCaret } from "./components/page-caret-port";
 import type { SessionCaret } from "./live-session-carets";
@@ -369,6 +370,7 @@ export function recoveryCheck(seen: string, edit: GuestTextEdit): NonNullable<Pa
   return (now, locate) => {
     const old = locate(seen, edit.node), here = locate(now, edit.node);
     if (!old?.close || !here?.close || !sameGuestTag(seen, now, old.tag, here.tag)) return false;
+    if (!sameGuestPlace(seen, now, edit.node, old.tag, here.tag)) return false;
     const plain = (value: string) => value.replace(/\u00a0/g, " ");
     return plain(sourceText(now.slice(here.tag.end, here.close.start)).text) === plain(edit.before);
   };
