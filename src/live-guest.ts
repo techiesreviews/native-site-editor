@@ -10,6 +10,7 @@
 // guests do not move to other pages themselves.
 
 import "./theme.css";
+import "./ui/icon-button/standalone.css";
 import "./ui/inline-field/inline-field.css";
 import "./ui/row-menu/row-menu.css";
 import "./components/person-chip.css";
@@ -24,7 +25,7 @@ import { watchEditorTheme } from "./theme";
 import { importSessionKey, randomId, readSessionLink, sessionWire, type GuestMessage, type HostMessage, type SessionPresence } from "./live-session";
 import type { LivePeer, LiveRoom } from "./live-room";
 import { initialOf, shownName } from "./participant";
-import { LIVE_HOST_GRACE_MS, LIVE_ROOM_CLOSED, type LiveAccess } from "../shared/live-room";
+import { LIVE_HOST_GRACE_MS, LIVE_HOST_LOST, LIVE_ROOM_CLOSED, type LiveAccess } from "../shared/live-room";
 import type { AssetChanges, UpdatePayload } from "./components/native-preview";
 import type { PageTextCaret } from "./components/page-caret-port";
 import type { JsonValue } from "../shared/agent-command";
@@ -180,18 +181,18 @@ async function join(shared: Shared, name: string): Promise<"in" | "ended" | "inv
     closed: (why: number | undefined) => {
       room = undefined;
       if (ending.left()) return;
-      if (rejoinGuest(why, view?.paused() === true)) void rejoin(Date.now() + LIVE_HOST_GRACE_MS);
+      if (rejoinGuest(why, view?.paused() === true)) void rejoin(Date.now() + LIVE_HOST_GRACE_MS, why);
       else void ending.end();
     },
   };
   // The sharing tab's connection dropped: it may be back in a moment, so try again until the grace runs out.
-  const rejoin = async (until: number) => {
+  const rejoin = async (until: number, why: number = LIVE_HOST_LOST) => {
     dropped();
     while (!ending.left() && Date.now() < until) {
       const entry = await enter(shared, key, presence, hooks);
       if (ending.left()) { if ("room" in entry) entry.room.close(); return; }
       if ("room" in entry) { room = entry.room; view?.people(entry.room.peers()); return; }
-      if (entry.refused === "invalid") break;
+      if (!rejoinGuest(why, true, entry.refused)) break;
       await new Promise((done) => setTimeout(done, REJOIN_EVERY_MS));
     }
     if (!ending.left()) void ending.end();
@@ -282,18 +283,21 @@ function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, na
   const draw = () => {
     if (!ready || !last || waitingForWhole) return;
     frameLink.stale(String(last.n));
-    const payload: UpdatePayload = { ...last.payload, assetChanges: owed(), typedSeq: last.typed, context: frameLink.context() };
+    const payload: UpdatePayload = { ...last.payload, assetChanges: owed(), typedSeq: recovery.frameTyped(last.typed), context: frameLink.context() };
     recovery.posted(frameLink.render(payload, {}, payload.route), last.typed, last.receipts);
+    if (!last.receipts && !recovery.paused()) copy.show();
     waiting.hidden = true;
     frame.hidden = false;
   };
   const theme = () => { if (ready && colours) frameLink.send({ type: "theme", ...colours }); };
   const stopTheme = watchEditorTheme(({ colors }) => { colours = { focus: colors["preview-focus"], component: colors.component }; theme(); });
   frameLink.on("ready", () => {
+    recovery.ready();
     ready = true;
     inFrame.clear();
     theme();
     draw();
+    showStatus();
   });
   // Only a fresh draw starts this wait. The host may have lost the guest's identity or sent no further render.
   let retryWait: ReturnType<typeof setTimeout> | undefined;
@@ -311,8 +315,8 @@ function showSession(shared: NonNullable<ReturnType<typeof readSessionLink>>, na
   // The sharing tab answers each letter. Its next render says how far it got, including refusals.
   frameLink.on("text-edit", (message) => {
     const seen = Number(message.context?.split("\n")[1]);
-    recovery.type({ t: "edit", seen, edit: { path: message.path, node: message.node, before: message.before, after: message.after, live: message.live }, seq: message.seq, session: message.session });
-    editBar.typing(message.seq);
+    const seq = recovery.type({ t: "edit", seen, edit: { path: message.path, node: message.node, before: message.before, after: message.after, live: message.live }, seq: message.seq, session: message.session });
+    editBar.typing(seq);
   });
 
   // Finish a composed character before the next page can replace the frame's text.

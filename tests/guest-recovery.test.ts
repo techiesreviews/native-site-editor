@@ -1,3 +1,4 @@
+import { LIVE_HOST_LOST } from "../shared/live-room";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { forEachAwait } from "./support/await-race";
@@ -185,4 +186,76 @@ test("ending during a copy keeps typed words that were not on the clipboard", as
     recovery.type(letter(3, "last字"));
     recovery.finish();
   }, ({ recovery }) => { assert.equal(recovery.refused(), "last字"); });
+});
+
+test("reload keeps unanswered words separate and only translates numbers for the frame", () => {
+  const { recovery, sent } = guest();
+  recovery.type({ ...letter(1, "first"), session: 2 });
+  recovery.ready();
+  assert.equal(recovery.refused(), "first");
+  assert.equal(recovery.type(letter(1, "second")), 2);
+  assert.equal(recovery.frameTyped(0), 0);
+  assert.equal(recovery.frameTyped(1), 0);
+  assert.equal(recovery.frameTyped(2), 1);
+  recovery.ready();
+  assert.equal(recovery.refused(), "first\nsecond");
+  recovery.receipt(1, true);
+  assert.equal(recovery.refused(), "second");
+  assert.equal(recovery.type(letter(1, "third")), 3);
+  recovery.drop();
+  recovery.posted(3, 2, true);
+  recovery.ready();
+  recovery.drawn(3);
+  assert.equal(sent.length, 3);
+  recovery.posted(4, 2, true);
+  recovery.drawn(4);
+  assert.deepEqual(sent.slice(3), [{ ...sent[2], recover: true }]);
+  recovery.receipt(3, true);
+  recovery.posted(5, 3, true);
+  recovery.drawn(5);
+  assert.equal(recovery.paused(), false);
+  assert.equal(recovery.refused(), "second");
+});
+
+test("an older sharing tab can confirm the previous frame after a reload", () => {
+  const { recovery } = guest();
+  recovery.type(letter(1, "before"));
+  recovery.ready();
+  recovery.type(letter(1, "after"));
+  recovery.posted(1, 1, false);
+  recovery.finish();
+  assert.equal(recovery.refused(), "after");
+});
+
+test("later typing cannot confirm an older host's missing words from a drop", () => {
+  const { recovery } = guest();
+  recovery.type(letter(1, "lost"));
+  recovery.drop();
+  recovery.posted(1, 0, false);
+  recovery.drawn(1);
+  recovery.ready();
+  recovery.type(letter(1, "later"));
+  recovery.posted(2, 2, false);
+  assert.equal(recovery.refused(), "lost");
+});
+
+test("an ended retry confirms a 410 but a lost host keeps the full grace period", () => {
+  assert.equal(rejoinGuest(410, true, "ended"), false);
+  assert.equal(rejoinGuest(410, true, "later"), true);
+  assert.equal(rejoinGuest(LIVE_HOST_LOST, true, "ended"), true);
+  assert.equal(rejoinGuest(LIVE_HOST_LOST, true, "invalid"), false);
+});
+
+test("a connected refusal after a reload clears only that frame's outstanding words", () => {
+  const { recovery } = guest();
+  recovery.type(letter(1, "dropped"));
+  recovery.drop();
+  recovery.posted(1, 0, false);
+  recovery.drawn(1);
+  recovery.type(letter(2, "overlap"));
+  recovery.ready();
+  assert.equal(recovery.refused(), "dropped\noverlap");
+  assert.equal(recovery.receipt(1, false), false);
+  assert.equal(recovery.receipt(2, false), true);
+  assert.equal(recovery.refused(), "dropped");
 });

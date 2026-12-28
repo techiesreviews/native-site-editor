@@ -171,6 +171,12 @@ function pathOf(element: Element) {
 /** A node of `readPage`'s tree: the parsed page part's own nodes, opaque to callers and never mutated. */
 export type PageNode = Node;
 
+/** The opening tag alone, even for an element with an implied end tag. */
+export function pageStartTags(source: string) {
+  const { tags } = parsedSource(source);
+  return (node: PageNode) => node.nodeType === 1 ? tagOf(tags, node as Element) : undefined;
+}
+
 const pageTrees = new WeakMap<ParsedSource, SourceTree<PageNode>>();
 
 /**
