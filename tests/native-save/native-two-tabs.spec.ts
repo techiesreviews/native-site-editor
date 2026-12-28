@@ -202,3 +202,135 @@ test("review without a local draft can dismiss the closing tab's words", async (
   await expect(bar).toBeHidden();
   expect(await storedDraft(page, "index.html")).toBeUndefined();
 });
+
+async function leaveMissing(page: Page, baseURL: string | undefined, keepLocal: boolean, missing = "docs/gone.md") {
+  await openEditor(page, baseURL);
+  await page.evaluate(async ({ scope, missing, keepLocal }) => {
+    const { DraftStore, draftStore, indexedDbDrafts } = await import("/src/drafts.ts");
+    const closing = new DraftStore(localStorage, indexedDbDrafts());
+    await closing.load(scope.account, () => import("/src/drafts-recovery.ts"));
+    const draft = { ...scope, path: missing, version: 1 as const, baseSha: "a".repeat(40),
+      original: "before", content: "last words", updatedAt: Date.now() };
+    const now = Date.now;
+    Date.now = () => now() - 1000;
+    try { closing.save(draft); } finally { Date.now = now; }
+    await closing.flush(true);
+    if (keepLocal) draftStore().save({ ...draft, content: "local words" });
+    else draftStore().remove(scope, missing);
+    await draftStore().flush();
+  }, { scope, missing, keepLocal });
+  if (keepLocal) await page.evaluate(path => { location.hash = "repo=501&branch=main&file=" + path; }, missing);
+  await page.reload();
+  await expect(page.locator("#current-page")).toHaveAttribute("data-path", keepLocal ? missing : "index.html");
+  return page.locator("#content .code-editor__conflict");
+}
+
+test("a draft deleted on GitHub can review a closing copy before settling the deletion", async ({ page, baseURL }) => {
+  const bar = await leaveMissing(page, baseURL, true);
+  await bar.getByRole("button", { name: "Review other draft" }).click({ timeout: 5000 });
+  await expect(page.locator(".monaco-diff-editor .original .view-lines").first()).toContainText("last words");
+  await bar.getByRole("button", { name: "Keep my draft over this version" }).click();
+  await expect(bar).toContainText("GitHub deleted this file");
+  await bar.getByRole("button", { name: "Keep as new file" }).click();
+  await expect(bar).toBeHidden();
+  await expect(page.locator("#content .view-lines").first()).toContainText("local words");
+});
+
+test("a missing path with no local draft can be reviewed without opening it", async ({ page, baseURL }) => {
+  const bar = await leaveMissing(page, baseURL, false);
+  await expect(page.locator("#content .code-editor__notice")).not.toContainText("Open it to compare");
+  await expect(bar).toContainText("docs/gone.md");
+  await bar.getByRole("button", { name: "Review other draft" }).click();
+  await expect(page.locator("#content .view-lines").first()).toContainText("last words");
+  await bar.getByRole("button", { name: "Dismiss other tab's draft" }).click();
+  await expect(bar).toBeHidden();
+  await page.reload();
+  await expect(page.locator("#current-page")).toHaveAttribute("data-path", "index.html");
+  await expect(bar).toBeHidden();
+  expect(await storedDraft(page, "docs/gone.md")).toBeUndefined();
+});
+
+for (const keep of [true, false]) {
+  const name = keep ? "Keep my draft over this version" : "Dismiss other tab's draft";
+  test(`${name} waits for this file and lets you retry`, async ({ page, baseURL }) => {
+    const bar = await leaveMissing(page, baseURL, keep);
+    await bar.getByRole("button", { name: "Review other draft" }).click();
+    const words = page.locator("#content .monaco-diff-editor .original .view-lines").first();
+    await expect(words).toContainText("last words");
+    await page.evaluate(async scope => {
+      const store = (await import("/src/drafts.ts")).draftStore();
+      const flush = store.flush.bind(store), gate = Promise.withResolvers<void>();
+      Object.assign(window, { releaseWrite: gate.resolve, restoreWrite: () => { store.flush = flush; } });
+      store.flush = () => gate.promise;
+      const path = "docs/gone.md", draft = store.get(scope, path);
+      if (draft) store.save({ ...draft, content: "chosen words" });
+      else store.remove(scope, path);
+    }, scope);
+    const button = bar.getByRole("button", { name });
+    await button.click();
+    await expect(button).toBeDisabled();
+    await page.evaluate(() => (window as Window & { releaseWrite(): void }).releaseWrite());
+    await expect(button).toBeEnabled();
+    await expect(words).toContainText("last words");
+    await page.evaluate(() => (window as Window & { restoreWrite(): void }).restoreWrite());
+    await button.click();
+    await expect(button).toBeHidden();
+    await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("#content"))).toBe(true);
+    expect((await storedDraft(page, "docs/gone.md"))?.content).toBe(keep ? "chosen words" : undefined);
+  });
+}
+
+test("comparing a file that cannot open reports no selection for the open file", async ({ page, baseURL }) => {
+  await openEditor(page, baseURL);
+  await page.evaluate(async scope => {
+    const { mountCodeEditor } = await import("/src/components/code-editor.ts");
+    const { draftKey, draftStore } = await import("/src/drafts.ts");
+    const { reviewCopies } = await import("/src/leaving-drafts.ts");
+    const store = draftStore(), path = "docs/gone.md";
+    store.reviewCopies = reviewCopies;
+    store.alternatives.set(draftKey(scope, path), [{ path, content: "last words", settle: async () => true }]);
+    store.save({ ...scope, path, version: 1, baseSha: "b".repeat(40), original: "before", content: "words of the file that cannot open", updatedAt: Date.now() });
+    const host = document.createElement("div");
+    host.id = "compare";
+    host.style.cssText = "position:fixed;inset:0;z-index:999;background:white";
+    document.body.append(host);
+    mountCodeEditor(host, { key: "compare", scope, path: "docs/open.md", source: "open words", baseSha: "a".repeat(40),
+      onContextChange: value => { host.dataset.selection = JSON.stringify(value?.selection ?? null); } });
+  }, scope);
+  const host = page.locator("#compare");
+  await host.locator(".view-lines").first().click();
+  await expect(host).toHaveAttribute("data-selection", /startLine/);
+  await host.getByRole("button", { name: "Review other draft" }).click();
+  await expect(host.locator(".original .view-lines")).toContainText("last words");
+  await host.locator(".modified .view-lines").click();
+  await expect(host.locator(".modified .monaco-editor")).toHaveClass(/focused/);
+  await expect(host).toHaveAttribute("data-selection", "null");
+});
+
+test("a script another tab changed is named to open, and the open page keeps its own bar", async ({ page, baseURL }) => {
+  const bar = await leaveMissing(page, baseURL, false, "components/components.js");
+  await expect(page.locator("#content .code-editor__notice")).toContainText("Another tab left a draft of components/components.js. Open it to compare.");
+  await expect(bar).toBeHidden();
+});
+
+test("the comparison with another tab's copy can be left without deciding", async ({ page, baseURL }) => {
+  const bar = await leaveMissing(page, baseURL, false);
+  const labels = page.locator("#content .code-editor__diff-labels"), dismiss = bar.getByRole("button", { name: "Dismiss other tab's draft" });
+  await bar.getByRole("button", { name: "Review other draft" }).click();
+  await expect(labels).toContainText("Other tab · read only");
+  await expect(labels).toContainText("No draft in this tab");
+  await bar.getByRole("button", { name: "Back to editing" }).click();
+  await expect(labels).toHaveCount(0);
+  await expect(dismiss).toBeHidden();
+  // The open file's own words are back, and the copy still waits.
+  await expect(page.locator("#content .view-lines").first()).not.toContainText("last words");
+  await bar.getByRole("button", { name: "Review other draft" }).click();
+  await expect(dismiss).toBeVisible();
+});
+
+test("the bar fits a phone when the file another tab left has a long path", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const bar = await leaveMissing(page, baseURL, false, `docs/${"averylongfoldername".repeat(5)}/gone.md`);
+  await expect(bar).toContainText("gone.md");
+  expect(await bar.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+});

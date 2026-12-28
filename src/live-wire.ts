@@ -36,6 +36,8 @@ export function sessionWire<In>(
   heard?: (from: Sender) => void,
 ) {
   let queue = Promise.resolve();
+  /** Counts the connections this wire has been through. */
+  let connection = 0;
   const parts = new Map<string, { count: number; got: Map<number, Uint8Array> }>();
   const decoder = new TextDecoder();
   const deliver = (bytes: Uint8Array, from: Sender) => {
@@ -44,7 +46,14 @@ export function sessionWire<In>(
     if (message && typeof message === "object") receive(message, from);
   };
   return {
+    /** Nothing queued on a lost connection may follow the guest onto the new one. */
+    reset() {
+      connection++;
+      queue = Promise.resolve();
+      parts.clear();
+    },
     send(message: unknown) {
+      const sentOn = connection;
       const bytes = new TextEncoder().encode(JSON.stringify(message));
       const count = Math.max(1, Math.ceil(bytes.length / PART_BYTES));
       // Too big to send (over 32 MiB): the copy is sent whole again, once the assets are spread over smaller messages.
@@ -52,6 +61,7 @@ export function sessionWire<In>(
       const id = crypto.getRandomValues(new Uint32Array(1))[0];
       queue = queue.then(async () => {
         for (let index = 0; index < count; index++) {
+          if (sentOn !== connection) return;
           const part = bytes.subarray(index * PART_BYTES, (index + 1) * PART_BYTES);
           const frame = new Uint8Array(9 + part.length);
           const view = new DataView(frame.buffer);
@@ -61,7 +71,7 @@ export function sessionWire<In>(
           view.setUint16(7, count);
           frame.set(part, 9);
           const sent = await room()?.send(frame).catch(() => false);
-          if (!sent) { lost(); return; }
+          if (!sent) { if (sentOn === connection) lost(); return; }
         }
       });
     },

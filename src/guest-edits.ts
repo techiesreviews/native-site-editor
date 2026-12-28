@@ -11,7 +11,8 @@ import { nativeLinkSuggestions } from "./native-pages";
 import { textSizeEdit, textSizeScale, textSizeable } from "./native-text-size";
 import { TEXT_LINE_TAGS } from "./page-builder/rules/text-level";
 import { wholeWrapper, type WholeWrapper } from "./whole-wrapper";
-import { GUEST_NOT_KEPT, type GuestHeadingLevel } from "./guest-changes";
+import { sameGuestPlace } from "./guest-place";
+import { sameGuestTag, GUEST_NOT_KEPT, type GuestHeadingLevel } from "./guest-changes";
 import type { ElementRange } from "../shared/html-source";
 import type { GuardedEdits, PlanResult, Reads, Stamp } from "./guarded-edit";
 import type { GuestEditHandlers } from "./components/native-preview";
@@ -54,15 +55,11 @@ export interface GuestEditsPorts {
 export function sameGuestElement(seen: string, now: string, node: number[], name: string, locate: Locate = locateNativeElementRange) {
   const before = locate(seen, node)?.tag, after = locate(now, node)?.tag;
   if (before?.name !== name || after?.name !== name) return false;
-  if (seen === now) return true;
+  if (!sameGuestTag(seen, now, before, after)) return false;
+  // A unique tag still identifies the element after unrelated additions elsewhere.
   const tag = seen.slice(before.start, before.end);
-  if (now.slice(after.start, after.end) !== tag) return false;
-  const earlier = (text: string, end: number) => {
-    let count = 0;
-    for (let at = text.indexOf(tag); at !== -1 && at < end; at = text.indexOf(tag, at + 1)) count++;
-    return count;
-  };
-  return earlier(seen, before.start) === earlier(now, after.start);
+  const unique = (source: string) => source.indexOf(tag) === source.lastIndexOf(tag);
+  return unique(seen) && unique(now) || sameGuestPlace(seen, now, node, before, after);
 }
 
 /** The link at `node` of `path` going to `href` (the site's prefix added to a site address), as one step; refused

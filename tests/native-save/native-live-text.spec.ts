@@ -186,3 +186,28 @@ test("Lex's Undo takes back only his words, on the page and in the code pane, an
     await lex.context.close();
   }
 });
+
+for (const status of [401, 404]) test(`a live file reports a refused reconnect (${status})`, async ({ browser, baseURL }) => {
+  const { page, context } = await browserTab(browser);
+  try {
+    let cut: (() => Promise<void>) | undefined;
+    let refuse = false;
+    await page.routeWebSocket(/\/api\/live\/room/, socket => {
+      if (refuse) { void socket.close({ code: 1011 }); return; }
+      const server = socket.connectToServer();
+      cut = () => server.close({ code: 4000 });
+    });
+    await page.route("**/api/live/room?**", route => route.fulfill({ status }));
+    await openEditor(page, baseURL);
+    await expect.poll(() => Boolean(cut)).toBe(true);
+    await insert(page, '<h1 data-key="hero-title">', "Draft ");
+    refuse = true;
+    await cut!();
+    const notice = page.locator("#notice");
+    if (status === 401) await expect(notice.getByRole("link", { name: "Reconnect GitHub" })).toBeVisible({ timeout: 20_000 });
+    else {
+      await expect(notice).toContainText("Check your access", { timeout: 20_000 });
+      expect(await source(page)).toContain("Draft A native browser");
+    }
+  } finally { await context.close(); }
+});

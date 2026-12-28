@@ -3,6 +3,7 @@
 // popup (src/page-builder/image-popup.ts), and the host bar's heading level, text size and bold.
 // Lex's tab reads each change with these rules before it writes anything (src/live-session.ts):
 // a message is a guest's word, never trusted as typed. No DOM here.
+import type { StartTag } from "../shared/html-source";
 import type { PopupEdit } from "./page-builder/image-large-rules";
 import type { PopupShape } from "./page-builder/image-popup-rules";
 import { guestPhotoTypes, previewablePictures } from "../shared/media-kinds";
@@ -123,4 +124,17 @@ export function readGuestChange(value: unknown): GuestChange | undefined {
   if (value.kind === "size") return text(value.size, 80) && /^-{0,2}[A-Za-z0-9][\w-]*$/.test(value.size) ? { kind: "size", ...at, size: value.size } : undefined;
   if (value.kind === "bold") return typeof value.on === "boolean" ? { kind: "bold", ...at, on: value.on } : undefined;
   return undefined;
+}
+
+/** The opening tag and its place among identical tags must still match. */
+export function sameGuestTag(seen: string, now: string, before: StartTag, after: StartTag) {
+  if (seen === now) return true;
+  const tag = seen.slice(before.start, before.end);
+  if (now.slice(after.start, after.end) !== tag) return false;
+  const earlier = (text: string, end: number) => {
+    let count = 0;
+    for (let at = text.indexOf(tag); at !== -1 && at < end; at = text.indexOf(tag, at + 1)) count++;
+    return count;
+  };
+  return earlier(seen, before.start) === earlier(now, after.start);
 }

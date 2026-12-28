@@ -351,12 +351,16 @@ test("letters typed while the page opens, the page left meanwhile, go into its d
   f.ports.nativePreview = { ...f.ports.nativePreview!, route: () => route };
   // Opening the page waits; meanwhile another page shows, so nothing opens.
   f.ports.view.restoreFile = async () => { await opening; };
-  const type = (before: string, after: string) => f.controller.applyNativeTextEdit({ path: PAGE, node: [0, 0], before, after, live: true, group: "g" });
+  const confirmed: string[] = [];
+  const type = (before: string, after: string) => f.controller.applyNativeTextEdit({
+    path: PAGE, node: [0, 0], before, after, live: true, group: "g", confirmed: () => confirmed.push(after),
+  }).then(() => assert.ok(confirmed.includes(after), "the write confirmed this letter before it resolved"));
   const steps = f.mem.steps().length;
   const letters = [type("A", "AB"), type("AB", "ABC"), type("ABC", "ABCD")];
   route = "/about/";
   opened();
   await Promise.all(letters);
+  assert.deepEqual(confirmed, ["AB", "ABC", "ABCD"]);
   assert.deepEqual(f.errors, []);
   assert.equal(f.mem.workspace.source(PAGE), "<main><section>ABCD</section><section>B</section></main>");
   assert.equal(f.mem.steps().length, steps + 1);
@@ -708,4 +712,93 @@ test("a link asks for a name only when nothing names it: an empty label asks; a 
   assert.equal(nameFor(`<a href="/" title="Cart"></a>`), undefined);
   assert.equal(nameFor(`<a href="/" aria-labelledby="x"></a>`), undefined);
   assert.equal(nameFor(`<a href="/"><img src="x" alt="Shop"></a>`, true), undefined);
+});
+
+test("a guest gets confirmation only for a written edit and a retry checks the source at the write", async () => {
+  const f = fixture();
+  let confirmed = 0;
+  const change = { path: PAGE, node: [0, 0], before: "A", after: "AB", live: true, confirmed: () => { confirmed++; } };
+  await f.controller.applyNativeTextEdit({ ...change, accepts: () => false });
+  assert.equal(f.page(), SOURCE);
+  assert.equal(confirmed, 0);
+  await f.controller.applyNativeTextEdit(change);
+  assert.equal(confirmed, 1);
+  await f.controller.applyNativeTextEdit({ ...change, before: "wrong", after: "different" });
+  assert.equal(confirmed, 1);
+});
+
+test("a guest retry accepts a change elsewhere but refuses a changed heading or its replacement", async () => {
+  const { recoveryCheck } = await import("../src/live-session");
+  const check = recoveryCheck(SOURCE, { path: PAGE, node: [0, 0], before: "A", after: "AB", live: true });
+  assert.equal(check(SOURCE.replace(">B<", ">Elsewhere<"), locateNativeElementRange), true);
+  assert.equal(check(SOURCE.replace(">A<", ">Another<"), locateNativeElementRange), false);
+  assert.equal(check(SOURCE.replace("<section>", '<section id="other">'), locateNativeElementRange), false);
+});
+
+for (const [action, seen, now] of [
+  ["deleted", "<main><section>A</section><section>A</section></main>", "<main><section>A</section></main>"],
+  ["inserted", "<main><section>A</section></main>", "<main><section>A</section><section>A</section></main>"],
+] as const) {
+  test(`a guest retry leaves the neighbouring section alone when an identical section was ${action}`, async () => {
+    const { recoveryCheck } = await import("../src/live-session");
+    const f = fixture({ page: now });
+    const edit = { path: PAGE, node: [0, 0], before: "A", after: "AB", live: true };
+    let confirmed = false;
+    await f.controller.applyNativeTextEdit({ ...edit, accepts: recoveryCheck(seen, edit), confirmed: () => { confirmed = true; } });
+    assert.equal(f.page(), now);
+    assert.equal(confirmed, false);
+  });
+}
+
+test("a guest retry checks the ancestors even when both sections have the same first paragraph", async () => {
+  const { recoveryCheck } = await import("../src/live-session");
+  const section = (name: string) => `<section><p>A</p><h2>${name}</h2></section>`;
+  const page = (...names: string[]) => `<main>${names.map(section).join("")}</main>`;
+  const edit = { path: PAGE, node: [0, 0, 0], before: "A", after: "AB", live: true };
+  const first = (html: string) => rangeOf(html, "p");
+  assert.equal(recoveryCheck(page("One", "One"), edit)(page("One"), first), false);
+  assert.equal(recoveryCheck(page("One", "Two"), edit)(page("Two", "One"), first), false);
+});
+
+test("a retry can follow earlier letters and unrelated typing but refuses a changed twin", async () => {
+  const { recoveryCheck } = await import("../src/live-session");
+  const seen = "<main><section>A</section><section>A</section><section>B</section></main>";
+  const edit = { path: PAGE, node: [0, 0], before: "AB", after: "ABC", live: true };
+  const check = recoveryCheck(seen, edit);
+  const now = seen.replace(">A<", ">AB<").replace(">B<", ">Elsewhere<");
+  assert.equal(check(now, locateNativeElementRange), true);
+  assert.equal(check(now.replace(">A<", ">Changed<"), locateNativeElementRange), false);
+});
+
+test("guest retries follow the browser's repaired lists, paragraphs and tables", async () => {
+  const { build } = await import("esbuild");
+  const { chromium } = await import("@playwright/test");
+  const bundle = await build({
+    stdin: { contents: `
+      import { recoveryCheck } from "./src/live-session";
+      import { locateNativeElementRange } from "./src/native-source-location";
+      globalThis.retry = (seen, now, node) => recoveryCheck(seen, {
+        path: "index.html", node, before: "A", after: "AB", live: true
+      })(now, locateNativeElementRange);
+    `, resolveDir: process.cwd() },
+    bundle: true, write: false, format: "iife", platform: "browser",
+    loader: { ".css": "empty", ".svg": "text" },
+  });
+  const browser = await chromium.launch();
+  try {
+    const tab = await browser.newPage();
+    await tab.addScriptTag({ content: bundle.outputFiles[0].text });
+    const results = await tab.evaluate(() => {
+      const { retry } = window as Window & { retry: (seen: string, now: string, node: number[]) => boolean };
+      const cases: [string, number[]][] = [
+        ["<main><ul><li><b>A</b><li>B</ul></main>", [0, 0, 0, 0]],
+        ["<main><p>B<section><b>A</b></section></main>", [0, 1, 0]],
+        ["<main><table><tr><td>A</td><td>B</td></tr></table></main>", [0, 0, 0, 0, 0]],
+        ["<main><ul><li>B<li><table><tr><td>A</td></tr></table></ul></main>", [0, 0, 1, 0, 0, 0, 0]],
+      ];
+      return cases.map(([seen, node]) => [retry(seen, seen.replace("B", "Bc"), node),
+        retry(seen, seen.replace("A", "other"), node)]);
+    });
+    assert.deepEqual(results, Array.from({ length: 4 }, () => [true, false]));
+  } finally { await browser.close(); }
 });

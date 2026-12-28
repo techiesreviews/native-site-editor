@@ -347,7 +347,8 @@ export function createGuestEditBar(options: GuestEditBarOptions) {
       } else return false;
       return true;
     },
-    /** The guest typed: letter `seq` (their frame's numbering) went to Lex's tab. */
+    interrupt() { asks.close(); },
+    /** The guest typed: letter `seq` (their guest page's numbering) went to Lex's tab. */
     typing(seq: number) { textEdits.typing(seq); },
     close() {
       closed = true;
