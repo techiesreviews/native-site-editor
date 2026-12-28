@@ -21,12 +21,14 @@ class FakeElement {
   addEventListener(name: string, handler: () => void) { if (name === "click") this.click = handler; }
 }
 
+const fakeDocument = { createElement: () => new FakeElement() } satisfies { createElement(tag: string): FakeElement };
+
 test("a slow copy shows its check for the full time beside newer words", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement: () => new FakeElement() } });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: fakeDocument });
   let finishWrite!: () => void;
   const write = new Promise<void>(resolve => { finishWrite = resolve; });
-  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => write } });
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => write } satisfies Pick<Clipboard, "writeText"> });
   t.after(() => { Reflect.deleteProperty(globalThis, "document"); Reflect.deleteProperty(navigator, "clipboard"); });
   const recovery = guestRecovery(() => {});
   const keep = (after: string) => {
@@ -51,4 +53,18 @@ test("a slow copy shows its check for the full time beside newer words", async t
   t.mock.timers.tick(500);
   assert.equal(button.title, "Copy unconfirmed text");
   assert.equal(words.textContent, "second");
+});
+
+test("an older sharing tab confirming words after a reload hides the copy box", t => {
+  Object.defineProperty(globalThis, "document", { configurable: true, value: fakeDocument });
+  t.after(() => { Reflect.deleteProperty(globalThis, "document"); });
+  const recovery = guestRecovery(() => {});
+  const copy = guestCopy(recovery);
+  recovery.type({ t: "edit", seq: 1, session: 1, edit: { path: "index.html", node: [0], before: "", after: "late", live: true } });
+  recovery.ready();
+  copy.show();
+  assert.equal(copy.box.hidden, false);
+  recovery.posted(1, 1, false);
+  copy.show();
+  assert.equal(copy.box.hidden, true);
 });

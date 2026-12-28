@@ -10,6 +10,7 @@
 // guests do not move to other pages themselves.
 
 import "./theme.css";
+import "./ui/icon-button/standalone.css";
 import "./ui/inline-field/inline-field.css";
 import "./ui/row-menu/row-menu.css";
 import "./components/person-chip.css";

@@ -2,6 +2,6 @@
 @layer tokens, elements, components;
 
 @layer elements {
-  .icon-button:not(:disabled) { cursor: pointer; }
+  .icon-button:not(:disabled, [aria-disabled="true"]) { cursor: pointer; }
   .icon-button:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 }
