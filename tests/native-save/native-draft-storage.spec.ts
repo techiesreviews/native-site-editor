@@ -131,10 +131,12 @@ test("a paste survives reload while a checked draft write still holds the store"
   const textbox = page.locator('#content [role="textbox"]').first();
   await expect(textbox).toBeAttached({ timeout: 20_000 });
   const edited = indexSource.replace("A native browser preview", "A paste before closing");
-  await page.evaluate(async text => {
-    await navigator.clipboard.writeText(text);
-    // Keep the editor's next checked transaction open until the old page goes away.
-    const get = IDBObjectStore.prototype.get;
+  await textbox.evaluate(el => (el as HTMLElement).focus());
+  await page.keyboard.press("ControlOrMeta+A");
+  const pasted = await page.evaluate(async text => {
+    const { getMountedSource } = await import("/src/components/source-editor.ts");
+    // Hold the checked transaction open until it commits or the old page goes away.
+    const get = Object.getOwnPropertyDescriptor(IDBObjectStore.prototype, "get")!.value as IDBObjectStore["get"];
     IDBObjectStore.prototype.get = function (key) {
       if (this.name === "drafts" && this.transaction.mode === "readwrite") {
         IDBObjectStore.prototype.get = get;
@@ -149,10 +151,13 @@ test("a paste survives reload while a checked draft write still holds the store"
       }
       return get.call(this, key);
     };
+    // A tab can close before the next task. The paste must reach the source during the event.
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    return getMountedSource("index.html") === text;
   }, edited);
-  await textbox.evaluate(el => (el as HTMLElement).focus());
-  await page.keyboard.press("ControlOrMeta+A");
-  await page.keyboard.press("ControlOrMeta+V");
+  expect(pasted).toBe(true);
   await page.waitForFunction(() => sessionStorage.getItem("checking") === "yes");
   await page.reload();
   await expect(page.frameLocator(".native-preview-frame").locator(".hero h1")).toBeVisible({ timeout: 30_000 });
