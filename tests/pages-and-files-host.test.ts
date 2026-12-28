@@ -10,7 +10,8 @@ import type { ExplorerHost, PagesAndFilesPorts } from "../src/pages-and-files-ho
 import { textBlobSha } from "../src/file-changes.ts";
 import type { Notices, Repo, Session, View } from "../src/host-modules.ts";
 import { newFilePath, newFolderPath, renamedPath } from "../src/native-create.ts";
-import { NATIVE_HOME_PAGE } from "../shared/native-project.ts";
+import { MEDIA_RECORDS_PATH } from "../shared/media-records-path.ts";
+import { NATIVE_CONFIG_PATH, NATIVE_HOME_PAGE } from "../shared/native-project.ts";
 import { nativePageRoute } from "../shared/native-routes.ts";
 import { parentProblem } from "../shared/site-rules.ts";
 import { createWorkspaceSession, type SessionStamp } from "../src/workspace-session.ts";
@@ -211,9 +212,25 @@ test("after a save and reload the first redraw still has the hero even when only
   assert.equal(f.runtime.source(path), text);
 });
 
+test("dropping a saved settings draft keeps the site address and its subfolder", async (t) => {
+  const f = setup();
+  const content = '{"site":{"url":"https://example.github.io/site"}}';
+  const sha = await textBlobSha(content);
+  forget(t, NATIVE_CONFIG_PATH);
+  f.open(SCOPE);
+  f.appStore.snapshot.value = { ...SNAPSHOT, tree: [] };
+  f.runtime.engaged = true;
+  f.late.entryAt = f.late.found = path => ({ path, type: "blob", mode: "100644", sha });
+  draftStore().save({ ...SCOPE, version: 1, path: NATIVE_CONFIG_PATH, baseSha: null, original: "", content, updatedAt: 0 });
+  assert.equal(f.runtime.prefix(), "/site");
+  await f.host.savePublish.checkDeleted(holds);
+  assert.equal(draftStore().get(SCOPE, NATIVE_CONFIG_PATH), undefined);
+  assert.equal(f.runtime.prefix(), "/site");
+});
+
 test("a draft dropped as GitHub's version leaves its text to the open site, for a site file still at that blob", async (t) => {
   const text = "<h1>Hero</h1>", sha = await textBlobSha(text);
-  const paths = ["kept.html", "moved-on.html", "notes.md"];
+  const paths = ["kept.html", "moved-on.html", MEDIA_RECORDS_PATH, "notes.md"];
   const drop = async (engaged: boolean) => {
     const f = setup();
     f.open(SCOPE);
@@ -225,11 +242,11 @@ test("a draft dropped as GitHub's version leaves its text to the open site, for 
     for (const path of paths) draftStore().save({ ...SCOPE, version: 1, path, baseSha: null, original: "", content: text, updatedAt: 0 });
     await f.host.savePublish.checkDeleted(holds);
     assert.deepEqual(draftStore().list(SCOPE), []);
-    return [...f.runtime.base.sources];
+    return new Map(f.runtime.base.sources);
   };
   forget(t, ...paths);
-  assert.deepEqual(await drop(true), [["kept.html", text]]);
-  assert.deepEqual(await drop(false), [], "no site open");
+  assert.deepEqual(await drop(true), new Map([["kept.html", text], [MEDIA_RECORDS_PATH, text]]));
+  assert.deepEqual(await drop(false), new Map(), "no site open");
 });
 
 test("a home page drafted in a site-less repository opens the project again, and the wait it gives clears after", async (t) => {
