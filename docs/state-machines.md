@@ -880,7 +880,8 @@ Type: implicit. Tests: tests/live-session.test.ts.
 
 - The sharing tab checks each numbered retry in the same queue as the original letter. A repeated number never writes twice.
 - The sharing tab answers numbered edits from known guests even when it refuses the text or the place. Only a positive receipt confirms a write. The render number for typing also advances after a refusal so the frame can show the current page.
-- A retry needs the original page, the same element and the expected words at the moment of writing. If the check fails, the guest can copy the words.
+- At the moment of writing, a retry needs the expected words and the same sequence of opening tags at each level down to the element. A change to a matching neighbour can make the position ambiguous. The guest can copy the words if the check fails. Changes to unrelated text can still go through.
+- Picture, link, heading, size and bold changes check the same position against the render they name when the opening tag has copies.
 - After a drop every guest gets the whole page again.
 - A session ends when another site opens.
 

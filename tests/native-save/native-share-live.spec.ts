@@ -977,3 +977,66 @@ test("guest typing survives a frame reload, one Undo and a dropped connection", 
     expect(pageErrors).toEqual([]);
   } finally { await anna.context.close(); }
 });
+
+test("a guest can copy a dropped edit after the first of two identical sections disappears", async ({ page: lex, context, browser, baseURL }) => {
+  test.setTimeout(90_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openEditor(lex, baseURL);
+  await editorMounted(lex);
+  const section = '<section class="twin"><p>Fresh bread</p></section>';
+  const replace = (expected: string, text: string) => lex.evaluate(async ({ expected, text }) => {
+    const modulePath = "/src/components/source-editor.ts";
+    const editor: typeof import("../../src/components/source-editor") = await import(modulePath);
+    const path = "index.html", start = editor.getMountedSource(path)?.indexOf(expected) ?? -1;
+    if (start < 0) throw new Error("Missing section in the shared page.");
+    editor.replaceActiveRange({ path, start, end: start + expected.length, expected, text });
+  }, { expected, text });
+  await replace("</h1>", "</h1>" + section + section);
+  const link = await share(lex);
+  const anna = await guest(browser);
+  try {
+    await anna.context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    let cut = async () => {};
+    let block = false, missing = 0, hold = false;
+    const held: (() => void)[] = [];
+    await anna.page.routeWebSocket(/\/api\/live\/guest/, socket => {
+      const server = socket.connectToServer();
+      cut = () => server.close({ code: 4000 });
+      socket.onMessage(message => {
+        if (block && typeof message !== "string") { missing++; return; }
+        server.send(message);
+      });
+      server.onMessage(message => {
+        if (hold && typeof message !== "string") held.push(() => socket.send(message));
+        else socket.send(message);
+      });
+    });
+    const frame = await joins(anna, link, "Anna");
+    const twins = frame.locator(".twin p");
+    await expect(twins).toHaveCount(2);
+    await clickOnText(twins.first());
+    await anna.page.keyboard.press("Control+End");
+    block = true;
+    await anna.page.keyboard.insertText(" today");
+    await expect(twins.first()).toHaveText("Fresh bread today");
+    await expect.poll(() => missing).toBeGreaterThan(0);
+    hold = true;
+    await cut();
+    const canvas = anna.page.locator(".live-guest__canvas");
+    await expect(canvas).toHaveAttribute("inert", "");
+    block = false;
+    await replace(section, "");
+    await expect(lex.frameLocator(".native-preview-frame").locator(".twin p")).toHaveCount(1);
+    await expect.poll(() => held.length, { timeout: 20_000 }).toBeGreaterThan(0);
+    hold = false;
+    held.splice(0).forEach(send => send());
+    await expect(canvas).not.toHaveAttribute("inert", "", { timeout: 20_000 });
+    await expect(twins).toHaveText(["Fresh bread"]);
+    expect(await source(lex)).toContain("</h1>" + section);
+    await expect(anna.page.getByRole("region", { name: "Unconfirmed text" })).toHaveText("Fresh bread today");
+    await anna.page.bringToFront();
+    await anna.page.getByRole("button", { name: "Copy unconfirmed text" }).click();
+    await expect.poll(() => anna.page.evaluate(() => navigator.clipboard.readText())).toBe("Fresh bread today");
+    expect(pageErrors).toEqual([]);
+  } finally { await anna.context.close(); }
+});
