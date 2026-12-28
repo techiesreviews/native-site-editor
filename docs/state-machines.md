@@ -857,12 +857,12 @@ Type: implicit. Tests: tests/live-session.test.ts.
 
 **Kept in**
 
-- src/live-session.ts:132 - typed, receipts
-- src/live-session.ts:136 - guests
-- src/live-session.ts:137 - ended
-- src/live-session.ts:138 - mirror
-- src/live-session.ts:140 - writing
-- src/live-session.ts:145 - resend
+- src/live-session.ts:133 - typed, receipts
+- src/live-session.ts:137 - guests
+- src/live-session.ts:138 - ended
+- src/live-session.ts:139 - mirror
+- src/live-session.ts:141 - writing
+- src/live-session.ts:146 - resend
 - src/share-control.ts:24 - state
 - src/share-control.ts:27 - run
 
@@ -891,24 +891,24 @@ Type: implicit. Tests: tests/live-session.test.ts.
 | --- | --- | --- | --- | --- |
 | not sharing | Share | starting | a site is open, not starting already | `src/share-control.ts:51` |
 | starting | room ready | sharing | the site did not change | `src/share-control.ts:66` |
-| starting | no room in time | not sharing | - | `src/live-session.ts:352` |
-| sharing | guest returns on a new socket | sharing | send the whole page even if the guest kept their name and id | `src/live-session.ts:329` |
-| sharing | numbered retry | sharing | answer a repeat from the saved result, check the place before writing a missing letter | `src/live-session.ts:217`, `src/live-session.ts:368` |
-| sharing | socket drops | reconnecting | - | `src/live-session.ts:345` |
-| reconnecting | back | sharing | whole page sent again | `src/live-session.ts:344` |
+| starting | no room in time | not sharing | - | `src/live-session.ts:354` |
+| sharing | guest returns on a new socket | sharing | send the whole page even if the guest kept their name and id | `src/live-session.ts:330` |
+| sharing | numbered retry | sharing | answer a repeat from the saved result, check the place before writing a missing letter | `src/live-session.ts:218`, `src/live-session.ts:369` |
+| sharing | socket drops | reconnecting | - | `src/live-session.ts:346` |
+| reconnecting | back | sharing | whole page sent again | `src/live-session.ts:345` |
 | sharing | Stop, or another site | ended | - | `src/share-control.ts:30` |
 
 ## Edit together: the guest side
 
 Lets an invited person see and type on the shared page.
 
-Type: implicit. Tests: tests/guest-recovery.test.ts, tests/live-session.test.ts and tests/native-save/native-share-live.spec.ts.
+Type: implicit. Tests: tests/guest-copy.test.ts, tests/guest-recovery.test.ts, tests/live-session.test.ts and tests/native-save/native-share-live.spec.ts.
 
 **Kept in**
 
-- src/live-guest.ts:156 - room and view
-- src/guest-recovery.ts:90 - left and ending
-- src/live-guest.ts:262 - ready, last
+- src/live-guest.ts:157 - room and view
+- src/guest-recovery.ts:111 - left and ending
+- src/live-guest.ts:263 - ready, last
 - src/guest-recovery.ts:11 - pending letters, words kept for copying, pause and render numbers
 
 **States**
@@ -933,20 +933,20 @@ Type: implicit. Tests: tests/guest-recovery.test.ts, tests/live-session.test.ts 
 
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
-| joining | no answer in time | joining | the form offers Join again | `src/live-guest.ts:139` |
-| joining | first page | in | frame ready | `src/live-guest.ts:282` |
-| in | frame reloads | in | show unanswered words until confirmed and start a new Undo group | `src/guest-recovery.ts:41` |
-| drawing or recovering | frame reloads | same | ignore old draws and continue recovery on the new frame | `src/live-guest.ts:294` |
-| joining, in, drawing or recovering | socket drops or send fails | reconnecting | pause and forget old draws | `src/live-guest.ts:159`, `src/live-guest.ts:175` |
-| reconnecting | sharing tab lost | reconnecting | try again during its grace period | `src/live-guest.ts:183` |
-| reconnecting | retry after HTTP 410 also says sharing ended | ended | stop waiting immediately | `src/live-guest.ts:194` |
-| reconnecting | whole page arrives | drawing | includes components and styles | `src/live-guest.ts:327` |
-| drawing | frame confirms this draw | recovering | pending letters and a host that checks retries | `src/guest-recovery.ts:65` |
-| drawing or recovering | frame confirms this draw | in | the page covers every retry. Keep words without a receipt for copying | `src/guest-recovery.ts:65` |
-| recovering | no further page covers the retry within ten seconds | in | the guest already saw a fresh page. Keep unanswered words for copying | `src/guest-recovery.ts:81` |
-| in | the sharing tab says late that kept words were written | in | take those words out of the box | `src/guest-recovery.ts:44` |
-| in or ended | Copy | same | show the check for 2.5 seconds and clear only the words the clipboard accepted | `src/guest-recovery.ts:30` |
-| any | session ends or grace runs out | ended | finish typing and keep unconfirmed text in the end note | `src/live-guest.ts:168` |
+| joining | no answer in time | joining | the form offers Join again | `src/live-guest.ts:140` |
+| joining | first page | in | frame ready | `src/live-guest.ts:283` |
+| in | frame reloads | in | show unanswered words until the sharing tab answers and start a new Undo group | `src/guest-recovery.ts:41` |
+| drawing or recovering | frame reloads | same | ignore old draws and continue recovery on the new frame | `src/live-guest.ts:295` |
+| joining, in, drawing or recovering | socket drops or send fails | reconnecting | pause and forget old draws | `src/live-guest.ts:160`, `src/live-guest.ts:176` |
+| reconnecting | sharing tab lost | reconnecting | try again during its grace period | `src/live-guest.ts:184` |
+| reconnecting | retry after HTTP 410 also says sharing ended | ended | stop waiting immediately | `src/live-guest.ts:195` |
+| reconnecting | whole page arrives | drawing | includes components and styles | `src/live-guest.ts:331` |
+| drawing | frame confirms this draw | recovering | pending letters and a host that checks retries | `src/guest-recovery.ts:84` |
+| drawing or recovering | frame confirms this draw | in | the page covers every retry. Keep words without a receipt for copying | `src/guest-recovery.ts:84` |
+| recovering | no further page covers the retry within ten seconds | in | the guest already saw a fresh page. Keep unanswered words for copying | `src/guest-recovery.ts:100` |
+| in | a late answer confirms a write or refuses connected typing after a reload | in | take those words out of the box | `src/guest-recovery.ts:59` |
+| in or ended | Copy | same | show the check for 2.5 seconds and clear only the words the clipboard accepted | `src/guest-copy.ts:50` |
+| any | session ends or grace runs out | ended | finish typing and keep unconfirmed text in the end note | `src/live-guest.ts:169` |
 
 ## Typing on the page
 
