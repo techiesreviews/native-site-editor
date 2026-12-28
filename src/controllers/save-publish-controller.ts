@@ -23,6 +23,8 @@ export interface SavePublishPorts {
   foldIn?(commit: string, live: () => boolean): Promise<boolean>;
   findEntry(path: string): Promise<TreeEntry | undefined>;
   forget(scope: DraftScope, path: string): void;
+  /** The draft of `path` is about to go as GitHub's version: `text` is the file's text at blob `sha`. */
+  settled(path: string, text: string, sha: string): void;
   /** The draft of `path` went (discarded, or found to be GitHub's version): no one is named for it (src/save-authors.ts). */
   forgetAuthors(scope: DraftScope, path: string): void;
   /** The drafts' listings, the file tree and the native preview, drawn again. */
@@ -244,7 +246,12 @@ export function createSavePublishController(ports: SavePublishPorts) {
     }
     deletedUpstream = new Set(settleDeletedUpstream(store, scope, drafts, missing));
     const left = store.list(scope).filter((draft) => entries.has(draft.path) && !deletedUpstream.has(draft.path));
-    const dropped = await pruneUnchanged(store, scope, left, (path) => entries.get(path)).catch(() => []);
+    const dropped = await pruneUnchanged(store, scope, left, (path) => entries.get(path), undefined, (path, text, sha) => {
+      // A newer load may be showing this draft instead of reading the file. Let that load settle it.
+      if (!live(was, false)) return false;
+      ports.settled(path, text, sha);
+      return true;
+    }).catch(() => []);
     // A save's refresh may adopt a snapshot meanwhile; pruned drafts are gone either way.
     if (!live(was, false)) return;
     for (const path of dropped) { ports.forget(scope, path); ports.forgetAuthors(scope, path); }
