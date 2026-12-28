@@ -183,7 +183,7 @@ test("the parts list names both parts with their files, from their folders' part
   for (const [id, name] of [["icon-button", "Icon button"], ["text-button", "Text button"]]) {
     assert.equal((JSON.parse(read(`src/ui/${id}/part.json`)) as { name: string }).name, name);
     const entry = list.slice(list.indexOf(`### ${name}\n`), list.indexOf("\n### ", list.indexOf(`### ${name}\n`) + 1));
-    assert.match(entry, new RegExp(`- \\*\\*Code:\\*\\* \`src/ui/${id}/${id}\\.ts\`\n- \\*\\*Styles:\\*\\* \`src/ui/${id}/${id}\\.css\`\n- \\*\\*Options:\\*\\* \`src/ui/${id}/${id}-options\\.ts\`\n`));
+    assert.match(entry, new RegExp(`- \\*\\*Code:\\*\\* \`src/ui/${id}/${id}\\.ts\`\n- \\*\\*Styles:\\*\\* \`src/ui/${id}/${id}\\.css\`(?:, \`src/ui/${id}/standalone\\.css\`)?\n- \\*\\*Options:\\*\\* \`src/ui/${id}/${id}-options\\.ts\`\n`));
   }
 });
 
