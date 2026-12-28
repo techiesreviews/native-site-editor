@@ -1,6 +1,5 @@
 // The same selectable text and copy action sit in the guest bar and the end note.
 import "./ui/icon-button/icon-button.css";
-import "./ui/icon-button/standalone.css";
 import { iconButton } from "./ui/icon-button/icon-button";
 import { setIcon } from "./icons";
 import type { guestRecovery } from "./guest-recovery";
