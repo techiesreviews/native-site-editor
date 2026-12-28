@@ -245,3 +245,17 @@ test("an ended retry confirms a 410 but a lost host keeps the full grace period"
   assert.equal(rejoinGuest(LIVE_HOST_LOST, true, "ended"), true);
   assert.equal(rejoinGuest(LIVE_HOST_LOST, true, "invalid"), false);
 });
+
+test("a connected refusal after a reload clears only that frame's outstanding words", () => {
+  const { recovery } = guest();
+  recovery.type(letter(1, "dropped"));
+  recovery.drop();
+  recovery.posted(1, 0, false);
+  recovery.drawn(1);
+  recovery.type(letter(2, "overlap"));
+  recovery.ready();
+  assert.equal(recovery.refused(), "dropped\noverlap");
+  assert.equal(recovery.receipt(1, false), false);
+  assert.equal(recovery.receipt(2, false), true);
+  assert.equal(recovery.refused(), "dropped");
+});
