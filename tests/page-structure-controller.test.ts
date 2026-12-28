@@ -769,3 +769,36 @@ test("a retry can follow earlier letters and unrelated typing but refuses a chan
   assert.equal(check(now, locateNativeElementRange), true);
   assert.equal(check(now.replace(">A<", ">Changed<"), locateNativeElementRange), false);
 });
+
+test("guest retries follow the browser's repaired lists, paragraphs and tables", async () => {
+  const { build } = await import("esbuild");
+  const { chromium } = await import("@playwright/test");
+  const bundle = await build({
+    stdin: { contents: `
+      import { recoveryCheck } from "./src/live-session";
+      import { locateNativeElementRange } from "./src/native-source-location";
+      globalThis.retry = (seen, now, node) => recoveryCheck(seen, {
+        path: "index.html", node, before: "A", after: "AB", live: true
+      })(now, locateNativeElementRange);
+    `, resolveDir: process.cwd() },
+    bundle: true, write: false, format: "iife", platform: "browser",
+    loader: { ".css": "empty", ".svg": "text" },
+  });
+  const browser = await chromium.launch();
+  try {
+    const tab = await browser.newPage();
+    await tab.addScriptTag({ content: bundle.outputFiles[0].text });
+    const results = await tab.evaluate(() => {
+      const { retry } = window as Window & { retry(seen: string, now: string, node: number[]): boolean };
+      const cases: [string, number[]][] = [
+        ["<main><ul><li><b>A</b><li>B</ul></main>", [0, 0, 0, 0]],
+        ["<main><p>B<section><b>A</b></section></main>", [0, 1, 0]],
+        ["<main><table><tr><td>A</td><td>B</td></tr></table></main>", [0, 0, 0, 0, 0]],
+        ["<main><ul><li>B<li><table><tr><td>A</td></tr></table></ul></main>", [0, 0, 1, 0, 0, 0, 0]],
+      ];
+      return cases.map(([seen, node]) => [retry(seen, seen.replace("B", "Bc"), node),
+        retry(seen, seen.replace("A", "other"), node)]);
+    });
+    assert.deepEqual(results, Array.from({ length: 4 }, () => [true, false]));
+  } finally { await browser.close(); }
+});
