@@ -42,8 +42,16 @@ test("a kept instance is read again once its template, the site or its page chan
       const withCard = () => ({ routes: { "/": path }, components: { "site-card": template } });
       let site: { routes: Record<string, string>; components: Record<string, string> } = withCard();
       const m = instanceCacheWorkspace({ branch: { ...sources }, open: path, site });
-      // Only the editor ports a structure read reaches.
-      const editor = { isMounted: () => true, captureHistoryHost: () => ({ isCurrent: () => true }) } satisfies Partial<SourceEditor>;
+      // Only the editor ports a row uses to read and type.
+      const editor = { isMounted: () => true, captureHistoryHost: () => ({ isCurrent: () => true }),
+        prepareHistorySources: () => ({ isCurrent: () => true, apply: () => true, undo: () => true, redo: () => true }),
+        replaceActiveRange({ path, start, end, text, expected }) {
+          const source = sources[path];
+          if (source.slice(start, end) !== expected) throw new Error("Wrong text replaced");
+          sources[path] = source.slice(0, start) + text + source.slice(end);
+        },
+        closeActiveEditGroup() {},
+      } satisfies Partial<SourceEditor>;
       // A Structure read builds neither list; a field reads each once (ticket 38).
       const calls = { links: 0, images: 0 };
       // Nor does it read the whole site: Page Structure asks per row after every letter typed.
@@ -93,12 +101,26 @@ test("a kept instance is read again once its template, the site or its page chan
       out.filledMoved = filled();
       sources[path] = sources[path].replace("Two", "");
       out.emptied = filled();
+      // Typing in a text row and a slot reads just the page and its watched template.
+      sources[path] = "<main><p>Hello</p><site-card>One</site-card></main>";
+      siteReads = 0;
+      const row = tools.textRow(path, [0, 0])!.open()!;
+      row.write("text", "Hello!");
+      row.close();
+      const slot = tools.structure(path, [0, 1])!.openSlotEdit("")!;
+      slot.write("text", "Two");
+      out.edited = sources[path];
+      sources[template] = "<article>Changed</article>";
+      out.stale = slot.stale();
+      slot.close();
+      out.writeReads = siteReads;
       return out;
     });
     assert.deepEqual(result, {
       listsUnread: { links: 0, images: 0 }, lists: [["/"], ["/images/a.jpg"]], listsRead: { links: 1, images: 1 }, listsAgain: [1, 1], listsReadOnce: { links: 1, images: 1 },
       first: [""], again: [""], templateChanged: ["", "x"], notComponent: undefined,
       movedAway: undefined, pastEnd: undefined, movedTo: ["data-tone=dark"], host: [0, 1], attributeChanged: ["data-tone=light"],
+      edited: "<main><p>Hello!</p><site-card>Two</site-card></main>", stale: true, writeReads: 0,
       siteReads: 0, filled: [true, false], filledMoved: [true, false], emptied: [false, false],
     });
   } finally {

@@ -87,10 +87,21 @@ export interface NativeSiteState {
   paintWaiters: { request: number; run: () => void }[];
 }
 
+// Component styles arrive after the site opens. Index their paths again only when the map changes.
+class ComponentStyles extends Map<string, string> {
+  private paths?: Set<string>;
+  hasPath(path: string) { return (this.paths ??= new Set(this.values())).has(path); }
+  override set(tag: string, path: string) { this.paths = undefined; return super.set(tag, path); }
+  override delete(tag: string) { this.paths = undefined; return super.delete(tag); }
+  override clear() { this.paths = undefined; super.clear(); }
+}
+
 export function createNativeSiteRuntime(ports: NativeSiteRuntimePorts) {
   // The loaded native site: its pages by route and its components by tag,
   // read from the repository's files (shared/native-project.ts).
   let nativeSite: NativeSite | undefined;
+  let sitePaths: Set<string> | undefined;
+  const componentStyles = new ComponentStyles();
   // True whenever the project is native (it has `index.html` at its root),
   // even when its sources fail to load: the preview then shows the error
   // instead of the plain file browser.
@@ -108,7 +119,7 @@ export function createNativeSiteRuntime(ports: NativeSiteRuntimePorts) {
   let nativeBaseBlobs: { commit: string; shas: Map<string, string> }[] = [];
   let request = 0;
   const state: NativeSiteState = {
-    opaqueText: new Map(), componentStyles: new Map(), missingComponentStyles: new Set(), componentStyleRequests: new Set(),
+    opaqueText: new Map(), componentStyles, missingComponentStyles: new Set(), componentStyleRequests: new Set(),
     styleFiles: new Set(), missingStyleFiles: new Set(), styleFileRequests: new Set(), unreadable: new Map(), projectWarnings: [],
     get request() { return request; }, textIndexing: undefined, textIndexScope: "", textIndexed: false, releaseTextIndex: undefined, shownRequests: new Map(),
     assets: new Map(), missingAssets: new Set(), assetRequests: new Map(), assetRequestId: 0, draftAssets: new Set(),
@@ -141,8 +152,8 @@ export function createNativeSiteRuntime(ports: NativeSiteRuntimePorts) {
   function nativeSiteSource(path: string): string | undefined {
     const site = nativeSite;
     if (!site) return undefined;
-    const holds = (files: Record<string, string>) => Object.values(files).includes(path);
-    const drawn = holds(site.routes) || holds(site.components) || [...state.componentStyles.values()].includes(path);
+    sitePaths ??= new Set(nativeSitePaths(site));
+    const drawn = sitePaths.has(path) || componentStyles.hasPath(path);
     if (!drawn && !state.styleFiles.has(path) && !state.missingStyleFiles.has(path)) return undefined;
     return textNow(path) ?? (drawn ? "" : undefined);
   }
@@ -275,6 +286,7 @@ export function createNativeSiteRuntime(ports: NativeSiteRuntimePorts) {
 
   function deactivateNative() {
     nativeSite = undefined;
+    sitePaths = undefined;
     nativeBaseFiles = [];
     nativeBaseBlobs = [];
     nativeEngaged = false;
@@ -290,7 +302,7 @@ export function createNativeSiteRuntime(ports: NativeSiteRuntimePorts) {
 
   return {
     get site() { return nativeSite; },
-    set site(site: NativeSite | undefined) { nativeSite = site; },
+    set site(site: NativeSite | undefined) { nativeSite = site; sitePaths = undefined; },
     get engaged() { return nativeEngaged; },
     set engaged(engaged: boolean) { nativeEngaged = engaged; },
     /** GitHub's layer: the texts read from the branch and every file on it. */

@@ -54,6 +54,30 @@ test("a source is the mounted editor's, then the draft's, then GitHub's", () => 
   assert.equal(runtime.source("missing.html"), undefined);
 });
 
+test("row reads reuse the site paths but follow changes to the site, mounted text and component styles", () => {
+  const mounted: Record<string, string> = {};
+  const { runtime } = setup([], mounted);
+  let scans = 0;
+  const routes = new Proxy({ "/": "index.html" }, { ownKeys(target) { scans++; return Reflect.ownKeys(target); } });
+  runtime.site = { routes, components: {} };
+  const styles = runtime.state.componentStyles;
+  styles.set("site-card", "old.css");
+  assert.equal(runtime.siteSource("index.html"), "");
+  const first = scans;
+  mounted["index.html"] = "edited";
+  assert.equal(runtime.siteSource("index.html"), "edited");
+  assert.equal(runtime.siteSource("old.css"), "");
+  assert.equal(scans, first);
+  styles.set("site-card", "new.css");
+  assert.equal(runtime.siteSource("old.css"), undefined);
+  assert.equal(runtime.siteSource("new.css"), "");
+  styles.clear();
+  assert.equal(runtime.siteSource("new.css"), undefined);
+  runtime.site = { routes: { "/": "another.html" }, components: {} };
+  assert.equal(runtime.siteSource("index.html"), undefined);
+  assert.equal(runtime.siteSource("another.html"), "");
+});
+
 test("one site file's source is what the whole site's sources hold for it", () => {
   const { runtime } = setup([draft("about.html", "drafted about"), draft("gone.css", "kept", { deleted: true })], { "index.html": "typed" });
   assert.equal(runtime.siteSource("index.html"), undefined);

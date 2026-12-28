@@ -452,12 +452,12 @@ export function createComponentTools(deps: ComponentDeps) {
       refuse("Open the page with this instance to change it.");
       return false;
     }
-    const source = deps.sources()[path] ?? "";
+    const source = sourceOf(path) ?? "";
     // A synthesized image and its missing site file must share a guarded receipt.
     const prefix = deps.prefix();
     if (placeholderImageCreates(deps.edits.peek, edits.map(edit => edit.text).join(""), prefix).length) {
       const since = proof?.since ?? deps.edits.stamp();
-      const templates = Object.values(site()?.components ?? {}).map(path => ({ path, source: deps.sources()[path] }));
+      const templates = Object.values(site()?.components ?? {}).map(path => ({ path, source: sourceOf(path) }));
       void deps.edits.run(r => {
         if (r.source(path) !== source || nativeSitePrefix(r.source(NATIVE_CONFIG_PATH)) !== prefix
           || templates.some(template => r.source(template.path) !== template.source)) return { refuse: STALE_MESSAGE };
@@ -486,7 +486,7 @@ export function createComponentTools(deps: ComponentDeps) {
   function live(path: string, edit: RangeEdit, message: string, next: number[]) {
     const editor = deps.editor();
     if (!editor || !editable(path)) return;
-    const source = deps.sources()[path] ?? "";
+    const source = sourceOf(path) ?? "";
     if (placeholderImageCreates(deps.edits.peek, edit.text, deps.prefix()).length) {
       change(path, [edit], message, next);
       return;
@@ -1748,7 +1748,7 @@ export function createComponentTools(deps: ComponentDeps) {
     if (!initialProof) return;
     let expected = scope.source, closed = false, wrote = false, writing = false, lastNode: number[] | undefined;
     // The watched file as it was: an edit to it (an agent, the code pane) ends the session too.
-    const watchedAtOpen = scope.watch === undefined ? undefined : deps.sources()[scope.watch];
+    const watchedAtOpen = scope.watch === undefined ? undefined : sourceOf(scope.watch);
     // Closes this session's undo group in its own scope, even after a branch switch mounted another.
     const closeOwnGroup = typeof editor.editGroupCloser === "function" ? editor.editGroupCloser(path) : undefined;
     let proof = initialProof;
@@ -1763,7 +1763,7 @@ export function createComponentTools(deps: ComponentDeps) {
       if (closed) return;
       closed = true;
       ended();
-      const ownsGroup = wrote && hostProof.isCurrent() && proof.isCurrent() && deps.sources()[path] === expected && stamp.holds() && deps.editor() === editor;
+      const ownsGroup = wrote && hostProof.isCurrent() && proof.isCurrent() && sourceOf(path) === expected && stamp.holds() && deps.editor() === editor;
       proof.dispose?.();
       if (ownsGroup) editor.closeActiveEditGroup(path);
       else if (wrote) closeOwnGroup?.();
@@ -1771,7 +1771,7 @@ export function createComponentTools(deps: ComponentDeps) {
     const reject = () => { close(); return false; };
     const cancel = () => {
       if (closed) return false;
-      const owns = wrote && hostProof.isCurrent() && proof.isCurrent() && deps.sources()[path] === expected && stamp.holds() && deps.editor() === editor;
+      const owns = wrote && hostProof.isCurrent() && proof.isCurrent() && sourceOf(path) === expected && stamp.holds() && deps.editor() === editor;
       closed = true;
       ended();
       proof.dispose?.();
@@ -1788,7 +1788,7 @@ export function createComponentTools(deps: ComponentDeps) {
       state: () => ({ expected, closed, wrote }),
       /** The source moved on without this session, or its file or scope did. */
       // (Its own write, still under way, is not "moved on": what it starts may look in here before it returns.)
-      stale: () => !writing && (closed || deps.sources()[path] !== expected || (scope.watch !== undefined && deps.sources()[scope.watch] !== watchedAtOpen)
+      stale: () => !writing && (closed || sourceOf(path) !== expected || (scope.watch !== undefined && sourceOf(scope.watch) !== watchedAtOpen)
         || !hostProof.isCurrent() || !stamp.holds() || deps.editor() !== editor),
       write(value: string, part?: ComponentSlotPart) {
         if (closed) return reject();
@@ -1804,7 +1804,7 @@ export function createComponentTools(deps: ComponentDeps) {
         writing = true;
         try { live(path, edit, message, at.node); } finally { writing = false; }
         lastNode = at.node;
-        if (deps.sources()[path] !== next) return reject();
+        if (sourceOf(path) !== next) return reject();
         if (!hostProof.isCurrent()) return reject();
         const nextProof = editor.prepareHistorySources([{ path, expectedSource: next, text: next }]);
         if (!nextProof) return reject();
@@ -1884,7 +1884,7 @@ export function createComponentTools(deps: ComponentDeps) {
       const value = element && elementText(source, element);
       return element && value ? { source, element, value, node: [...nodePath] } : undefined;
     };
-    const opened = locate(deps.sources()[path] ?? "");
+    const opened = locate(sourceOf(path) ?? "");
     if (!opened) return;
     return {
       lines: opened.value.lines,
@@ -1892,10 +1892,10 @@ export function createComponentTools(deps: ComponentDeps) {
       open() {
         const stamp = deps.edits.stamp();
         const hostProof = editor.captureHistoryHost(path);
-        const initial = locate(deps.sources()[path] ?? "");
+        const initial = locate(sourceOf(path) ?? "");
         if (!hostProof || !initial || deps.editor() !== editor || !editable(path)) return;
         const read = (expected = initial.source, proof?: { isCurrent(): boolean }) => {
-          const at = deps.sources()[path] === expected && hostProof.isCurrent() && (!proof || proof.isCurrent()) && stamp.holds() && deps.editor() === editor && editable(path)
+          const at = sourceOf(path) === expected && hostProof.isCurrent() && (!proof || proof.isCurrent()) && stamp.holds() && deps.editor() === editor && editable(path)
             ? locate(expected) : undefined;
           if (!at || at.element.name !== initial.element.name) { refuse("The text changed meanwhile; edit it again."); return; }
           return at;
