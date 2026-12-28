@@ -283,3 +283,15 @@ test("guest changes cannot move to the remaining copy of a section", async () =>
   assert.ok("refuse" in guestBoldPlan(path, [0, 0, 3], true, seen, whole, at)(r));
   assert.ok("refuse" in guestSizePlan(path, [0, 0, 3], "l", seen, ["styles.css"], at)(r));
 });
+
+test("Bold on a repeated tag survives typing in another paragraph", () => {
+  const seen = "<main><p>A</p><p>B</p></main>";
+  const now = seen.replace(">B<", ">Bc<");
+  const plan = guestBoldPlan("index.html", [0, 0], true, seen, whole, elements);
+  assert.match(apply(now, plan(reads({ "index.html": now }))), /<strong>A<\/strong>/);
+});
+
+test("a unique picture stays editable when a section is inserted after its parent", () => {
+  const now = page.replace("</main>", "</main><section>New</section>");
+  assert.equal(sameGuestElement(page, now, [0, 1], "img", locate), true);
+});
