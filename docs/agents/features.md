@@ -49,7 +49,7 @@ its number unused.
 
 ### F-setup-03 Create a site from the Starter site or a Blank page
 - Try: In the wizard's Create your site, name a new site and pick the Starter site; then try a Blank page in an empty repository.
-- Good: The repository is made, the starter shows at once and is saved as the first commit; a taken name is an inline error and the form stays.
+- Good: The repository is made and the starter shows at once. Its sections stay visible after the first save and reload. A taken name is an inline error and the form stays.
 - Files: `src/components/start-site.ts`, `src/setup-actions.ts`, `shared/starting-point.ts`, `worker/starter.ts`, `worker/first-commit.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-static-starter-create.spec.ts`

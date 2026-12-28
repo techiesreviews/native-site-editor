@@ -210,6 +210,7 @@ Type: implicit. Tests: tests/save-publish-controller.test.ts covers held notices
 - Only the newest check, refresh or question may write.
 - A push notice that comes during this tab's own save waits for that save.
 - The head never goes back to the commit before this tab's save.
+- Before dropping a draft that matches GitHub, the editor keeps its text for the preview. The text index may have skipped that file. If another load has started, that load decides whether to drop the draft (tests/native-save/native-static-starter-create.spec.ts).
 
 **Moves**
 
