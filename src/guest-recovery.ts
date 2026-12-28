@@ -24,7 +24,7 @@ export function guestRecovery(send: (message: GuestMessage) => void) {
     draws.clear();
     recovering = 0;
   };
-  const resume = () => { finish(); resumedAt = highest; paused = false; };
+  const resume = () => { finish(); resumedAt = highest; outage++; paused = false; };
   return {
     paused: () => paused,
     retrying: () => recovering > 0,
@@ -55,11 +55,11 @@ export function guestRecovery(send: (message: GuestMessage) => void) {
       if (!paused) send(letter);
       return letter.seq;
     },
-    /** True when words offered for copying turned out to be written after all: a slow sharing tab answers late. */
+    /** A late answer settles a reload. Only a confirmed write clears words from a drop. */
     receipt(seq: number, done: boolean) {
       const letter = pending.get(seq);
       if (!letter) {
-        const late = done ? [...kept].find(([, held]) => held.seq === seq) : undefined;
+        const late = done || !paused && seq > resumedAt ? [...kept].find(([, held]) => held.seq === seq) : undefined;
         return late ? kept.delete(late[0]) : false;
       }
       if (done || !paused) pending.delete(seq);
