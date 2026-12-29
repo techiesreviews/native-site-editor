@@ -244,9 +244,18 @@ export function createSavePublishController(ports: SavePublishPorts) {
       // Unknown: a save reports it instead.
       return;
     }
-    deletedUpstream = new Set(settleDeletedUpstream(store, scope, drafts, missing));
+    // A new load can start while the next file is compared. Clear credits with each removal.
+    const settling = {
+      get: (scope: DraftScope, path: string) => store.get(scope, path),
+      remove(scope: DraftScope, path: string) {
+        if (!live(was, false) || !store.remove(scope, path)) return false;
+        ports.forgetAuthors(scope, path);
+        return true;
+      },
+    };
+    deletedUpstream = new Set(settleDeletedUpstream(settling, scope, drafts, missing));
     const left = store.list(scope).filter((draft) => entries.has(draft.path) && !deletedUpstream.has(draft.path));
-    const dropped = await pruneUnchanged(store, scope, left, (path) => entries.get(path), undefined, (path, text, sha) => {
+    const dropped = await pruneUnchanged(settling, scope, left, (path) => entries.get(path), undefined, (path, text, sha) => {
       // A newer load may be showing this draft instead of reading the file. Let that load settle it.
       if (!live(was, false)) return false;
       ports.settled(path, text, sha);
@@ -254,7 +263,7 @@ export function createSavePublishController(ports: SavePublishPorts) {
     }).catch(() => []);
     // A save's refresh may adopt a snapshot meanwhile; pruned drafts are gone either way.
     if (!live(was, false)) return;
-    for (const path of dropped) { ports.forget(scope, path); ports.forgetAuthors(scope, path); }
+    for (const path of dropped) ports.forget(scope, path);
     if (dropped.length || deletedUpstream.size || missing.size) ports.redraw();
   }
   // Run after the first paint, or at once by a file opened before then that needs it.
