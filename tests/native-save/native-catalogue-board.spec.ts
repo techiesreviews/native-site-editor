@@ -1,4 +1,5 @@
 import { expect, test, webkit, type Locator, type Page } from "@playwright/test";
+import { checkLayout } from "../../scripts/agents/shots/layout-check";
 
 // The catalogue board (catalogue.html, atomic catalogue ticket 05): fly to a part from the outline, change an option,
 // Approve it, and the mark reaches src/catalogue/approvals.json through Save to GitHub (here the fake GitHub's demo
@@ -32,6 +33,18 @@ async function expectInView(page: Page, id: string) {
     return x > canvas.x && x < canvas.x + canvas.width && y > canvas.y && y < canvas.y + canvas.height;
   }).toBe(true);
 }
+
+test("selected catalogue titles have readable contrast in both themes", async ({ page, baseURL }) => {
+  await openBoard(page, baseURL);
+  await flyTo(page, "Sharing row");
+  const title = page.locator("#card-share-row.is-selected .cat-card__title");
+  await expect(title).toBeInViewport();
+  for (const name of ["Light", "Dark"]) {
+    await page.getByRole("group", { name: "Board colours" }).getByRole("button", { name }).click();
+    const findings = await checkLayout(page);
+    expect.soft(findings.filter(item => item.kind === "contrast" && item.text === "Sharing row"), name).toEqual([]);
+  }
+});
 
 test("flies to a part from the outline, changes an option, approves it and saves approvals.json", async ({ page, baseURL }) => {
   await openBoard(page, baseURL);

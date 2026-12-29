@@ -272,7 +272,7 @@ body:has(> .cat-board) {
   cursor: inherit;
 }
 .cat-card.is-selected .cat-card__title {
-  color: var(--primary);
+  color: var(--link);
 }
 @media (hover: hover) and (pointer: fine) {
   .cat-board:not(.is-panning) .cat-card:not(.is-selected):hover .cat-card__title {
