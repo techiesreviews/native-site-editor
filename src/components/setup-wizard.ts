@@ -138,11 +138,16 @@ export function createSetupWizard(options: SetupWizardOptions) {
 
   // The manual fallback: back on this tab, look for the repository the user made on GitHub, and carry on with it.
   let reportManual: (text: string) => void = () => undefined;
-  let lookingForManual = false;
+  let lookingForManual: { wanted: CreateChoice; explicit: boolean } | undefined;
   async function checkManual(explicit: boolean) {
     const wanted = state.manual;
-    if (!wanted || lookingForManual || destroyed) return;
-    lookingForManual = true;
+    if (!wanted || destroyed) return;
+    if (lookingForManual?.wanted === wanted) {
+      lookingForManual.explicit ||= explicit;
+      return;
+    }
+    const check = { wanted, explicit };
+    lookingForManual = check;
     try {
       const found = await options.findRepository(wanted);
       if (destroyed || state.manual !== wanted) return;
@@ -151,13 +156,13 @@ export function createSetupWizard(options: SetupWizardOptions) {
         state.repo = found;
         options.remember({ repo: found, step: "open" });
         goTo("open");
-      } else if (explicit) {
+      } else if (check.explicit) {
         reportManual(`${wanted.name} is not there yet. Create it on GitHub and give the editor access to it, then try again.`);
       }
     } catch {
-      if (explicit) reportManual("GitHub could not be asked. Try again.");
+      if (!destroyed && state.manual === wanted && check.explicit) reportManual("GitHub could not be asked. Try again.");
     } finally {
-      lookingForManual = false;
+      if (lookingForManual === check) lookingForManual = undefined;
     }
   }
   const onVisible = () => {
@@ -172,6 +177,7 @@ export function createSetupWizard(options: SetupWizardOptions) {
     confetti?.remove();
     confetti = undefined;
     relist = undefined;
+    state.manual = undefined;
     state.step = step;
     state.mode = mode;
     state.message = "";

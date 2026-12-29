@@ -49,8 +49,8 @@ its number unused.
 
 ### F-setup-03 Create a site from the Starter site or a Blank page
 - Try: In the wizard's Create your site, name a new site and pick the Starter site; then try a Blank page in an empty repository.
-- Good: The wizard creates the repository, shows the starter at once and saves it as the first commit. In an empty repository, the starter's sections stay visible after the first save and reload. A taken name is an inline error and the form stays.
-- Files: `src/components/start-site.ts`, `src/setup-actions.ts`, `shared/starting-point.ts`, `worker/starter.ts`, `worker/first-commit.ts`
+- Good: The wizard creates the repository, shows the starter at once and saves it as the first commit. In an empty repository, the starter's sections stay visible after the first save and reload. A taken name is an inline error and the form stays. If you create the repository on GitHub, "I've created it" gives an answer even while the wizard is already looking.
+- Files: `src/components/start-site.ts`, `src/components/setup-wizard.ts`, `src/setup-actions.ts`, `shared/starting-point.ts`, `worker/starter.ts`, `worker/first-commit.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-static-starter-create.spec.ts`
 - Steps: none yet (needs the wizard on an account with no site)

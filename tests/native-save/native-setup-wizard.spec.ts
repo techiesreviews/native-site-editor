@@ -337,8 +337,22 @@ test("when the editor cannot create the repository, the wizard finds the one mad
   await page.getByLabel("Repository name").fill("manual-site");
   await page.getByRole("button", { name: "Create site" }).click();
   await expect(page.getByRole("link", { name: /Create manual-site on GitHub/ })).toBeVisible({ timeout: 30_000 });
+  // Returning starts a check. A click while it waits still deserves an answer.
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let checks = 0;
+  await page.route("**/api/repositories?refresh=1", async route => {
+    checks++;
+    await held;
+    await route.continue();
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect.poll(() => checks).toBe(1);
   await page.getByRole("button", { name: "I've created it" }).click();
+  release();
   await expect(page.getByText(/manual-site is not there yet/)).toBeVisible();
+  expect(checks).toBe(1);
+  await page.unroute("**/api/repositories?refresh=1");
   // The user makes it on GitHub (an empty repository the editor has access to) and says so.
   await control(page, baseURL, { add: [{ name: "manual-site", kind: "empty" }] });
   await page.getByRole("button", { name: "I've created it" }).click();
