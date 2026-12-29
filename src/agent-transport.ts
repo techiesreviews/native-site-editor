@@ -392,7 +392,12 @@ export function createLiveTransport(options: Options) {
       const next = recovery?.state();
       if (!next) return;
       if (ownerPaused) { close(); show({ mode: "paused", message: "Remote agents are paused by the site owner." }); return; }
-      if (next.mode === "ok") { if (handshaken && socket?.readyState === 1) show({ mode: "live" }); return; }
+      if (next.mode === "ok") {
+        if (handshaken && socket?.readyState === 1) show({ mode: "live" });
+        // The previous tab can release its first retry before it tries. This owner still needs a socket.
+        else if (state.mode === "reconnecting" && !socket && !opening) void open();
+        return;
+      }
       // Quota stays recorded during manual Retry. Its lease renewal must not cancel that
       // same pending handshake; a fresh quota report invalidates current() and closes it.
       if (next.mode === "paused" || next.mode === "quota" && !(opening?.socket === socket && opening?.current())) close();

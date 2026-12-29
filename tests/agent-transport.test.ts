@@ -171,6 +171,22 @@ test("second tab is other-owner; focus keeps background owner; explicit takeover
   a.transport.stop(); b.transport.stop();
 });
 
+test("taking over before the old tab's first retry opens one connection when it lets go", async () => {
+  const f = fixture(), a = f.tab("a"), b = f.tab("b");
+  await a.transport.start(); await b.transport.start();
+  a.sockets[0].close();
+  assert.equal(a.transport.state().mode, "reconnecting");
+  await b.transport.takeover();
+  await f.tick(0);
+  assert.equal(a.transport.state().mode, "taken-over");
+  f.recoveryChanged(); f.recoveryChanged();
+  await f.tick(2_000);
+  assert.equal(b.transport.state().mode, "live");
+  assert.equal(b.sockets.length, 1);
+  assert.equal(a.sockets.length, 1);
+  a.transport.stop(); b.transport.stop();
+});
+
 test("owner closing: the remaining tab with agents on takes over by itself, with no Take over click", async () => {
   const f = fixture(), a = f.tab("a"), b = f.tab("b");
   await a.transport.start(); await b.transport.start();

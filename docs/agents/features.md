@@ -1191,7 +1191,7 @@ its number unused.
 
 ### F-agent-06 Agents stay on across tabs and reloads
 - Try: Reload, open a second tab, close the first.
-- Good: Agents come back on with no new prompt; another tab takes over by itself; Disconnect in one tab turns all off.
+- Good: Agents come back on with no new prompt; another tab takes over by itself, even before the first tab retries a lost connection. Disconnect in one tab turns all off.
 - Files: `src/agent-owner.ts`, `src/agent-resume.ts`, `src/agent-transport.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-agent-lifecycle.spec.ts`

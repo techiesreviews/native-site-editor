@@ -1691,7 +1691,7 @@ Type: implicit. Tests: tests/agent-recovery.test.ts.
 
 - One tab holds the lease.
 - At most five tries in one window.
-- A closed tab's lease runs out.
+- A closed tab's lease runs out. If it lets go before its first retry, the new owner opens one connection.
 
 **Moves**
 
