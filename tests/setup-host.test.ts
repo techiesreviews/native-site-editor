@@ -327,6 +327,26 @@ test("leaving the wizard shows the welcome page only for a signed-in account wit
   }
 });
 
+test("Continue opens a site that finished after leaving setup, only on the same welcome page", async () => {
+  for (const change of ["none", "signed out", "another account", "another site", "reopened"] as const) {
+    const f = fixture();
+    await f.setup.setupEntry.open();
+    f.wizards[0].exit();
+    const go = f.welcomeAction.all().find(element => element.textContent === "Continue with GitHub")!;
+    if (change === "reopened") await f.setup.setupEntry.open();
+    const site = repository(5, "bakery");
+    f.setup.wizardCreated = site;
+    f.repositories([site]);
+    if (change === "signed out") f.info({ user: undefined });
+    if (change === "another account") f.info({ user: { login: "other" } as SessionInfo["user"] });
+    if (change === "another site") f.open(repository(6));
+    assert.deepEqual(f.loads, []);
+    await go.click();
+    assert.deepEqual(f.loads, change === "none" ? [[site]] : [], change);
+    assert.deepEqual(replaced, change === "none" ? ["#repo=5&branch=main"] : [], change);
+  }
+});
+
 test("the wizard's last step opens the repository it made when GitHub's list cannot be read", async () => {
   const f = fixture();
   await f.setup.setupEntry.open();

@@ -1625,6 +1625,7 @@ Type: implicit. Tests: tests/setup-wizard.test.ts, tests/setup-entry-controller.
 | waiting for a site made by hand | found | open | same request | `src/components/setup-wizard.ts:149` |
 | waiting for a site made by hand | I've created it | waiting for a site made by hand | no check runs already | `src/components/setup-wizard.ts:144` |
 | creating | X | left | - | `src/components/setup-wizard.ts:567` |
+| left | Continue with GitHub or Add from GitHub | open | the site finished on the same account and the welcome page is still current | `src/setup-host.ts:327` |
 | left | Continue with GitHub | connect | no repository is known yet | `src/controllers/setup-entry-controller.ts:62` |
 | any | removed | removed | - | `src/components/setup-wizard.ts:602` |
 

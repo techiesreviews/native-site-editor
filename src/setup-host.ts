@@ -281,11 +281,15 @@ export function createSetupHost(ports: SetupHostPorts) {
     ports.app.insertBefore(banner, document.querySelector(".workspace"));
   }
 
+  function selectWizardSite(id: number, branch: string, made: boolean) {
+    if (made) setupController.start(id);
+    history.replaceState(null, "", `#repo=${id}&branch=${encodeURIComponent(branch)}`);
+  }
+
   /** The editor opens on the repository; one the wizard made gets its setup steps in the Inbox, one the account had does not. */
   async function finishWizard(repo: WizardRepo, made: boolean) {
     setupEntry.complete();
-    if (made) setupController.start(repo.id);
-    history.replaceState(null, "", `#repo=${repo.id}&branch=${encodeURIComponent(repo.defaultBranch)}`);
+    selectWizardSite(repo.id, repo.defaultBranch, made);
     // GitHub may not list a repository it has just made yet: the one made here is added.
     const listed = await ports.boot.fetchList(true).catch(() => ports.repositories);
     await ports.loadRepositories(wizardCreated && !listed.some((known) => known.id === wizardCreated!.id) ? [...listed, wizardCreated] : listed);
@@ -309,14 +313,27 @@ export function createSetupHost(ports: SetupHostPorts) {
       return undefined;
     }
   }
+  let openCreatedSite = () => false;
   function showWelcome() {
     if (!ports.info.user || ports.repositories.length) return;
     const page = node("section", "welcome-page");
     page.setAttribute("aria-labelledby", "welcome-title");
     page.innerHTML = welcomeMarkup("welcome-title", "welcome-action", true);
     ports.content.replaceChildren(page);
-    // Signed in already: the GitHub card goes straight to the Setup wizard.
-    ports.element("welcome-action").append(button("Continue with GitHub", () => setupEntry.open(), "button primary login-button"));
+    // A site can finish after Leave setup. Open it only when the user continues from this page.
+    const login = ports.info.user.login, at = ports.workspaceSession.begin();
+    const current = () => waitingForRepositories && at.holds() && ports.info.user?.login === login &&
+      ports.content.querySelector(".welcome-page") === page;
+    openCreatedSite = () => {
+      if (!current() || !setupEntry.dismissed() || !wizardCreated || !ports.repositories.includes(wizardCreated)) return false;
+      waitingForRepositories = false;
+      selectWizardSite(wizardCreated.id, wizardCreated.default_branch, true);
+      void ports.loadRepositories(ports.repositories).catch((error: unknown) => ports.errorMessage(error));
+      return true;
+    };
+    ports.element("welcome-action").append(button("Continue with GitHub", () => {
+      if (current() && !openCreatedSite()) void setupEntry.open().catch((error: unknown) => ports.errorMessage(error));
+    }, "button primary login-button"));
     ports.status("Connected. Create your first site.");
     waitingForRepositories = true;
   }
@@ -383,7 +400,7 @@ export function createSetupHost(ports: SetupHostPorts) {
   }
 
   return {
-    renderLogin, startSitePanel, setupController, setupEntry, showWelcome, checkNewRepositories,
+    renderLogin, startSitePanel, setupController, setupEntry, showWelcome, checkNewRepositories, openCreatedSite: () => openCreatedSite(),
     rememberRepositories, knownRepositories, rememberStartingPoint, takeStartingPoint,
     rememberPartialStart, readPartialStart, forgetPartialStart, offerFinishStarter, removeFinishStarter,
     writeStartingPoint,

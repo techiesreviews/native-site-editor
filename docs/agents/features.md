@@ -57,7 +57,7 @@ its number unused.
 
 ### F-setup-04 Welcome page after Leave setup
 - Try: In the wizard press Leave setup (the X) on a signed-in account with no site.
-- Good: The empty project overview says "No sites in your list"; Add from GitHub opens the wizard again.
+- Good: The empty project overview says "No sites in your list". Add from GitHub opens the wizard again. If the site finished after you left setup, the button opens that site.
 - Files: `src/setup-host.ts`, `src/controllers/setup-entry-controller.ts`, `src/components/onboarding.css`
 - Phone: yes
 - Spec: `tests/native-save/native-setup-wizard.spec.ts`

@@ -264,6 +264,26 @@ test("Leave setup shows the welcome page, whose GitHub card opens setup again", 
   await expect(page.getByRole("heading", { name: "Create your site" })).toBeVisible();
 });
 
+test("a site created after Leave setup opens when the user continues from the empty list", async ({ page, baseURL }) => {
+  await startSignedOut(page, baseURL!);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/repositories", async route => {
+    if (route.request().method() === "POST") await held;
+    await route.continue();
+  });
+  await page.getByLabel("Repository name").fill("late-site");
+  const created = page.waitForResponse(response => response.url().endsWith("/api/repositories") && response.request().method() === "POST");
+  await page.getByRole("button", { name: "Create site" }).click();
+  await page.getByRole("button", { name: "Leave setup" }).click();
+  release();
+  const { id } = await (await created).json();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("native-site-editor:repositories:native-demo-user"))).toBe(JSON.stringify([id]));
+  await expect(page.getByRole("heading", { name: "No sites in your list" })).toBeVisible();
+  await page.getByRole("button", { name: "Add from GitHub", exact: true }).click();
+  await expect(frame(page).getByRole("heading", { name: "Starter site heading" })).toBeVisible();
+});
+
 test("at a narrow width the steps become Step 2 of 3", async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await startSignedOut(page, baseURL!);

@@ -210,6 +210,7 @@ function setup() {
       filesTreeController: { refresh: say("filesTree.refresh") },
     },
     setup: {
+      openCreatedSite: () => false,
       setupController: { dispose: say("setupController.dispose") } satisfies WorkspaceMountPorts["setup"]["setupController"],
       setupEntry: { remove: say("setupEntry.remove"), open: async () => {} },
       startSitePanel: () => new Promise<HTMLElement>((resolve) => { state.startSite = resolve; }),

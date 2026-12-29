@@ -154,7 +154,7 @@ export interface WorkspaceMountPorts {
   linkedStyles: Pick<ReturnType<typeof createLinkedStylesController>, "updateBodyStyles" | "clearSources">;
   versions: { readonly view: ReturnType<typeof createVersionView>["view"]; history: Pick<ReturnType<typeof createVersionView>["history"], "destroy"> };
   pagesAndFiles: Pick<PagesAndFiles, "pageActions" | "mountExplorer"> & { loadPagesActions(): Promise<unknown>; filesTreeController: Pick<PagesAndFiles["filesTreeController"], "refresh"> };
-  setup: { setupController: Pick<SetupHost["setupController"], "dispose">; setupEntry: Pick<SetupHost["setupEntry"], "remove" | "open">; startSitePanel: () => Promise<HTMLElement> };
+  setup: { openCreatedSite(): boolean; setupController: Pick<SetupHost["setupController"], "dispose">; setupEntry: Pick<SetupHost["setupEntry"], "remove" | "open">; startSitePanel: () => Promise<HTMLElement> };
   site: WorkspaceSitePorts;
   account: WorkspaceAccountPorts;
   repositoryIndex: Pick<RepositoryIndex, "clear">;
@@ -212,7 +212,11 @@ export function createWorkspaceMount(ports: WorkspaceMountPorts) {
       if (!overview) {
         overview = module.createProjectOverviewHost({ login, menu: createRowMenu(ports.app), main: () => ports.element("main"), back: backToProjects,
           ports, readWorkspace, sameBranch, effect, select: id => { repositorySelect.value = String(id); },
-          add: () => { if (ports.repositories.length) chooseProject(); else void ports.setup.setupEntry.open().catch(notices.errorMessage); },
+          add: () => {
+            if (ports.setup.openCreatedSite()) return;
+            if (ports.repositories.length) chooseProject();
+            else void ports.setup.setupEntry.open().catch(notices.errorMessage);
+          },
         });
         ports.app.append(overview.root);
         overview.update();
