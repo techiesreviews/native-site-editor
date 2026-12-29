@@ -1,1 +1,16 @@
-{"screen":"image-popup","name":"F-canvas-02","steps":["press Escape","expect visible \"Alt text\"","click \"main.page\"","record climb 600"]}
+{
+  "screen": "image-popup",
+  "name": "F-canvas-02",
+  "steps": [
+    "press Escape",
+    "expect visible \"Alt text\"",
+    "on wide click \"main.page\"",
+    "on phone expect visible \"Move image\"",
+    "on phone record selection 600",
+    "on phone press Control+k",
+    "on phone type \"Select parent\" in Search commands",
+    "on phone expect visible \"Select parent\"",
+    "on phone press Enter",
+    "record climb 600"
+  ]
+}
