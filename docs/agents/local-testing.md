@@ -25,7 +25,9 @@ run timing through `timing.sh`. Stop only processes you started.
 - Full suite (`browser-tests.yml`): default fixture in 8 shards plus the `@actual`
   and `@native-static` groups, nightly on `main` and on pushes to `dev` (a dev
   run always finishes; pushes made meanwhile are tested together by the next
-  run); the run summary lists each failure. Pull requests (`ci.yml`, **CI / checks**, static checks, units and `@smoke` as
+  run). When a push changes only `docs/NATIVE-PROJECT.md` and the previous
+  dev commit passed the full suite, the summary says the tests were skipped
+  and links to that run. Otherwise the summary lists each failure. Pull requests (`ci.yml`, **CI / checks**, static checks, units and `@smoke` as
   parallel jobs, each test group in 2 shards) and the dev preview (`deploy-preview.yml`):
   only `@smoke`. In the full suite only, a failed browser test runs once more
   (`ASE_RETRIES=1`); a pass on the retry is listed as flaky in the run summary.
