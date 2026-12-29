@@ -45,7 +45,7 @@ run timing through `timing.sh`. Stop only processes you started.
   `fonts-liberation` package, as fontconfig skips a missing folder without a word): put
   `FONTCONFIG_FILE=$PWD/scripts/agents/ci-fonts.conf` (run from the worktree root) in front of the
   `port.sh` command; specs must pass with both fonts.
-- Full suite before merging shared plumbing: `scripts/agents/full-suite.sh 3`;
+- Full suite before merging shared plumbing: `scripts/agents/full-suite.sh`;
   duration and shard limits: [agent-scripts.md](agent-scripts.md).
 - Known failures: [tests/known-failures.json](../../tests/known-failures.json)
   records flaky and failing-on-dev tests (`ASE_KNOWN_FAILURES` points
