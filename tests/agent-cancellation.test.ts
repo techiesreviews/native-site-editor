@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { request } from "node:http";
 import { build } from "esbuild";
 import type { Env } from "../worker/app";
 import { CountedStorage, UsageCounters } from "./fakes/counted-agent";
@@ -98,7 +99,7 @@ async function browser(socketFactory: (receive: (text: string) => void) => Brows
     close() { before.resolve(); after.resolve(); transport.stop(); } };
 }
 
-async function runtime() {
+async function runtime({ holdHeaders = false } = {}) {
   const { worker } = await startWorker({ streaming: true });
   try {
     const { cookie } = await signIn(worker), tab = editorTab(worker, cookie);
@@ -111,7 +112,17 @@ async function runtime() {
       ws.addEventListener("message", event => { const text = String(event.data); if (text !== "pong") frames.push(JSON.parse(text)); receive(text); });
       return new BrowserSocket(text => ws.send(text), () => ws.close(1000));
     });
-    const liveFetch = workerFetch(worker, { streaming: true });
+    const direct = holdHeaders ? await worker.unsafeGetDirectURL() : undefined;
+    const liveFetch = direct ? (_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
+      const client = request(new URL("/mcp", direct), { method: "POST", agent: false, signal: init.signal ?? undefined,
+        headers: Object.fromEntries(new Headers(init.headers)) });
+      // Send the whole request, but hold reads below the HTTP parser.
+      client.once("socket", socket => socket.pause());
+      client.once("response", () => reject(new Error("Received headers before abort")));
+      client.once("error", reject);
+      assert.ok(typeof init.body === "string");
+      client.end(init.body);
+    }) : workerFetch(worker, { streaming: true });
     const raw = (body: object, modern = false, signal?: AbortSignal, token = grant.token, tool = "write_file") => liveFetch(`${origin}/mcp`, { method: "POST", signal,
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream",
         "MCP-Protocol-Version": modern ? "2026-07-28" : "2025-11-25", ...(modern ? { "Mcp-Method": "tools/call", "Mcp-Name": tool } : {}) }, body: JSON.stringify(body) });
@@ -155,6 +166,32 @@ for (const modern of [true, false]) for (const committed of [false, true]) test(
   const duplicate = await f.call(`${id}-duplicate`, false, undefined, "write_file", { path: "fresh.txt", content: "new", requestId: id });
   assert.equal(payload((await rpc(duplicate)).result).state, committed ? "applied" : "cancelled");
   assert.equal(f.counts().runs, 1, "no replay after cancellation, duplicate or status");
+});
+
+for (const committed of [false, true]) test(`modern abort before response headers, ${committed ? "after" : "before"} commit`, { timeout: 30_000 }, async t => {
+  const f = await runtime({ holdHeaders: true });
+  t.after(() => f.dispose());
+  const stop = new AbortController(), id = `early-${committed}`;
+  const pending = f.call(id, true, stop.signal).catch(error => error as Error);
+  await f.entered.promise;
+  if (committed) {
+    f.before.resolve();
+    await f.applied.promise;
+    assert.equal((await f.status(id, f.grant.id)).status, "applied");
+  }
+  stop.abort();
+  const error = await pending;
+  assert.ok(error instanceof Error);
+  assert.equal(error.name, "AbortError", error.message);
+  await f.cancelled.promise;
+  const command = f.frames.find(frame => frame.type === "command");
+  assert.ok(command);
+  assert.equal(f.frames.find(frame => frame.type === "cancel" && frame.id === command.id)?.reason, "cancelled");
+  assert.equal((await f.status(id, f.grant.id)).status, committed ? "applied" : "cancelled");
+  f.before.resolve(); f.after.resolve(); await f.finished.promise;
+  assert.deepEqual(f.counts(), { runs: 1, history: committed ? 1 : 0 });
+  assert.equal(draftRows(f.fake).size, committed ? 1 : 0);
+  assert.equal(f.fake.stores.get("receipts")!.size, committed ? 1 : 0);
 });
 
 test("runtime legacy disconnect alone keeps the tab command alive; another grant cannot cancel it", async () => {
