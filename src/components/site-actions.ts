@@ -9,7 +9,7 @@ import { refuse } from "./refusal-note";
 import "./site-actions.css";
 import { button, link, node } from "../ui/dom";
 import { reported } from "../ui/report-failure";
-import { setDeployStatus } from "../deploy-status";
+import { setDeployStatus, type DeployStatus } from "../deploy-status";
 import { changeStatusLabel, changeStatusPending, type ChangeState, type ChangeStatus } from "../../shared/change-status";
 import { buildSiteZip, saveBytes, siteUrlFromConfig, siteZipName, type SiteFiles } from "../site-download";
 import { NATIVE_CONFIG_PATH } from "../../shared/native-project";
@@ -117,7 +117,7 @@ export function mountSiteActions(options: SiteActionsOptions) {
     }
   }
 
-  function render(saved: SavedCommit, state: ChangeState, result?: ChangeStatus, note?: string) {
+  function render(saved: SavedCommit, state: ChangeState, result?: ChangeStatus, note?: string, checkAgain?: DeployStatus["checkAgain"]) {
     const shown = state === "building" || state === "live" || state === "failed" ? state : "saved";
     const words = changeStatusLabel(state);
     const at = (text: string, href: string, name: string) => ({ text, href, name });
@@ -129,8 +129,9 @@ export function mountSiteActions(options: SiteActionsOptions) {
     const linkTo = state === "live" && siteUrl ? at("View live site ↗", siteUrl, "View live site")
       : shown !== "saved" && runLink ? runLink
       : commitLink;
-    setDeployStatus({ repo: saved.repo, commit: saved.commit, state: shown, final: !changeStatusPending(state), link: linkTo, ...(note ? { note } : {}) });
-    if (live.textContent !== words) live.textContent = state === "failed" ? "Failed: the site was not updated." : words === "Live" ? "Live: the site is updated." : words;
+    setDeployStatus({ repo: saved.repo, commit: saved.commit, state: shown, final: !changeStatusPending(state), link: linkTo, note, checkAgain });
+    if (checkAgain) live.textContent = checkAgain.busy ? "Checking…" : note ?? words;
+    else if (live.textContent !== words) live.textContent = state === "failed" ? "Failed: the site was not updated." : words === "Live" ? "Live: the site is updated." : words;
   }
 
   function stop() {
@@ -149,6 +150,18 @@ export function mountSiteActions(options: SiteActionsOptions) {
     void refreshSite();
     const alive = () => id === tracking && live.isConnected && current();
     const schedule = () => { timer = setTimeout(reported(check), pollDelay(Date.now() - started)); };
+    const retry = {
+      busy: false,
+      run() {
+        if (!alive() || retry.busy) return;
+        unknown(true);
+        void check();
+      },
+    };
+    function unknown(busy = false) {
+      retry.busy = busy;
+      render(saved, "none", undefined, "We couldn’t check if your site is live.", retry);
+    }
     async function check() {
       if (!alive()) { if (id === tracking && !current()) clear(); return; }
       let result: ChangeStatus;
@@ -157,14 +170,17 @@ export function mountSiteActions(options: SiteActionsOptions) {
           credentials: "same-origin",
           cache: "no-store",
         });
-        if (response.status === 401) return;
+        if (response.status === 401) { if (alive()) unknown(); return; }
         if (!response.ok) throw new Error(String(response.status));
         result = (await response.json()) as ChangeStatus;
       } catch {
-        if (alive() && ++errors < MAX_ERRORS) schedule();
+        if (!alive()) return;
+        if (retry.busy || ++errors >= MAX_ERRORS) unknown();
+        else schedule();
         return;
       }
       if (!alive()) return;
+      retry.busy = false;
       errors = 0;
       const elapsed = Date.now() - started;
       if (result.state === "unavailable") {

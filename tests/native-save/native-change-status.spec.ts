@@ -1,4 +1,4 @@
-import { publishActions, publishButton, showPublish } from "./publish";
+import { publishActions, publishButton, showPublish, showPublishActions } from "./publish";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -116,6 +116,45 @@ test("a save shows Saved, then Building while its workflow runs, then Live with 
   expect(asked.length).toBeGreaterThan(1);
   expect(new Set(asked)).toEqual(new Set([head]));
 });
+
+for (const status of [401, 503]) {
+  test(`after a ${status} stops deploy checks, Publish returns and the same commit can be checked again`, async ({ page, baseURL }) => {
+    await setActions(page, baseURL, "runs", [{ name: "Deploy test site", status: "in_progress" }]);
+    await editAndSave(page, "Checking the build");
+    await expect(label(page)).toHaveText("Deploying…");
+    const checks: string[] = [];
+    await page.route("**/api/change-status?*", route => {
+      checks.push(route.request().url());
+      return route.fulfill({ status });
+    });
+    await expect(label(page)).toHaveText("Publish", { timeout: 22_000 });
+    expect(checks).toHaveLength(status === 401 ? 1 : 5);
+    await showPublishActions(page);
+    await expect(page.locator(".publish-menu__message")).toContainText("We couldn’t check if your site is live.");
+    const retry = page.getByRole("button", { name: "Check again", exact: true });
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/change-status?*", async route => {
+      checks.push(route.request().url());
+      await held;
+      await route.fulfill({ status });
+    });
+    await retry.press("Enter");
+    const checking = page.getByRole("button", { name: "Checking…" });
+    await expect(checking).toBeFocused();
+    await expect(checking).toBeDisabled();
+    await page.keyboard.press("Enter");
+    release();
+    await expect(retry).toBeFocused();
+    expect(checks).toHaveLength(status === 401 ? 2 : 6);
+    await page.unroute("**/api/change-status?*");
+    await setActions(page, baseURL, "runs", [{ name: "Deploy test site", status: "completed", conclusion: "success" }]);
+    const next = page.waitForRequest("**/api/change-status?*");
+    await retry.click();
+    expect((await next).url()).toBe(checks[0]);
+    await expect(label(page)).toHaveText("Published");
+  });
+}
 
 test("a host that deploys without a workflow (Cloudflare Workers Builds) is followed through its check runs", async ({ page, baseURL }) => {
   const build = (status: string, conclusion: string | null = null) =>

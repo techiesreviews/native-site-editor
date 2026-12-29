@@ -156,7 +156,7 @@ export function createPublishMenu(options: {
     if (discard) discard.disabled = records.length === 0;
     // Nothing to publish, discard or read: the caret fades with Publish.
     more.disabled = records.length === 0 && !deploy;
-    const word = !deploy || records.length ? "Publish"
+    const word = !deploy || deploy.checkAgain || records.length ? "Publish"
       : deploy.state === "saved" ? "Saved"
       : deploy.state === "building" ? "Deploying…"
       : deploy.state === "live" ? "Published"
@@ -176,8 +176,16 @@ export function createPublishMenu(options: {
     const to = link(deploy.link.text, deploy.link.href, "text-link");
     to.target = "_blank"; to.rel = "noopener noreferrer";
     to.setAttribute("aria-label", deploy.link.name);
+    const restoreFocus = message.querySelector("button:focus");
     message.replaceChildren(node("span", "", `${words} `), to);
     if (deploy.note) message.append(node("span", "", ` ${deploy.note}`));
+    if (deploy.checkAgain) {
+      const { busy, run } = deploy.checkAgain;
+      const retry = button(busy ? "Checking…" : "Check again", run, "text-link");
+      retry.setAttribute("aria-disabled", String(busy));
+      message.append(" ", retry);
+      if (restoreFocus) retry.focus();
+    } else if (restoreFocus) to.focus();
   }
   let refusing = false;
   // The text a change compares, GitHub's before the draft's; none for a

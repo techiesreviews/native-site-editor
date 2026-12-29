@@ -1093,7 +1093,7 @@ its number unused.
 
 ### F-publish-03 Change status
 - Try: Publish on a site with a deploy workflow.
-- Good: The button reads Saved, then Deploying…, then Published with View live site in its menu; Deploy failed links to its run; the state shows on the button itself (S4).
+- Good: The button reads Saved, then Deploying…, then Published once the build succeeds. View live site opens the site. Deploy failed links to its run. If checks stop because GitHub cannot answer, Publish returns and its menu offers Check again for the same save (S4).
 - Files: `src/deploy-status.ts`, `src/components/site-actions.ts`, `worker/change-status.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-change-status.spec.ts`

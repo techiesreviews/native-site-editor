@@ -12,6 +12,8 @@ export interface DeployStatus {
   final: boolean;
   /** Why the state is what it is, when that needs saying (a missing permission). */
   note?: string;
+  /** A stopped check can be tried again for the same commit, even after the menu reopens. */
+  checkAgain?: { busy: boolean; run: () => void };
   /** Where to look: the commit, the deploy's run, the live site. */
   link: { text: string; href: string; name: string };
 }
@@ -28,7 +30,7 @@ export const deployStatus = () => current;
 export function setDeployStatus(status: DeployStatus | undefined) {
   clearTimeout(settle);
   current = status;
-  if (status?.final && status.state !== "failed")
+  if (status?.final && !status.checkAgain && status.state !== "failed")
     settle = setTimeout(() => { if (current === status) setDeployStatus(undefined); }, SETTLE_MS);
   for (const listener of listeners) listener(current);
 }

@@ -1342,6 +1342,7 @@ Type: implicit. Tests: tests/change-status.test.ts and tests/native-save/native-
 | live | final, clears after 4 seconds |
 | failed | final, stays |
 | stopped following | the time limit passed |
+| unknown | the save succeeded, but the build could not be checked |
 
 **Must always hold**
 
@@ -1356,6 +1357,8 @@ Type: implicit. Tests: tests/change-status.test.ts and tests/native-save/native-
 | waiting | build found | building | - | `src/components/site-actions.ts:176` |
 | building | build done | live | - | `src/components/site-actions.ts:176` |
 | building | build failed | failed | - | `src/components/site-actions.ts:176` |
+| waiting or building | sign-in ended or five checks failed in a row | unknown | same save and branch | `src/components/site-actions.ts:173` |
+| unknown | Check again | latest build status or unknown | one check at a time for the same save and branch | `src/components/site-actions.ts:153` |
 | building | time limit | stopped following | - | `src/components/site-actions.ts:175` |
 | live | 4 seconds | none | - | `src/deploy-status.ts:32` |
 | any | another site or branch | none | - | `src/components/site-actions.ts:193` |
