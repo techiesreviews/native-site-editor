@@ -46,7 +46,7 @@ and each `--help`. A build's own `runner-extras.md` (next to its map) wins where
   with ticket path, Files list and acceptance, and run `scripts/agents/agent.sh build "$PWD" .scratch/agent-brief.md --model
   <model> --effort <effort>` under `kit go`. Inspect the report and diff; stay inside the ticket's Files; then commit.
 - Add unit coverage for pure rules. While building, run `scripts/agents/kit unit --affected` (or `scripts/agents/unit.sh
-  <files>`), `npm run check` when types moved, `scripts/agents/kit specs --affected` (or `kit specs <spec…>`; `full-suite.sh 3`
+  <files>`), `npm run check` when types moved, `scripts/agents/kit specs --affected` (or `kit specs <spec…>`; `full-suite.sh`
   only for shared plumbing). `kit pr` runs the full set scaled to the change; don't run it all yourself first. `KIT_BUILDER_TICKET=<ticket> scripts/agents/kit specs --affected` keeps at most 20 specs: named and direct ones when more are affected (`N more run in kit pr`). Rerun a
   failing spec once before calling it flaky; one that also fails on plain dev: say so in `decide` and stop. Read the digest; don't open results or error-context files.
 - Credit whichever model built the change: `Co-Authored-By: <model name> <noreply@<vendor>>`
