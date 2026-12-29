@@ -221,8 +221,8 @@ test("component styles read for a load that was left are not taken up, at every 
     })();
     return { ...run, before, done };
   }, (run) => { run.workspaceSession.next(undefined); }, (run) => {
-    assert.deepEqual(run.runtime.state.componentStyles, run.before.styles);
-    // GitHub's layer is the clean cache's own Map: compared by its entries.
+    // Compare the entries of both caches with the snapshots taken before the read.
+    assert.deepEqual(new Map(run.runtime.state.componentStyles), run.before.styles);
     assert.deepEqual(new Map(run.runtime.base.sources), run.before.sources);
     assert.equal(run.calls.includes("sources"), false);
   });

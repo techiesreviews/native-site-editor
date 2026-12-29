@@ -892,6 +892,15 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
     }
   }
 
+  // Scrolls the selected row into view as the frame draws: scrolling here would lay out the new
+  // rows within the redraw's own task, which holds up the next letter typed.
+  let scrollFrame = 0;
+  // (The row selected by then: another redraw before the frame may have moved it.)
+  function scrollWhenDrawn() {
+    cancelAnimationFrame(scrollFrame);
+    scrollFrame = requestAnimationFrame(() => { if (selected !== undefined) rows.get(selected)?.scrollIntoView({ block: "nearest" }); });
+  }
+
   function choose(item: NativeStructureItem) {
     if (!structure?.path) return;
     // An outer level's row only shows where the opened component sits: the breadcrumb goes back.
@@ -1435,7 +1444,7 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
       if (pending?.path === path || ahead) {
         const current = rows.get(ahead ? ahead.id : key(pending!.node));
         if (current) reveal(current);
-        current?.scrollIntoView({ block: "nearest" });
+        scrollWhenDrawn();
       }
     },
     /** The agents at work (tickets 33, am-11): the row of each one's element on the page shown wears its dot; none ends them. */
@@ -1472,6 +1481,7 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
       // Ending the row edit drew the held paint: the choice is named as that paint names it.
       const current = setSelected(heldNow && !heldFrom ? named : id);
       if (current) reveal(current);
+      cancelAnimationFrame(scrollFrame);
       current?.scrollIntoView({ block: "nearest" });
     },
     /** What a block's drag draws in the tree and measures there (tree-drop.ts). */
@@ -1488,6 +1498,7 @@ export function createPageStructure(host: HTMLElement, handlers: PageStructureHa
       if (structure?.path) renderMeta(structure.path);
     },
     destroy() {
+      cancelAnimationFrame(scrollFrame);
       menu.close(false);
       menu.element.remove();
       // A row edit is kept (what waits is written); every other open step ends.

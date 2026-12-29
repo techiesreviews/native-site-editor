@@ -595,7 +595,7 @@ its number unused.
 
 ### F-structure-01 Page structure tree
 - Try: Open Page structure beside the page.
-- Good: Every element in source order as one tidy list; a row selects its element and brings it into view; the tree follows the page (L9).
+- Good: Every element in source order as one tidy list; a row selects its element and brings it into view; the tree follows the page (L9), also while you type on it, without holding up the next letter (`native-edit-latency.spec.ts`).
 - Files: `src/components/page-structure.ts`, `src/components/page-structure.css`, `src/native-structure.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-page-structure.spec.ts`
