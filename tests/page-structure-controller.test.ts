@@ -734,3 +734,71 @@ test("a guest retry accepts a change elsewhere but refuses a changed heading or 
   assert.equal(check(SOURCE.replace(">A<", ">Another<"), locateNativeElementRange), false);
   assert.equal(check(SOURCE.replace("<section>", '<section id="other">'), locateNativeElementRange), false);
 });
+
+for (const [action, seen, now] of [
+  ["deleted", "<main><section>A</section><section>A</section></main>", "<main><section>A</section></main>"],
+  ["inserted", "<main><section>A</section></main>", "<main><section>A</section><section>A</section></main>"],
+] as const) {
+  test(`a guest retry leaves the neighbouring section alone when an identical section was ${action}`, async () => {
+    const { recoveryCheck } = await import("../src/live-session");
+    const f = fixture({ page: now });
+    const edit = { path: PAGE, node: [0, 0], before: "A", after: "AB", live: true };
+    let confirmed = false;
+    await f.controller.applyNativeTextEdit({ ...edit, accepts: recoveryCheck(seen, edit), confirmed: () => { confirmed = true; } });
+    assert.equal(f.page(), now);
+    assert.equal(confirmed, false);
+  });
+}
+
+test("a guest retry checks the ancestors even when both sections have the same first paragraph", async () => {
+  const { recoveryCheck } = await import("../src/live-session");
+  const section = (name: string) => `<section><p>A</p><h2>${name}</h2></section>`;
+  const page = (...names: string[]) => `<main>${names.map(section).join("")}</main>`;
+  const edit = { path: PAGE, node: [0, 0, 0], before: "A", after: "AB", live: true };
+  const first = (html: string) => rangeOf(html, "p");
+  assert.equal(recoveryCheck(page("One", "One"), edit)(page("One"), first), false);
+  assert.equal(recoveryCheck(page("One", "Two"), edit)(page("Two", "One"), first), false);
+});
+
+test("a retry can follow earlier letters and unrelated typing but refuses a changed twin", async () => {
+  const { recoveryCheck } = await import("../src/live-session");
+  const seen = "<main><section>A</section><section>A</section><section>B</section></main>";
+  const edit = { path: PAGE, node: [0, 0], before: "AB", after: "ABC", live: true };
+  const check = recoveryCheck(seen, edit);
+  const now = seen.replace(">A<", ">AB<").replace(">B<", ">Elsewhere<");
+  assert.equal(check(now, locateNativeElementRange), true);
+  assert.equal(check(now.replace(">A<", ">Changed<"), locateNativeElementRange), false);
+});
+
+test("guest retries follow the browser's repaired lists, paragraphs and tables", async () => {
+  const { build } = await import("esbuild");
+  const { chromium } = await import("@playwright/test");
+  const bundle = await build({
+    stdin: { contents: `
+      import { recoveryCheck } from "./src/live-session";
+      import { locateNativeElementRange } from "./src/native-source-location";
+      globalThis.retry = (seen, now, node) => recoveryCheck(seen, {
+        path: "index.html", node, before: "A", after: "AB", live: true
+      })(now, locateNativeElementRange);
+    `, resolveDir: process.cwd() },
+    bundle: true, write: false, format: "iife", platform: "browser",
+    loader: { ".css": "empty", ".svg": "text" },
+  });
+  const browser = await chromium.launch();
+  try {
+    const tab = await browser.newPage();
+    await tab.addScriptTag({ content: bundle.outputFiles[0].text });
+    const results = await tab.evaluate(() => {
+      const { retry } = window as Window & { retry: (seen: string, now: string, node: number[]) => boolean };
+      const cases: [string, number[]][] = [
+        ["<main><ul><li><b>A</b><li>B</ul></main>", [0, 0, 0, 0]],
+        ["<main><p>B<section><b>A</b></section></main>", [0, 1, 0]],
+        ["<main><table><tr><td>A</td><td>B</td></tr></table></main>", [0, 0, 0, 0, 0]],
+        ["<main><ul><li>B<li><table><tr><td>A</td></tr></table></ul></main>", [0, 0, 1, 0, 0, 0, 0]],
+      ];
+      return cases.map(([seen, node]) => [retry(seen, seen.replace("B", "Bc"), node),
+        retry(seen, seen.replace("A", "other"), node)]);
+    });
+    assert.deepEqual(results, Array.from({ length: 4 }, () => [true, false]));
+  } finally { await browser.close(); }
+});

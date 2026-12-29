@@ -47,7 +47,7 @@ after(() => {
 registerHooks({
   load: (url, context, next) => /\.css$|\?raw$/.test(url) ? { format: "module", source: "export default '';", shortCircuit: true } : next(url, context),
 });
-const { createVersionView } = await import("../src/version-view.ts");
+const { createLazyVersionView } = await import("../src/lazy-version-view.ts");
 const { ApiError } = await import("../src/github-reads.ts");
 const { AccountChanged } = await import("../src/account-writes.ts");
 
@@ -64,7 +64,7 @@ const SCOPE = { account: "lex", repoId: 501, repo: "lex/site", branch: "main" };
 const RESULT: RestoreResult = { commit: "new", branch: "main", url: "", unchanged: false };
 type HistoryOptions = Parameters<typeof createCommitHistory>[0];
 
-/** `race` answers the version read at once and wraps the awaits named in `awaits` (src/version-view.ts). */
+/** `race` answers the version read at once and wraps the awaits named in `awaits` (lazy-version-view.ts and version-view.ts). */
 function fixture(race?: AwaitRace, awaits = ["api", "loadConfirmDialog", "ask", "postApi"]) {
   byId.get("changes")!.open = false;
   const wrap = <Args extends unknown[], Value>(name: string, work: (...args: Args) => Promise<Value>) => race && awaits.includes(name) ? race.port(name, work) : work;
@@ -94,10 +94,10 @@ function fixture(race?: AwaitRace, awaits = ["api", "loadConfirmDialog", "ask", 
     draftStore: () => ({ get: (_scope, path) => drafts.get(path) }),
     nativeEffectiveSource: () => source,
     updateNativePreviewSources: () => { refreshes++; },
-    loadHistory: async () => ({ createCommitHistory: (options: HistoryOptions) => {
+    loadHistory: wrap("loadHistory", async () => ({ createCommitHistory: (options: HistoryOptions) => {
       histories.push(options);
       return { root: {} as HTMLElement, destroy: () => { destroyed++; }, mark: () => {}, refresh: () => {} };
-    } }),
+    } })),
     loadConfirmDialog: wrap("loadConfirmDialog", async () => ({ createConfirmDialog: () => { dialogs++; return { root: {} as HTMLElement, ask }; } })),
     api: <T,>(path: string, params?: Record<string, string>) => (race ? readNow(path, params) : read(path, params)) as Promise<T>,
     postApi: async <T,>(path: string, _params: Record<string, string>, body: unknown, account: string) => await post(path, body, account) as T,
@@ -107,7 +107,7 @@ function fixture(race?: AwaitRace, awaits = ["api", "loadConfirmDialog", "ask", 
     errorMessage: (error) => { errors.push(error); },
     refuse: (message) => { refused.push(message); },
   } satisfies VersionViewPorts;
-  const versions = createVersionView(ports);
+  const versions = createLazyVersionView(ports);
   return {
     versions, appStore, session, said, refused, compared, viewing, reads, posts, opened, snapshots, histories, drafts, errors,
     refreshes: () => refreshes,
@@ -136,6 +136,49 @@ async function show(f: ReturnType<typeof fixture>) {
 }
 // The bar's buttons: Back to latest, then Restore this version.
 const click = (bar: HTMLElement | undefined, index: number) => (bar?.children[index] as HTMLElement).click();
+
+test("the first History click stays with its file while the version tools load", async () => {
+  const f = fixture();
+  const opening = f.versions.history.open();
+  f.appStore.openFile.value = "other.html";
+  await opening;
+  assert.equal(f.histories.length, 0);
+  assert.equal((await f.history()).path, "other.html");
+});
+
+test("closing, unmounting or replacing History or changing projects cancels a pending first open", async () => {
+  const moves = [
+    (f: ReturnType<typeof fixture>) => f.versions.history.close(),
+    (f: ReturnType<typeof fixture>) => f.versions.history.destroy(),
+    (f: ReturnType<typeof fixture>) => { f.session.next(undefined); },
+    () => { byId.set("changes", new FakeElement()); },
+  ];
+  for (const move of moves) {
+    await forEachAwait(
+      race => {
+        const f = fixture(race, ["loadHistory"]);
+        return { f, done: f.versions.history.open() };
+      },
+      ({ f }) => move(f),
+      ({ f }) => assert.equal(f.histories.length, 0),
+    );
+  }
+});
+
+test("two clicks while History loads mount one panel", async () => {
+  const f = fixture();
+  await Promise.all([f.versions.history.open(), f.versions.history.open()]);
+  assert.equal(f.histories.length, 1);
+});
+
+test("a failed History load reports only while its opening is current", async () => {
+  const fail: AwaitRace = { port: () => async () => { throw new Error("unavailable"); } };
+  const f = fixture(fail, ["loadHistory"]);
+  const pending = f.versions.history.open();
+  f.versions.history.close();
+  await pending;
+  await assert.rejects(f.versions.history.open(), /unavailable/);
+});
 
 test("an earlier version chosen in History shows in the preview and beside the code, and History marks it", async () => {
   const f = fixture(), history = await f.history();

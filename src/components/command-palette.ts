@@ -1,5 +1,6 @@
 import "./command-palette.css";
 import { node } from "../ui/dom";
+import { svgIcon } from "../icons";
 import { keyCaps, type Command, type Keys } from "../page-builder/commands";
 import { groupRanked, markRuns, parseQuery, pushRecent, rankItems, type PaletteScope, type Ranked } from "../page-builder/palette-search";
 import arrowDown from "@phosphor-icons/core/regular/arrow-down.svg?raw";
@@ -81,9 +82,7 @@ const ICONS: Record<string, string> = {
 /** An icon of the palette's set as an element (hidden from assistive technology). */
 export function paletteIcon(name: string | undefined, size = 16) {
   const markup = (name && ICONS[name]) || ICONS.file;
-  const template = document.createElement("template");
-  template.innerHTML = markup.replace("<svg ", `<svg class="icon" width="${size}" height="${size}" aria-hidden="true" focusable="false" `);
-  return template.content.firstElementChild as SVGSVGElement;
+  return svgIcon(markup, size);
 }
 
 const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);

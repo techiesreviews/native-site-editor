@@ -7,7 +7,7 @@
 // ending with Shape, and the previews behind Preview.
 import "./image-large-editor.css";
 import { node } from "../ui/dom";
-import { icon } from "../icons";
+import { icon, svgIcon } from "../icons";
 import turnLeftIcon from "@phosphor-icons/core/regular/arrow-counter-clockwise.svg?raw";
 import turnRightIcon from "@phosphor-icons/core/regular/arrow-clockwise.svg?raw";
 import flipXIcon from "@phosphor-icons/core/regular/flip-horizontal.svg?raw";
@@ -23,6 +23,7 @@ import { componentShapeNotice } from "./component-shapes";
 import { cutArea, makesNewPicture, nudgeFree, shownTrim, turnBy, turnedSize, type TrimRect } from "./image-popup-trim";
 import { canZoomOut, chooseShape, editKey, fitView, flipEdit, moveArea, resetEdit, resizeArea, rulerLabelShown, rulerValue, shownFlips, straightenEdit, zoomArea, type PopupEdit } from "./image-large-rules";
 import { mountPreviews, paintTrim, type ImagePopupState, type PreviewDevice } from "./image-popup-view";
+import { actionButton, phonePopup } from "./media-popup-frame";
 import { mountShapeMenu } from "./shape-menu";
 import { isSeeThrough } from "./media-transparency";
 
@@ -34,13 +35,6 @@ export interface LargeEditorEvents {
 
 const DEVICES: readonly PreviewDevice[] = [{ name: "Phone", viewport: 390, width: 92, height: 184 }, { name: "Computer", viewport: 1280, width: 196, height: 122 }];
 const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
-const phone = () => matchMedia("(max-width: 700px)").matches;
-const svg = (raw: string, size = 20) => {
-  const template = document.createElement("template");
-  template.innerHTML = raw.replace("<svg ", `<svg class="icon" width="${size}" height="${size}" aria-hidden="true" focusable="false" `);
-  return template.content.firstElementChild as SVGSVGElement;
-};
-
 /** Opens the large editor on the popup's `state`; `own` is the place's shape when the popup opened (Reset goes back to it). */
 export function mountLargeEditor(state: ImagePopupState, own: PopupShape, events: LargeEditorEvents) {
   const size = state.size!;
@@ -52,8 +46,8 @@ export function mountLargeEditor(state: ImagePopupState, own: PopupShape, events
   const title = node("h2", "image-large__title", "Edit image"); title.id = "image-large-title";
   const where = node("span", "image-large__where");
   const titles = node("div", "image-large__titles"); titles.append(title, where);
-  const previewToggle = button("image-large__text image-large__phone-only", () => toggleSheet(!sheetOpen));
-  previewToggle.append(svg(eyeIcon, 18), "Preview");
+  const previewToggle = actionButton("image-large__text image-large__phone-only", () => toggleSheet(!sheetOpen));
+  previewToggle.append(svgIcon(eyeIcon, 18), "Preview");
   previewToggle.setAttribute("aria-controls", "image-large-side");
   const close = iconButton("Close without changes", icon("x", 22), () => events.cancel());
   const head = node("header", "image-large__head"); head.append(titles, previewToggle, close);
@@ -98,7 +92,7 @@ export function mountLargeEditor(state: ImagePopupState, own: PopupShape, events
   // icon over a short label (Apple Photos' and Google Photos' tool rows).
   const tools = (className: string, phoneRow = false) => {
     const make = (label: string, short: string, raw: string, key: string, action: () => void) => {
-      const item = iconButton(label, svg(raw, 22), action);
+      const item = iconButton(label, svgIcon(raw, 22), action);
       item.title = `${label} (${key})`;
       if (phoneRow) { item.classList.add("image-large__tool"); item.append(node("span", "image-large__tool-label", short)); }
       return item;
@@ -124,10 +118,10 @@ export function mountLargeEditor(state: ImagePopupState, own: PopupShape, events
   // Shape: the popup's shape menu, the button naming the current shape ("16:9 ▾" in the side panel;
   // the crop icon over "16:9" at the end of the phone's row).
   const choose = (shape: PopupShape) => act(chooseShape(size, edit(), shape));
-  const sideShapeButton = button("image-large__shape", () => undefined), sideShapeText = node("span");
+  const sideShapeButton = actionButton("image-large__shape", () => undefined), sideShapeText = node("span");
   sideShapeButton.append(sideShapeText, icon("caret-down", 14));
-  const phoneShapeButton = button("image-large__icon image-large__tool", () => undefined), phoneShapeText = node("span", "image-large__tool-label");
-  phoneShapeButton.append(svg(shapeIcon, 22), phoneShapeText);
+  const phoneShapeButton = actionButton("image-large__icon image-large__tool", () => undefined), phoneShapeText = node("span", "image-large__tool-label");
+  phoneShapeButton.append(svgIcon(shapeIcon, 22), phoneShapeText);
   const shapeMenus = [mountShapeMenu(sideShapeButton, sideShapeText, state.component, choose), mountShapeMenu(phoneShapeButton, phoneShapeText, state.component, choose)];
   const sideTools = tools("image-large__tools"), phoneTools = tools("image-large__tools image-large__iconrow", true);
   phoneTools.element.append(phoneShapeButton, shapeMenus[1].menu);
@@ -145,12 +139,12 @@ export function mountLargeEditor(state: ImagePopupState, own: PopupShape, events
   const body = node("div", "image-large__body"); body.append(main, side);
 
   // Footer: Reset, Undo, Redo; the popup's quiet message line (slice 109) by Cancel and Done (above them on phones).
-  const reset = button("image-large__text", () => act(resetEdit(own)));
+  const reset = actionButton("image-large__text", () => act(resetEdit(own)));
   reset.textContent = "Reset"; reset.title = "Start again from the original";
   const undo = iconButton("Undo", icon("undo", 22), () => step(-1)); undo.title = "Undo (Ctrl+Z)";
   const redo = iconButton("Redo", icon("redo", 22), () => step(1)); redo.title = "Redo (Ctrl+Shift+Z)";
-  const cancel = button("image-large__text", () => events.cancel()); cancel.textContent = "Cancel";
-  const done = button("image-large__primary", () => { events.done(); draw(); }); done.textContent = "Done";
+  const cancel = actionButton("image-large__text", () => events.cancel()); cancel.textContent = "Cancel";
+  const done = actionButton("image-large__primary", () => { events.done(); draw(); }); done.textContent = "Done";
   const left = node("div", "image-large__foot-group"); left.append(reset, undo, redo);
   const right = node("div", "image-large__foot-group"); right.append(cancel, done);
   const message = node("p", "image-popup__message image-large__message"); message.setAttribute("role", "status");
@@ -206,7 +200,7 @@ export function mountLargeEditor(state: ImagePopupState, own: PopupShape, events
     const rect = cutArea(size, state.shape, state.focus, state.cut);
     const room = { width: stage.clientWidth, height: stage.clientHeight };
     if (!room.width || !room.height) return;
-    view = held ?? fitView(rect, shown, room, phone() ? 22 : 32);
+    view = held ?? fitView(rect, shown, room, phonePopup() ? 22 : 32);
     if (settle) {
       settle = false;
       stage.classList.add("is-settling");
@@ -230,7 +224,7 @@ export function mountLargeEditor(state: ImagePopupState, own: PopupShape, events
     message.title = said.tip;
     const text = node("span", "", said.text);
     if (note) text.append(node("span", "image-large__note", note));
-    message.replaceChildren(svg(said.tone === "new" ? infoIcon : checkCircleIcon, 14), text);
+    message.replaceChildren(svgIcon(said.tone === "new" ? infoIcon : checkCircleIcon, 14), text);
     const flipped = shownFlips(now.cut);
     for (const tools of [sideTools, phoneTools]) {
       tools.zoomOut.disabled = !canZoomOut(now);
@@ -352,7 +346,7 @@ export function mountLargeEditor(state: ImagePopupState, own: PopupShape, events
     event.preventDefault();
     if (next) act(next);
   });
-  const resized = () => { if (!phone()) toggleSheet(false); draw(); };
+  const resized = () => { if (!phonePopup()) toggleSheet(false); draw(); };
   addEventListener("resize", resized);
 
   dialog.showModal();
@@ -373,14 +367,8 @@ export function mountLargeEditor(state: ImagePopupState, own: PopupShape, events
   };
 }
 
-function button(className: string, action: () => void) {
-  const item = node("button", className);
-  item.type = "button";
-  item.addEventListener("click", action);
-  return item;
-}
 function iconButton(label: string, glyph: Element, action: () => void) {
-  const item = button("image-large__icon", action);
+  const item = actionButton("image-large__icon", action);
   item.append(glyph);
   item.setAttribute("aria-label", label);
   item.title = label;

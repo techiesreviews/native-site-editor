@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { openEditor, openPages } from "../support/scenarios";
+import { addFiles } from "../support/add-files";
 import { clickOnText } from "./click-text";
 import { editorMounted, storedDraft } from "./drafts";
 import { GUEST_RENDERS_KEPT } from "../../src/live-session";
@@ -269,14 +270,14 @@ test("guests swap, upload and crop a picture and change a link from the edit bar
   await annaFrame.locator(".hero-image").click();
   await openChooser(anna.page);
   // A drawing she adds is refused when she uses it (it could carry a script), the reason in the picker, which stays.
-  await picker.locator(".media-library__upload-input").setInputFiles({ name: "guest-drawing.svg", mimeType: "image/svg+xml",
+  await addFiles(picker, { name: "guest-drawing.svg", mimeType: "image/svg+xml",
     buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="teal"/></svg>') });
   await expect(picker.locator(".media-library__chosen-name")).toHaveText("guest-drawing.svg", { timeout: 30_000 });
   await picker.getByRole("button", { name: "Use image", exact: true }).click();
   await expect(picker.locator(".media-library__message")).toHaveText(/Only a photo can be added/, { timeout: 20_000 });
   await expect(picker).toBeVisible();
   expect(await heroTag(lex)).toContain('src="/images/studio-desk.svg"');
-  await picker.locator(".media-library__upload-input").setInputFiles({ name: "guest-quarters.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(anna.page), "base64") });
+  await addFiles(picker, { name: "guest-quarters.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(anna.page), "base64") });
   await expect(picker.locator(".media-library__chosen-name")).toHaveText("guest-quarters.jpg", { timeout: 30_000 });
   const useAdded = picker.getByRole("button", { name: "Use image", exact: true });
   await expect(useAdded).toBeEnabled({ timeout: 60_000 });
@@ -599,7 +600,7 @@ test("a guest's photo Cancelled while it is read is never sent, and the session 
   const annaFrame = await joins(anna, link, "Anna");
   await annaFrame.locator(".hero-image").click();
   const picker = await openChooser(anna.page);
-  await picker.locator(".media-library__upload-input").setInputFiles({ name: "late-quarters.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(anna.page), "base64") });
+  await addFiles(picker, { name: "late-quarters.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(anna.page), "base64") });
   await expect(picker.locator(".media-library__chosen-name")).toHaveText("late-quarters.jpg", { timeout: 30_000 });
   const use = picker.getByRole("button", { name: "Use image", exact: true });
   await expect(use).toBeEnabled({ timeout: 60_000 });
@@ -921,6 +922,122 @@ test("a send that fails after delivery still puts the guest’s word on the page
     await expect(title).toHaveText(heading + word);
     expect(await source(lex)).toContain(heading + word + "</h1>");
 
+    expect(pageErrors).toEqual([]);
+  } finally { await anna.context.close(); }
+});
+
+test("guest typing survives a frame reload, one Undo and a dropped connection", async ({ page: lex, context, browser, baseURL }) => {
+  test.setTimeout(90_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openEditor(lex, baseURL);
+  await editorMounted(lex);
+  const link = await share(lex);
+  const anna = await guest(browser);
+  try {
+    let cut = async () => {};
+    let block = false, missing = 0;
+    await anna.page.routeWebSocket(/\/api\/live\/guest/, socket => {
+      const server = socket.connectToServer();
+      cut = () => server.close({ code: 4000 });
+      socket.onMessage(message => {
+        if (block && typeof message !== "string") { missing++; return; }
+        server.send(message);
+      });
+    });
+    const frame = await joins(anna, link, "Anna");
+    const title = frame.locator(".hero h1");
+    const append = async (text: string) => {
+      await clickOnText(title);
+      await anna.page.keyboard.press("Control+End");
+      await anna.page.keyboard.type(text);
+    };
+    const before = heading + " together";
+    await append(" together");
+    await expect.poll(() => source(lex)).toContain(before + "</h1>");
+    const loaded = anna.page.waitForEvent("framenavigated", frame => frame.parentFrame() === anna.page.mainFrame());
+    await title.evaluate(() => { setTimeout(() => location.reload(), 0); });
+    await loaded;
+    await expect(title).toHaveText(before);
+    await append(" now");
+    await expect.poll(() => source(lex)).toContain(before + " now</h1>");
+    await anna.page.keyboard.press("Escape");
+    await lex.getByRole("banner").getByRole("button", { name: "Undo", exact: true }).click();
+    await expect.poll(() => source(lex)).toContain(before + "</h1>");
+    await expect(title).toHaveText(before);
+    block = true;
+    await append(" again");
+    await expect(title).toHaveText(before + " again");
+    await expect.poll(() => missing).toBeGreaterThanOrEqual(6);
+    await cut();
+    await expect(anna.page.locator(".live-guest__canvas")).toHaveAttribute("inert", "");
+    block = false;
+    await expect.poll(() => source(lex), { timeout: 20_000 }).toContain(before + " again</h1>");
+    await expect(anna.page.locator(".live-guest__canvas")).not.toHaveAttribute("inert", "");
+    await append("!");
+    await expect.poll(() => source(lex)).toContain(before + " again!</h1>");
+    expect(pageErrors).toEqual([]);
+  } finally { await anna.context.close(); }
+});
+
+test("a guest can copy a dropped edit after the first of two identical sections disappears", async ({ page: lex, context, browser, baseURL }) => {
+  test.setTimeout(90_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openEditor(lex, baseURL);
+  await editorMounted(lex);
+  const section = '<section class="twin"><p>Fresh bread</p></section>';
+  const replace = (expected: string, text: string) => lex.evaluate(async ({ expected, text }) => {
+    const modulePath = "/src/components/source-editor.ts";
+    const editor: typeof import("../../src/components/source-editor") = await import(modulePath);
+    const path = "index.html", start = editor.getMountedSource(path)?.indexOf(expected) ?? -1;
+    if (start < 0) throw new Error("Missing section in the shared page.");
+    editor.replaceActiveRange({ path, start, end: start + expected.length, expected, text });
+  }, { expected, text });
+  await replace("</h1>", "</h1>" + section + section);
+  const link = await share(lex);
+  const anna = await guest(browser);
+  try {
+    await anna.context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    let cut = async () => {};
+    let block = false, missing = 0, hold = false;
+    const held: (() => void)[] = [];
+    await anna.page.routeWebSocket(/\/api\/live\/guest/, socket => {
+      const server = socket.connectToServer();
+      cut = () => server.close({ code: 4000 });
+      socket.onMessage(message => {
+        if (block && typeof message !== "string") { missing++; return; }
+        server.send(message);
+      });
+      server.onMessage(message => {
+        if (hold && typeof message !== "string") held.push(() => socket.send(message));
+        else socket.send(message);
+      });
+    });
+    const frame = await joins(anna, link, "Anna");
+    const twins = frame.locator(".twin p");
+    await expect(twins).toHaveCount(2);
+    await clickOnText(twins.first());
+    await anna.page.keyboard.press("Control+End");
+    block = true;
+    await anna.page.keyboard.insertText(" today");
+    await expect(twins.first()).toHaveText("Fresh bread today");
+    await expect.poll(() => missing).toBeGreaterThan(0);
+    hold = true;
+    await cut();
+    const canvas = anna.page.locator(".live-guest__canvas");
+    await expect(canvas).toHaveAttribute("inert", "");
+    block = false;
+    await replace(section, "");
+    await expect(lex.frameLocator(".native-preview-frame").locator(".twin p")).toHaveCount(1);
+    await expect.poll(() => held.length, { timeout: 20_000 }).toBeGreaterThan(0);
+    hold = false;
+    held.splice(0).forEach(send => send());
+    await expect(canvas).not.toHaveAttribute("inert", "", { timeout: 20_000 });
+    await expect(twins).toHaveText(["Fresh bread"]);
+    expect(await source(lex)).toContain("</h1>" + section);
+    await expect(anna.page.getByRole("region", { name: "Unconfirmed text" })).toHaveText("Fresh bread today");
+    await anna.page.bringToFront();
+    await anna.page.getByRole("button", { name: "Copy unconfirmed text" }).click();
+    await expect.poll(() => anna.page.evaluate(() => navigator.clipboard.readText())).toBe("Fresh bread today");
     expect(pageErrors).toEqual([]);
   } finally { await anna.context.close(); }
 });

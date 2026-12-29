@@ -22,10 +22,12 @@ run timing through `timing.sh`. Stop only processes you started.
 
 ## Which tests
 
-- Full suite (`browser-tests.yml`): default fixture in 8 shards plus the `@actual`
+- Full suite (`browser-tests.yml`): default fixture in 8 timed groups plus the `@actual`
   and `@native-static` groups, nightly on `main` and on pushes to `dev` (a dev
   run always finishes; pushes made meanwhile are tested together by the next
-  run); the run summary lists each failure. Pull requests (`ci.yml`, **CI / checks**, static checks, units and `@smoke` as
+  run). When a push changes only `docs/NATIVE-PROJECT.md` and the previous
+  dev commit passed the full suite, the summary says the tests were skipped
+  and links to that run. Otherwise the summary lists each failure. Pull requests (`ci.yml`, **CI / checks**, static checks, units and `@smoke` as
   parallel jobs, each test group in 2 shards) and the dev preview (`deploy-preview.yml`):
   only `@smoke`. In the full suite only, a failed browser test runs once more
   (`ASE_RETRIES=1`); a pass on the retry is listed as flaky in the run summary.
@@ -45,8 +47,8 @@ run timing through `timing.sh`. Stop only processes you started.
   `fonts-liberation` package, as fontconfig skips a missing folder without a word): put
   `FONTCONFIG_FILE=$PWD/scripts/agents/ci-fonts.conf` (run from the worktree root) in front of the
   `port.sh` command; specs must pass with both fonts.
-- Full suite before merging shared plumbing: `scripts/agents/full-suite.sh 3`;
-  duration and shard limits: [agent-scripts.md](agent-scripts.md).
+- Full suite before merging shared plumbing: `scripts/agents/full-suite.sh`;
+  see [agent-scripts.md](agent-scripts.md) for group limits.
 - Known failures: [tests/known-failures.json](../../tests/known-failures.json)
   records flaky and failing-on-dev tests (`ASE_KNOWN_FAILURES` points
   `suite-summary.mjs` and `kit specs` at another registry). Rerun once before
@@ -77,3 +79,18 @@ that `/mockups/` opens on; `build:ui` has none. A mock-up whose feature is relea
 on its board card: when a ticket closes the last open link to a mock-up, run
 `node scripts/mockup-pictures.mjs` and commit the picture (`npm test` fails until it is there). CI deploys `dev` by itself only once Lex adds the
 Cloudflare secret: [github-settings.md](github-settings.md).
+
+## Refresh the eight browser groups
+
+The default groups use seconds per file from GitHub run 52378152281.
+New files start at the median. The two tagged groups run separately.
+
+To refresh, put the eight default blob reports (`report-1.zip` through
+`report-8.zip`) from one complete run in `.scratch/blobs`. Leave out the
+tagged reports. Run these commands from the repository root and commit
+`scripts/browser-seconds.json`.
+
+```sh
+npx playwright merge-reports --reporter=json .scratch/blobs > .scratch/groups.json
+node scripts/browser-groups.mjs --refresh .scratch/groups.json
+```

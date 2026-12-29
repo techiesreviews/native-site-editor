@@ -1,8 +1,7 @@
 import { button, node } from "../ui/dom";
 import { textButton } from "../ui/text-button/text-button";
-import { icon } from "../icons";
-import { basename, mediaKind } from "./media-library-filter";
-import { sheetHead, takeSheet, type LibrarySheet, type LibrarySheetContext } from "./media-library-sheet";
+import { basename } from "./media-library-filter";
+import { sheetHead, sheetPreview, takeSheet, type LibrarySheet, type LibrarySheetContext } from "./media-library-sheet";
 import { subtitlesWords, type MediaToCheckRow } from "./media-descriptions";
 
 /** What To check needs beyond the sheet context. */
@@ -63,7 +62,7 @@ export function showToCheck(sheet: LibrarySheet, h: ToCheckHost) {
       if (row.page !== undefined) item.dataset.page = row.page;
       // Subtitles an agent wrote (slice 66): their words to read, the whole file to edit.
       if (row.subtitles) item.dataset.subtitles = row.subtitles;
-      item.append(preview(row.file));
+      item.append(sheetPreview(h, row.file));
       const text = node("div", "media-check__text");
       const file = node("strong", "", name); file.title = row.file;
       text.append(file, node("span", "media-library__muted", row.subtitles ? "Subtitles" : row.page === undefined ? "Description" : `Own words${where}`));
@@ -118,20 +117,6 @@ export function showToCheck(sheet: LibrarySheet, h: ToCheckHost) {
     const row = next && [...sheet.element.querySelectorAll<HTMLElement>(".media-check__row")]
       .find(item => item.dataset.path === next.file && item.dataset.page === next.page && item.dataset.subtitles === next.subtitles);
     (row?.querySelector<HTMLElement>("button, textarea") ?? sheet.element.querySelector<HTMLElement>("h3"))?.focus();
-  }
-  /** The picture, or a clean surface with the file's type. */
-  function preview(path: string) {
-    const frame = node("span", "media-check__preview");
-    const surface = () => {
-      frame.classList.add("is-file");
-      frame.replaceChildren(icon("file", 20), node("span", "media-library__format", path.split(".").pop()?.toUpperCase() ?? "FILE"));
-    };
-    if (mediaKind(path) !== "image") { surface(); return frame; }
-    const image = node("img"); image.alt = ""; image.decoding = "async";
-    image.addEventListener("error", surface, { once: true });
-    frame.append(image);
-    void h.cache.get(path).then(data => { if (h.alive() && frame.isConnected) image.src = data.url; }).catch(surface);
-    return frame;
   }
   draw();
 }

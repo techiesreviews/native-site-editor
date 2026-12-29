@@ -15,13 +15,12 @@ import { retainWorkspaceLink, resumeWorkspaceLink } from "./workspace-state";
 import { createSetupHost, EDITOR_LOGIN } from "./setup-host";
 import { createRepositoryList } from "./repository-list";
 import { onWarmCopyForgotten } from "./warm-copy";
-import { createVersionView } from "./version-view";
+import { createLazyVersionView } from "./lazy-version-view";
 import { draftKey, draftStore } from "./drafts";
 import type { createNativePreview } from "./components/native-preview";
 import { createPageStructure } from "./components/page-structure";
 import "./components/pages-tree.css";
 import "./components/phone-sheet.css";
-import "./components/files-tree.css";
 import { createWorkspaceBoot } from "./workspace-boot";
 import { createWorkspaceMount } from "./workspace-mount";
 import { createSitePreview } from "./site-preview";
@@ -250,7 +249,7 @@ const pageBuilder = createPageBuilderHost({
 });
 const { nativeSectionChoices, previewSelection, nativeVariantFiles, nativeCssWorkspace, openNativePageSettings } = pageBuilder;
 
-const versions = createVersionView({
+const versions = createLazyVersionView({
   appStore, workspaceSession, guardedEdits, editorModule,
   get nativePreview() { return nativePreview; },
   currentLoad, setupScope: () => setupScope(), draftScope, draftStore, nativeEffectiveSource: path => runtime.source(path), updateNativePreviewSources, loadHistory, loadConfirmDialog,

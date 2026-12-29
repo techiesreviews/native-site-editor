@@ -18,7 +18,7 @@ const usage = `Usage: kit specs <spec…> [--list]
 Default base: origin/dev. Names accept a spec path or an unambiguous basename.
 --list prints selection reasons and runs nothing.
 Default selections of >= ${SHARD_MIN_SPECS} files run in parallel shards, balanced by estimated test count.
-Automatic shards: min(4, free port slots, memory cap, load cap), at least 1.
+Automatic shards: min(2, free port slots, memory cap, load cap), at least 1.
 Tagged groups stay serial and unsharded; smaller default selections keep one run.
 ASE_SPEC_SHARDS: positive integer overriding slots/resources, capped only by file count.
 Each shard uses port.sh, which waits for a slot and its resource gates.

@@ -15,6 +15,7 @@ import sunSvg from "@phosphor-icons/core/regular/sun.svg?raw";
 import oneOffsText from "../../scripts/agents/one-offs.json?raw";
 import { iconMarkup, sizedSvg, svgElement } from "../icons";
 import approvalsText from "./approvals.json?raw";
+import { el } from "./element";
 import { DEFAULT_TARGET, approvalTarget, parseApprovals, readApprovals, saveApproval, signedInAs, type Approvals } from "./approvals";
 import { componentText, liveRoot } from "./component-css";
 import { cssSection, type CssFile } from "./css-panel";
@@ -41,12 +42,6 @@ const store: Pick<Storage, "getItem" | "setItem"> = (() => {
   try { return localStorage; } catch { return { getItem: () => null, setItem: () => undefined }; }
 })();
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = ""): HTMLElementTagNameMap[K] {
-  const element = document.createElement(tag);
-  if (className) element.className = className;
-  if (text) element.textContent = text;
-  return element;
-}
 function iconButton(label: string, glyph: SVGElement, className = "cat-icon-button") {
   const button = el("button", className);
   button.type = "button";

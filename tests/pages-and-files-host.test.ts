@@ -7,9 +7,11 @@ import { createDraftStore } from "../src/draft-store.ts";
 import { draftStore, type DraftScope, type SavedDraft } from "../src/drafts.ts";
 import { createNativeSiteRuntime } from "../src/native-site-runtime.ts";
 import type { ExplorerHost, PagesAndFilesPorts } from "../src/pages-and-files-host.ts";
+import { textBlobSha } from "../src/file-changes.ts";
 import type { Notices, Repo, Session, View } from "../src/host-modules.ts";
 import { newFilePath, newFolderPath, renamedPath } from "../src/native-create.ts";
-import { NATIVE_HOME_PAGE } from "../shared/native-project.ts";
+import { MEDIA_RECORDS_PATH } from "../shared/media-records-path.ts";
+import { NATIVE_CONFIG_PATH, NATIVE_HOME_PAGE } from "../shared/native-project.ts";
 import { nativePageRoute } from "../shared/native-routes.ts";
 import { parentProblem } from "../shared/site-rules.ts";
 import { createWorkspaceSession, type SessionStamp } from "../src/workspace-session.ts";
@@ -87,7 +89,7 @@ function setup() {
   const calls: string[] = [];
   let scope: DraftScope | undefined;
   let generation = 0;
-  const late: { restoreFile?: View["restoreFile"]; loadSnapshot?: View["loadSnapshot"] } = {};
+  const late: { restoreFile?: View["restoreFile"]; loadSnapshot?: View["loadSnapshot"]; found?: Repo["entryAt"]; entryAt?: Repo["entryAt"] } = {};
   const status = asElement({ textContent: "" });
   const appStore = createAppStore(createDraftStore());
   const record = (name: string) => () => { calls.push(name); };
@@ -105,7 +107,7 @@ function setup() {
   const session = { begin: () => workspaceSession.begin(), current: () => workspaceSession.current(), nextLoad: () => holds, currentLoad: () => 1, stampOf: () => holds,
     visits: () => 0, draftScope: () => scope, shownScope: () => undefined } satisfies Session;
   const repo = { api: async <T>() => ({}) as T, apiResponse: async () => ({ value: undefined as never, sessionTag: null }), readFile: async () => "", readFiles: async () => ({}),
-    entryAt: () => undefined, findEntry: async () => undefined } satisfies Repo;
+    entryAt: (path: string) => late.entryAt?.(path), findEntry: async (path: string) => late.found?.(path) } satisfies Repo;
   const preview = { nativeRouteForPath: () => undefined, nativeRouteInfo: () => ({}), nativeTitles: () => ({}), nativeFallbackPage: () => undefined, nativeModeActive: () => false,
     nativeComponentTagForPath: () => undefined, updateNativePreviewSources: () => {}, updateNativePreview: () => {} } satisfies PagesAndFilesPorts["preview"];
   const panels = { explorerDropdown: undefined, files: asElement({ querySelectorAll: () => [] }), siteActions: undefined } satisfies PagesAndFilesPorts["panels"];
@@ -185,6 +187,66 @@ test("Restore of the open file takes the next file generation through the host's
   f.host.undoFileChanges({ restore: ["notes.txt"] });
   assert.equal(f.generation(), 1);
   assert.equal(f.calls[0], "setCurrentPage");
+});
+
+test("after a save and reload the first redraw still has the hero even when only the draft held its text", async (t) => {
+  const f = setup();
+  const path = "components/section-hero/section-hero.html", text = '<section><slot name="title"></slot></section>';
+  const sha = await textBlobSha(text);
+  forget(t, path);
+  f.open(SCOPE);
+  f.appStore.snapshot.value = { ...SNAPSHOT, tree: [] };
+  f.runtime.engaged = true;
+  f.runtime.site = { routes: { "/": "index.html" }, components: { "section-hero": path } };
+  f.runtime.base.files = ["index.html", path];
+  f.runtime.base.sources.set("index.html", '<section-hero><h1 slot="title">Hero</h1></section-hero>');
+  f.late.entryAt = f.late.found = file => ({ path: file, type: "blob", mode: "100644", sha });
+  draftStore().save({ ...SCOPE, version: 1, path, baseSha: null, original: "", content: text, updatedAt: 0 });
+  assert.equal(f.runtime.sources()[path], text);
+  assert.equal(f.runtime.base.sources.has(path), false);
+  const drawn: string[] = [];
+  f.ports.preview.updateNativePreviewSources = () => { drawn.push(f.runtime.sources()[path]); };
+  await f.host.savePublish.checkDeleted(holds);
+  assert.equal(draftStore().get(SCOPE, path), undefined);
+  assert.deepEqual(drawn, [text]);
+  assert.equal(f.runtime.source(path), text);
+});
+
+test("dropping a saved settings draft keeps the site address and its subfolder", async (t) => {
+  const f = setup();
+  const content = '{"site":{"url":"https://example.github.io/site"}}';
+  const sha = await textBlobSha(content);
+  forget(t, NATIVE_CONFIG_PATH);
+  f.open(SCOPE);
+  f.appStore.snapshot.value = { ...SNAPSHOT, tree: [] };
+  f.runtime.engaged = true;
+  f.late.entryAt = f.late.found = path => ({ path, type: "blob", mode: "100644", sha });
+  draftStore().save({ ...SCOPE, version: 1, path: NATIVE_CONFIG_PATH, baseSha: null, original: "", content, updatedAt: 0 });
+  assert.equal(f.runtime.prefix(), "/site");
+  await f.host.savePublish.checkDeleted(holds);
+  assert.equal(draftStore().get(SCOPE, NATIVE_CONFIG_PATH), undefined);
+  assert.equal(f.runtime.prefix(), "/site");
+});
+
+test("a draft dropped as GitHub's version leaves its text to the open site, for a site file still at that blob", async (t) => {
+  const text = "<h1>Hero</h1>", sha = await textBlobSha(text);
+  const paths = ["kept.html", "moved-on.html", MEDIA_RECORDS_PATH, "notes.md"];
+  const drop = async (engaged: boolean) => {
+    const f = setup();
+    f.open(SCOPE);
+    f.appStore.snapshot.value = { ...SNAPSHOT, tree: [] };
+    f.runtime.engaged = engaged;
+    f.late.found = (path) => ({ path, type: "blob", mode: "100644", sha });
+    // The branch moved on for one of them while the drafts were compared.
+    f.late.entryAt = (path) => ({ path, type: "blob", mode: "100644", sha: path === "moved-on.html" ? SHA : sha });
+    for (const path of paths) draftStore().save({ ...SCOPE, version: 1, path, baseSha: null, original: "", content: text, updatedAt: 0 });
+    await f.host.savePublish.checkDeleted(holds);
+    assert.deepEqual(draftStore().list(SCOPE), []);
+    return new Map(f.runtime.base.sources);
+  };
+  forget(t, ...paths);
+  assert.deepEqual(await drop(true), new Map([["kept.html", text], [MEDIA_RECORDS_PATH, text]]));
+  assert.deepEqual(await drop(false), new Map(), "no site open");
 });
 
 test("a home page drafted in a site-less repository opens the project again, and the wait it gives clears after", async (t) => {

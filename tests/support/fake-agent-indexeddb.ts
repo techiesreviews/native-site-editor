@@ -54,14 +54,15 @@ export function fakeIndexedDB(legacy?: SavedDraft, beforeOpen?: () => Promise<vo
             tx.abort = () => {
               if (ended) throw new DOMException("Inactive", "InvalidStateError");
               ended = true;
-              setImmediate(() => { tx.onabort?.call(tx, event); finish(); });
+              setImmediate(() => { if (!state.pageGone) tx.onabort?.call(tx, event); finish(); });
             };
             const step = () => {
               if (ended) return;
               const next = pending.shift();
               if (next) { next(); if (!ended) setImmediate(step); return; }
               ended = true;
-              if (state.pageGone && !committed) { finish(); return; }
+              // Chromium also drops the closing copy queued behind an unfinished transaction.
+              if (state.pageGone && !committed && mode === "readwrite") { transactions.length = 0; finish(); return; }
               if (mode === "readwrite") for (const [name, rows] of local) stores.set(name, rows);
               if (mode === "readwrite" && state.abortAfterCommit && state.abortAfterCommitSkip > 0) state.abortAfterCommitSkip--;
               else if (mode === "readwrite" && state.abortAfterCommit) {
