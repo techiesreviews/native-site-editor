@@ -50,7 +50,9 @@ jobs:
       - run: npm ci
       - run: npx playwright install chromium-headless-shell
       - name: Browser tests, shard ${{ matrix.shard }} of 8
-        run: npx playwright test --shard=${{ matrix.shard }}/8 --reporter=list,blob
+        run: node scripts/browser-groups.mjs ${{ matrix.shard }}
+        env:
+          PLAYWRIGHT_BLOB_OUTPUT_NAME: report-${{ matrix.shard }}.zip
       - name: Upload the shard's blob report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
