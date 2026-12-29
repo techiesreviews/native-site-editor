@@ -22,7 +22,7 @@ run timing through `timing.sh`. Stop only processes you started.
 
 ## Which tests
 
-- Full suite (`browser-tests.yml`): default fixture in 8 shards plus the `@actual`
+- Full suite (`browser-tests.yml`): default fixture in 8 timed groups plus the `@actual`
   and `@native-static` groups, nightly on `main` and on pushes to `dev` (a dev
   run always finishes; pushes made meanwhile are tested together by the next
   run). When a push changes only `docs/NATIVE-PROJECT.md` and the previous
@@ -48,7 +48,7 @@ run timing through `timing.sh`. Stop only processes you started.
   `FONTCONFIG_FILE=$PWD/scripts/agents/ci-fonts.conf` (run from the worktree root) in front of the
   `port.sh` command; specs must pass with both fonts.
 - Full suite before merging shared plumbing: `scripts/agents/full-suite.sh`;
-  duration and shard limits: [agent-scripts.md](agent-scripts.md).
+  see [agent-scripts.md](agent-scripts.md) for group limits.
 - Known failures: [tests/known-failures.json](../../tests/known-failures.json)
   records flaky and failing-on-dev tests (`ASE_KNOWN_FAILURES` points
   `suite-summary.mjs` and `kit specs` at another registry). Rerun once before
