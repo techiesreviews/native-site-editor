@@ -10,7 +10,7 @@ async function controls(file: string, symbol: string) {
       plugin.onLoad({ filter: /(?:media-library-details|site-settings)\.ts$/ }, args => ({ contents: readFileSync(args.path, "utf8") + `\nexport { ${symbol} };`, loader: "ts" }));
       plugin.onResolve({ filter: /\/ui\/dom$/ }, () => ({ path: "dom", namespace: "test" }));
       plugin.onResolve({ filter: /\/icons$/ }, () => ({ path: "icons", namespace: "test" }));
-      plugin.onLoad({ filter: /^icons$/, namespace: "test" }, () => ({ contents: "export const icon = () => ({}); export const setIcon = () => {};" }));
+      plugin.onLoad({ filter: /^icons$/, namespace: "test" }, () => ({ contents: "export const icon = () => ({}); export { icon as svgIcon }; export const setIcon = () => {};" }));
       plugin.onLoad({ filter: /^dom$/, namespace: "test" }, () => ({ contents: `
         class Element {
           children = []; dataset = {}; classList = { add() {} };

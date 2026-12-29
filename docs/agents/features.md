@@ -374,8 +374,8 @@ its number unused.
 - Steps: none yet (needs a click, key or drag inside the page frame)
 
 ### F-canvas-02 Select an element
-- Try: Click an image or the edge of a block; press Ctrl+Up to climb.
-- Good: Hover labels the element, a click selects it with its edit bar, the breadcrumb shows its ancestors (on a phone the edit bar's name chip stands in for it) (B1).
+- Try: Click an image or the edge of a block. Press Ctrl+Up to climb. On a phone, check the picture controls, then choose Select parent on a paragraph inside a section.
+- Good: Hover shows the element's name. A click selects it. On wide screens the breadcrumb shows its ancestors. On phones the edit bar starts with the selected block's name, which changes from Paragraph to Section when you select its parent. Pictures and other media show the Media button instead of repeating the name. A block you can drag keeps its grip. The page's main area gets an outline without an edit bar (B1).
 - Files: `src/controllers/preview-selection-controller.ts`, `src/components/canvas-bar.ts`, `src/components/canvas-path.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-canvas.spec.ts`
@@ -1058,8 +1058,8 @@ its number unused.
 - Steps: `scripts/agents/shots/features/F-history-04.json`
 
 ### F-history-05 Drafts survive a reload
-- Try: Edit, reload the tab. Reload with a damaged old browser draft beside healthy drafts.
-- Good: Every healthy unsaved change is still there, even past 5 MB. A damaged old draft never hides the others. One the editor can repair comes back as a normal draft, and one whose text is already saved (in a newer draft of the file, or on GitHub) goes, both without a word. Only a damaged copy that may still hold unsaved work makes the code pane say some drafts could not be recovered, and that copy stays kept. If a closing tab left different words for a text file you can open, the stored draft stays. Review other draft shows both versions side by side. Keep my draft over this version clears the reviewed copy. Without a local draft, the same button says Dismiss other tab's draft. Both buttons wait for the file to save and allow a retry if it fails. Review comes before the choices for a file GitHub deleted. If a file cannot open, the bar names it and shows its copies read only in the current pane. Back to editing leaves the comparison without deciding. When a page returns from the browser cache, it saves pending edits before clearing its own copy. A storage warning stays until each failed file is saved or discarded.
+- Try: With one editor in one tab, paste into the code pane and reload or close the tab at once. Reopen the file. Repeat with a large paste. Undo a paste before reloading. Reload with a damaged old browser draft beside healthy drafts.
+- Good: With one editor in one tab and room in browser storage, the pasted text comes back once. Undo restores the previous text. Every healthy unsaved change is still there, even past 5 MB. A damaged old draft never hides the others. One the editor can repair comes back as a normal draft, and one whose text is already saved (in a newer draft of the file, or on GitHub) goes, both without a word. Only a damaged copy that may still hold unsaved work makes the code pane say some drafts could not be recovered, and that copy stays kept. If a closing tab left different words for a text file you can open, the stored draft stays. Review other draft shows both versions side by side. Keep my draft over this version clears the reviewed copy. Without a local draft, the same button says Dismiss other tab's draft. Both buttons wait for the file to save and allow a retry if it fails. Review comes before the choices for a file GitHub deleted. If a file cannot open, the bar names it and shows its copies read only in the current pane. Back to editing leaves the comparison without deciding. When a page returns from the browser cache, it saves pending edits before clearing its own copy. A storage warning stays until each failed file is saved or discarded.
 - Files: `src/drafts.ts`, `src/drafts-recovery.ts`, `src/leaving-drafts.ts`, `src/main.ts`, `src/draft-store.ts`, `src/browser-storage.ts`, `src/components/source-editor.ts`, `src/components/code-editor.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-draft-storage.spec.ts`

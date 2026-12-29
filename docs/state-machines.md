@@ -220,6 +220,7 @@ Type: implicit. Tests: tests/save-publish-controller.test.ts covers held notices
 | checking head | same commit | settled | token and load still hold | `src/controllers/save-publish-controller.ts:158` |
 | checking head | newer commit | settled | folds in, or loads the branch again | `src/controllers/save-publish-controller.ts:163` |
 | checking head | a newer check begins | checking head | the older answer returns null | `src/controllers/save-publish-controller.ts:157` |
+| settled | GitHub already has the draft or deletion | settled | Only the current load can remove the draft. It clears the author credits at the same time. | `src/controllers/save-publish-controller.ts:247` |
 | settled | a save starts | saving | - | `src/controllers/save-publish-controller.ts:203` |
 | saving | push notice | saving | the newest notice replaces the older one | `src/controllers/save-publish-controller.ts:198` |
 | saving | the last save settles | settled, or checking head | a held notice is taken up now; a refresh may still run | `src/controllers/save-publish-controller.ts:208` |

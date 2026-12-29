@@ -636,7 +636,10 @@ test("shards balance estimated weights with deterministic ties, sorted files and
 
 test("shard counts cap by slots, memory, load and files, with at least one and an uncapped override", () => {
   const capacity = { free: 8, memoryKb: 100, minMemoryKb: 10, load: 1, maxLoad: 10, files: 40 };
-  assert.deepEqual(shardCount(capacity), { count: 4, free: 8, memoryCap: 10, loadCap: 9 });
+  assert.deepEqual(shardCount(capacity), { count: 2, free: 8, memoryCap: 10, loadCap: 9 });
+  assert.equal(shardCount({ ...capacity, free: 1 }).count, 1);
+  assert.equal(shardCount({ ...capacity, memoryKb: 19 }).count, 1);
+  assert.equal(shardCount({ ...capacity, load: 8.5 }).count, 1);
   assert.equal(shardCount({ ...capacity, free: 2 }).count, 2);
   assert.equal(shardCount({ ...capacity, memoryKb: 29 }).count, 2);
   assert.equal(shardCount({ ...capacity, load: 7.2 }).count, 2);
@@ -835,16 +838,16 @@ test("a missing shard report fails only that shard's specs", t => {
 test("automatic shard caps and small selections retain their CLI behavior", t => {
   const f = fixture(t);
   const files = largeSelection(f);
-  const automatic = f.run(files, { KIT_SPECS_FREE_SLOTS: "3", ASE_MIN_MEM_KB: "0", ASE_MAX_LOAD: "1000000", FAKE_BARRIER_COUNT: "3" });
+  const automatic = f.run(files, { KIT_SPECS_FREE_SLOTS: "3", ASE_MIN_MEM_KB: "0", ASE_MAX_LOAD: "1000000", FAKE_BARRIER_COUNT: "2" });
   assert.equal(automatic.status, 0, automatic.stderr);
-  assert.match(automatic.stdout, /shards: 3 \(free slots 3, memory cap Infinity, load cap \d+\)/);
+  assert.match(automatic.stdout, /shards: 2 \(free slots 3, memory cap Infinity, load cap \d+\)/);
   assert.match(automatic.stdout, /RESULT: ok specs 40\/40 passed/);
   const small = f.run(files.slice(0, 39), { ASE_SPEC_SHARDS: "12" });
   assert.equal(small.status, 0, small.stderr);
   assert.doesNotMatch(small.stdout, /shards:/);
   const calls: string[][] = readFileSync(f.calls, "utf8").trim().split("\n").map(line => JSON.parse(line));
-  assert.equal(calls.length, 4);
-  assert.doesNotMatch(calls[3][2], /--output=/);
+  assert.equal(calls.length, 3);
+  assert.doesNotMatch(calls[2][2], /--output=/);
 });
 
 for (const signal of ["SIGINT", "SIGTERM"] satisfies NodeJS.Signals[]) {

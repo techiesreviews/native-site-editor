@@ -23,12 +23,12 @@ async function listen(port = 0) {
 }
 const close = (server: Server) => new Promise<void>((resolve) => server.close(() => resolve()));
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, count = 2) {
   const dir = await mkdtemp(join(tmpdir(), "ase-port-test-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   // Reserve both ports while finding a slot, then release them before the script.
   const slots: number[] = [];
-  while (slots.length < 2) {
+  while (slots.length < count) {
     const first = await listen();
     try {
       const next = await listen(first.port + 1);
@@ -208,6 +208,19 @@ test("port writes PID, cwd and command while the slot lock remains held", async 
     assert.match(error.stderr ?? "", new RegExp(`waiting: all slots busy; slot ${slots[0]}: pid ${holder.pid}.*command .*node`));
     return true;
   });
+});
+
+test("the full suite starts two groups by default even with three free slots", async (t) => {
+  const { dir, env } = await fixture(t, 3);
+  // Replace only the launcher: no browser or test server is started by this test.
+  await writeFile(join(dir, "setsid"), '#!/usr/bin/env bash\nprintf "%s\\n" "$ASE_PORTS" "$@" > "$ASE_LAUNCH_LOG"\nprintf \'{"suites":[]}\' > "$PLAYWRIGHT_JSON_OUTPUT_FILE"\n', { mode: 0o755 });
+  const result = await exec("bash", [new URL("../scripts/agents/full-suite.sh", import.meta.url).pathname], {
+    env: { ...env, ASE_SHARDS: undefined, ASE_SPEC_SHARDS: undefined, PATH: `${dir}:${process.env.PATH}`, ASE_LAUNCH_LOG: join(dir, "launch") }, timeout: 3_000,
+  });
+  const run = /Results: (.+)/.exec(result.stderr)?.[1];
+  assert.ok(run);
+  t.after(() => rm(run, { recursive: true, force: true }));
+  assert.match(result.stderr, /using 2 shard\(s\), 3 free slot/);
 });
 
 test("full suite caps requested shards to free slots without starting Playwright", async (t) => {

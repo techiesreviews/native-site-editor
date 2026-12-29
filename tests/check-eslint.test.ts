@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { Linter } from "eslint";
 // @ts-expect-error The config is plain JavaScript without declarations.
@@ -63,4 +64,11 @@ test("the timer-wait rule permits waits on the page, test time limits, guard tim
     'import { setTimeout as delay } from "node:timers/promises";\nawait delay(100); // fixed-wait: injects latency in the fake server',
     'const note = "import { setTimeout } from \\"node:timers/promises\\"; setTimeout(5)";',
   ]) assert.deepEqual(lintWaits(source), [], source);
+});
+
+test("only ESLint gets the four GiB heap in npm run lint", () => {
+  const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
+  const [eslint, ...rest] = scripts.lint.split(" && ");
+  assert.equal(eslint, "node --max-old-space-size=4096 node_modules/eslint/bin/eslint.js");
+  assert.doesNotMatch(rest.join(" "), /max-old-space-size|NODE_OPTIONS/);
 });
