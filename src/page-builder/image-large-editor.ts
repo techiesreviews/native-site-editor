@@ -7,7 +7,7 @@
 // ending with Shape, and the previews behind Preview.
 import "./image-large-editor.css";
 import { node } from "../ui/dom";
-import { icon } from "../icons";
+import { icon, svgIcon } from "../icons";
 import turnLeftIcon from "@phosphor-icons/core/regular/arrow-counter-clockwise.svg?raw";
 import turnRightIcon from "@phosphor-icons/core/regular/arrow-clockwise.svg?raw";
 import flipXIcon from "@phosphor-icons/core/regular/flip-horizontal.svg?raw";
@@ -35,12 +35,6 @@ export interface LargeEditorEvents {
 const DEVICES: readonly PreviewDevice[] = [{ name: "Phone", viewport: 390, width: 92, height: 184 }, { name: "Computer", viewport: 1280, width: 196, height: 122 }];
 const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 const phone = () => matchMedia("(max-width: 700px)").matches;
-const svg = (raw: string, size = 20) => {
-  const template = document.createElement("template");
-  template.innerHTML = raw.replace("<svg ", `<svg class="icon" width="${size}" height="${size}" aria-hidden="true" focusable="false" `);
-  return template.content.firstElementChild as SVGSVGElement;
-};
-
 /** Opens the large editor on the popup's `state`; `own` is the place's shape when the popup opened (Reset goes back to it). */
 export function mountLargeEditor(state: ImagePopupState, own: PopupShape, events: LargeEditorEvents) {
   const size = state.size!;
@@ -53,7 +47,7 @@ export function mountLargeEditor(state: ImagePopupState, own: PopupShape, events
   const where = node("span", "image-large__where");
   const titles = node("div", "image-large__titles"); titles.append(title, where);
   const previewToggle = button("image-large__text image-large__phone-only", () => toggleSheet(!sheetOpen));
-  previewToggle.append(svg(eyeIcon, 18), "Preview");
+  previewToggle.append(svgIcon(eyeIcon, 18), "Preview");
   previewToggle.setAttribute("aria-controls", "image-large-side");
   const close = iconButton("Close without changes", icon("x", 22), () => events.cancel());
   const head = node("header", "image-large__head"); head.append(titles, previewToggle, close);
@@ -98,7 +92,7 @@ export function mountLargeEditor(state: ImagePopupState, own: PopupShape, events
   // icon over a short label (Apple Photos' and Google Photos' tool rows).
   const tools = (className: string, phoneRow = false) => {
     const make = (label: string, short: string, raw: string, key: string, action: () => void) => {
-      const item = iconButton(label, svg(raw, 22), action);
+      const item = iconButton(label, svgIcon(raw, 22), action);
       item.title = `${label} (${key})`;
       if (phoneRow) { item.classList.add("image-large__tool"); item.append(node("span", "image-large__tool-label", short)); }
       return item;
@@ -127,7 +121,7 @@ export function mountLargeEditor(state: ImagePopupState, own: PopupShape, events
   const sideShapeButton = button("image-large__shape", () => undefined), sideShapeText = node("span");
   sideShapeButton.append(sideShapeText, icon("caret-down", 14));
   const phoneShapeButton = button("image-large__icon image-large__tool", () => undefined), phoneShapeText = node("span", "image-large__tool-label");
-  phoneShapeButton.append(svg(shapeIcon, 22), phoneShapeText);
+  phoneShapeButton.append(svgIcon(shapeIcon, 22), phoneShapeText);
   const shapeMenus = [mountShapeMenu(sideShapeButton, sideShapeText, state.component, choose), mountShapeMenu(phoneShapeButton, phoneShapeText, state.component, choose)];
   const sideTools = tools("image-large__tools"), phoneTools = tools("image-large__tools image-large__iconrow", true);
   phoneTools.element.append(phoneShapeButton, shapeMenus[1].menu);
@@ -230,7 +224,7 @@ export function mountLargeEditor(state: ImagePopupState, own: PopupShape, events
     message.title = said.tip;
     const text = node("span", "", said.text);
     if (note) text.append(node("span", "image-large__note", note));
-    message.replaceChildren(svg(said.tone === "new" ? infoIcon : checkCircleIcon, 14), text);
+    message.replaceChildren(svgIcon(said.tone === "new" ? infoIcon : checkCircleIcon, 14), text);
     const flipped = shownFlips(now.cut);
     for (const tools of [sideTools, phoneTools]) {
       tools.zoomOut.disabled = !canZoomOut(now);
