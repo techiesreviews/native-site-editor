@@ -374,8 +374,8 @@ its number unused.
 - Steps: none yet (needs a click, key or drag inside the page frame)
 
 ### F-canvas-02 Select an element
-- Try: Click an image or the edge of a block; press Ctrl+Up to climb.
-- Good: Hover labels the element, a click selects it with its edit bar, the breadcrumb shows its ancestors (on a phone the edit bar's name chip stands in for it) (B1).
+- Try: Click an image or the edge of a block. Press Ctrl+Up to climb. On a phone, check the picture controls, then choose Select parent on a paragraph inside a section.
+- Good: Hover shows the element's name. A click selects it. On wide screens the breadcrumb shows its ancestors. On phones the edit bar starts with the selected block's name, which changes from Paragraph to Section when you select its parent. Pictures and other media show the Media button instead of repeating the name. A block you can drag keeps its grip. The page's main area gets an outline without an edit bar (B1).
 - Files: `src/controllers/preview-selection-controller.ts`, `src/components/canvas-bar.ts`, `src/components/canvas-path.ts`
 - Phone: yes
 - Spec: `tests/native-save/native-canvas.spec.ts`
