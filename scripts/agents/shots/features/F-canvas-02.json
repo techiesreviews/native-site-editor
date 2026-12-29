@@ -6,11 +6,22 @@
     "expect visible \"Alt text\"",
     "on wide click \"main.page\"",
     "on phone expect visible \"Move image\"",
-    "on phone record selection 600",
+    "on phone expect visible \"Media\"",
+    "on phone record picture 600",
+    "on phone click exactly \"Menu\"",
+    "on phone click \"Add a block\"",
+    "on phone click exactly \"Section\"",
+    "on phone expect visible \"Section\"",
+    "on phone click exactly \"Menu\"",
+    "on phone click \"Add a block\"",
+    "on phone click exactly \"Paragraph\"",
+    "on phone expect visible \"Paragraph\"",
+    "on phone record paragraph 600",
     "on phone press Control+k",
     "on phone type \"Select parent\" in Search commands",
     "on phone expect visible \"Select parent\"",
     "on phone press Enter",
+    "on phone expect visible \"Section\"",
     "record climb 600"
   ]
 }
