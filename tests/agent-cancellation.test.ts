@@ -113,7 +113,8 @@ async function runtime({ holdHeaders = false } = {}) {
       return new BrowserSocket(text => ws.send(text), () => ws.close(1000));
     });
     const direct = holdHeaders ? await worker.unsafeGetDirectURL() : undefined;
-    const liveFetch = direct ? (_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
+    const liveFetch = workerFetch(worker, { streaming: true });
+    const heldFetch = direct ? (_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
       const client = request(new URL("/mcp", direct), { method: "POST", agent: false, signal: init.signal ?? undefined,
         headers: Object.fromEntries(new Headers(init.headers)) });
       // Send the whole request, but hold reads below the HTTP parser.
@@ -122,8 +123,8 @@ async function runtime({ holdHeaders = false } = {}) {
       client.once("error", reject);
       assert.ok(typeof init.body === "string");
       client.end(init.body);
-    }) : workerFetch(worker, { streaming: true });
-    const raw = (body: object, modern = false, signal?: AbortSignal, token = grant.token, tool = "write_file") => liveFetch(`${origin}/mcp`, { method: "POST", signal,
+    }) : undefined;
+    const raw = (body: object, modern = false, signal?: AbortSignal, token = grant.token, tool = "write_file") => (heldFetch && signal ? heldFetch : liveFetch)(`${origin}/mcp`, { method: "POST", signal,
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream",
         "MCP-Protocol-Version": modern ? "2026-07-28" : "2025-11-25", ...(modern ? { "Mcp-Method": "tools/call", "Mcp-Name": tool } : {}) }, body: JSON.stringify(body) });
     const call = (id: string, modern: boolean, signal?: AbortSignal, tool = "write_file", args: object = { path: "fresh.txt", content: "new", requestId: id }) => raw({ jsonrpc: "2.0", id, method: "tools/call", params: { name: tool, arguments: args,
@@ -161,12 +162,16 @@ for (const modern of [true, false]) for (const committed of [false, true]) test(
   assert.deepEqual(f.counts(), { runs: 1, history: committed ? 1 : 0 });
   assert.equal(draftRows(f.fake).size, committed ? 1 : 0);
   assert.equal(f.fake.stores.get("receipts")!.size, committed ? 1 : 0);
+  await checkReplay(f, id, committed);
+});
+
+async function checkReplay(f: Awaited<ReturnType<typeof runtime>>, id: string, committed: boolean) {
   const lookup = await f.call("lookup", false, undefined, "get_command_status", { requestId: id });
   assert.equal(payload((await rpc(lookup)).result).state, committed ? "applied" : "cancelled");
   const duplicate = await f.call(`${id}-duplicate`, false, undefined, "write_file", { path: "fresh.txt", content: "new", requestId: id });
   assert.equal(payload((await rpc(duplicate)).result).state, committed ? "applied" : "cancelled");
   assert.equal(f.counts().runs, 1, "no replay after cancellation, duplicate or status");
-});
+}
 
 for (const committed of [false, true]) test(`modern abort before response headers, ${committed ? "after" : "before"} commit`, { timeout: 30_000 }, async t => {
   const f = await runtime({ holdHeaders: true });
@@ -192,6 +197,7 @@ for (const committed of [false, true]) test(`modern abort before response header
   assert.deepEqual(f.counts(), { runs: 1, history: committed ? 1 : 0 });
   assert.equal(draftRows(f.fake).size, committed ? 1 : 0);
   assert.equal(f.fake.stores.get("receipts")!.size, committed ? 1 : 0);
+  await checkReplay(f, id, committed);
 });
 
 test("runtime legacy disconnect alone keeps the tab command alive; another grant cannot cancel it", async () => {
