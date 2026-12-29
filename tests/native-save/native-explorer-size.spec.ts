@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { sheetReady } from "./phone-menu";
 import { filterTo } from "./media-filter";
 
 // The explorer's size (media fix slice 104, audit C1; mock-up 05 v2, TOOLS-220): one box for Pages, Media and Files
@@ -131,6 +132,45 @@ test.describe("on a computer", () => {
 
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  test("the phone handle clears the explorer and works again after removing a file", async ({ page, baseURL }) => {
+    await open(page, baseURL);
+    await sheetReady(page);
+    const handle = page.locator("#sheet-handle");
+    const checkHandle = async () => {
+      const panel = await box(page);
+      const grip = await handle.evaluate(el => ({
+        top: el.getBoundingClientRect().top, visible: el.checkVisibility({ visibilityProperty: true }),
+      }));
+      if (grip.visible) expect(grip.top).toBeGreaterThanOrEqual(panel.bottom);
+    };
+    await tab(page, "Media");
+    await pane(page).getByRole("button", { name: "Details for images/placeholder.svg", exact: true }).click();
+    await pane(page).getByRole("button", { name: "More for this file", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Remove…", exact: true }).click();
+    await pane(page).getByRole("button", { name: "Remove file", exact: true }).click();
+    await expect(pane(page).getByRole("button", { name: "More", exact: true })).toBeVisible();
+    await checkHandle();
+    await pane(page).getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Recently removed", exact: true }).click();
+    await expect(pane(page).getByRole("heading", { name: "Recently removed" })).toBeVisible();
+    await checkHandle();
+    await page.keyboard.press("Escape");
+    await expect(handle).toBeInViewport({ ratio: 1 });
+    await handle.tap();
+    await expect(handle).toHaveAttribute("aria-expanded", "true");
+    await page.locator("#explorer-toggle").tap();
+    await expect(pane(page).getByRole("heading", { name: "Recently removed" })).toBeVisible();
+    await checkHandle();
+    await pane(page).getByRole("button", { name: "Back", exact: true }).click();
+    for (const name of ["Pages", "Files", "Media"] as const) {
+      await tab(page, name);
+      await checkHandle();
+    }
+    await page.keyboard.press("Escape");
+    await handle.tap();
+    await expect(handle).toHaveAttribute("aria-expanded", "false");
+  });
+
   test("the explorer is one full-height box and the action rows stay in view", async ({ page, baseURL }) => {
     await open(page, baseURL);
     await expectOneBox(page);

@@ -90,6 +90,10 @@
       user-select: none;
       -webkit-user-select: none;
     }
+    /* Keep the sheet in place, but leave no strip of its handle below the explorer. */
+    .explorer:popover-open ~ .workspace > .sheet-handle {
+      visibility: hidden;
+    }
     @media (prefers-reduced-motion: no-preference) {
       /* The steep start of the iOS sheet curve; a drag sets the size at once. */
       .workspace:has(> main.has-preview) {

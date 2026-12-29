@@ -1365,7 +1365,7 @@ its number unused.
 
 ### F-phone-01 Phone sheet
 - Try: At 390 px pull up Page structure and code from the bottom, then fold it.
-- Good: The page takes most of the screen; the sheet opens and folds by tap or drag and remembers its height (U4).
+- Good: The page takes most of the screen; the sheet opens and folds by tap or drag and remembers its height (U4). Pages, Files and Media hide the whole handle until the explorer closes.
 - Files: `src/components/phone-sheet.ts`, `src/components/phone-sheet.css`, `src/components/phone-sheet-rules.ts`, `src/components/phone-sheet-handle.css`
 - Phone: yes
 - Spec: `tests/native-save/native-phone-sheet.spec.ts`
