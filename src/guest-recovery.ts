@@ -11,7 +11,9 @@ export function guestRecovery(send: (message: GuestMessage) => void) {
   const pending = new Map<number, Letter>();
   const kept = new Map<string, Letter>();
   const draws = new Map<number, { typed: number; receipts: boolean }>();
-  let paused = false, recovering = 0, outage = 0;
+  // The frame restarts both counters. A guest keeps one identity across frames.
+  let base = 0, highest = 0, sessionBase = 0, highestSession = 0;
+  let paused = false, recovering = 0, outage = 0, resumedAt = 0;
   const keep = (letter: Letter) => {
     const key = outage + place(letter);
     if ((kept.get(key)?.seq ?? 0) < letter.seq) kept.set(key, letter);
@@ -22,7 +24,7 @@ export function guestRecovery(send: (message: GuestMessage) => void) {
     draws.clear();
     recovering = 0;
   };
-  const resume = () => { finish(); paused = false; };
+  const resume = () => { finish(); resumedAt = highest; outage++; paused = false; };
   return {
     paused: () => paused,
     retrying: () => recovering > 0,
@@ -36,15 +38,28 @@ export function guestRecovery(send: (message: GuestMessage) => void) {
       return true;
     },
     finish,
-    type(letter: Letter) {
+    ready() {
+      base = highest;
+      sessionBase = highestSession;
+      draws.clear();
+      // A drop already has its own retry. Otherwise offer outstanding words
+      // until the sharing tab confirms them, without sending a second edit.
+      if (!paused) finish();
+    },
+    frameTyped: (typed: number) => Math.max(0, typed - base),
+    type(local: Letter) {
+      const letter = { ...local, seq: base + local.seq, session: sessionBase + local.session };
+      highest = Math.max(highest, letter.seq);
+      highestSession = Math.max(highestSession, letter.session);
       pending.set(letter.seq, letter);
       if (!paused) send(letter);
+      return letter.seq;
     },
-    /** True when words offered for copying turned out to be written after all: a slow sharing tab answers late. */
+    /** A late answer settles a reload. Only a confirmed write clears words from a drop. */
     receipt(seq: number, done: boolean) {
       const letter = pending.get(seq);
       if (!letter) {
-        const late = done ? [...kept].find(([, held]) => held.seq === seq) : undefined;
+        const late = done || !paused && seq > resumedAt ? [...kept].find(([, held]) => held.seq === seq) : undefined;
         return late ? kept.delete(late[0]) : false;
       }
       if (done || !paused) pending.delete(seq);
@@ -59,7 +74,11 @@ export function guestRecovery(send: (message: GuestMessage) => void) {
     },
     posted(id: number, typed: number, receipts: boolean) {
       // Older hosts report only the last letter handled. They cannot check a retry.
-      if (!receipts) for (const seq of pending.keys()) if (seq <= typed) pending.delete(seq);
+      if (!receipts) {
+        for (const seq of pending.keys()) if (seq <= typed) pending.delete(seq);
+        // Later edits can skip words lost during a drop. Only settle reloads on this connection.
+        for (const [key, letter] of kept) if (letter.seq > resumedAt && letter.seq <= typed) kept.delete(key);
+      }
       if (paused) draws.set(id, { typed, receipts });
     },
     drawn(id: number) {
@@ -82,8 +101,10 @@ export function guestRecovery(send: (message: GuestMessage) => void) {
   };
 }
 
-export const rejoinGuest = (why: number | undefined, paused: boolean) =>
-  why === LIVE_HOST_LOST || why === 410 && paused;
+// A lost sharing tab can return during its grace period. After a guest's
+// own outage, a second refusal confirms that sharing has ended.
+export const rejoinGuest = (why: number | undefined, paused: boolean, refused?: "ended" | "invalid" | "later") =>
+  refused !== "invalid" && (why === LIVE_HOST_LOST || why === 410 && paused && refused !== "ended");
 
 /** A page restored from the browser cache has no room. Finish its text just once. */
 export function guestEnding<T>(finish: () => Promise<T>, show: (result: T) => void) {

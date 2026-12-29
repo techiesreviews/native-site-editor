@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { libraryRead } from "../support/add-files";
 import { copyConnectionPrompt, waitForConnection } from "./mcp-prompt";
 
 // These specs exercise the real fixture relay socket and browser media executor.
@@ -78,6 +79,7 @@ test("an agent describes and places a picture already in Media; To check lists i
   await page.locator("#explorer-toggle").click();
   await page.getByRole("tab", { name: "Media", exact: true }).click();
   const library = page.getByRole("region", { name: "Media", exact: true });
+  await libraryRead(library);
   const chooser = page.waitForEvent("filechooser");
   await library.getByRole("button", { name: "Add files", exact: true }).click();
   const png = await page.evaluate(() => {
@@ -170,6 +172,7 @@ test("an agent sets Square and focus, then trims that place; Media shows the cop
   await page.locator("#explorer-toggle").click();
   await page.getByRole("tab", { name: "Media", exact: true }).click();
   const library = page.getByRole("region", { name: "Media", exact: true });
+  await libraryRead(library);
   const chooser = page.waitForEvent("filechooser");
   await library.getByRole("button", { name: "Add files", exact: true }).click();
   const png = await page.evaluate(() => {

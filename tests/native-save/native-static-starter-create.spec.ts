@@ -1,5 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { selectText } from './click-text';
+import { storedDrafts } from './drafts';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createServer } from 'node:http';
@@ -190,16 +191,7 @@ test('the Starter site drafted into an empty repository offers Layout and Tone o
   page.on('pageerror', error => errors.push(error.message));
   const frame = page.frameLocator('.native-preview-frame');
   const bar = page.getByRole('toolbar', { name: 'Edit bar', exact: true });
-  await page.goto(baseURL!);
-  const control = (data: unknown) => page.request.post(`${baseURL}/__demo/onboarding`, { data });
-  await control({ reset: true });
-  await control({ repositories: 'none', add: [{ name: 'starter-drafts', kind: 'empty' }] });
-  const repositories = (await (await page.request.get(`${baseURL}/api/repositories?refresh=1`)).json()) as { id: number; name: string }[];
-  const repository = repositories.find(entry => entry.name === 'starter-drafts')!;
-  await page.goto(`${baseURL}/#repo=${repository.id}&branch=main`);
-  await page.reload();
-  await expect(page.getByRole('heading', { name: 'Start your site' })).toBeVisible({ timeout: 30_000 });
-  await page.getByRole('button', { name: /^Starter site/ }).click();
+  await draftStarter(page, baseURL!);
   const heroFields = async () => {
     const heading = frame.locator('section-hero > h1[slot="title"]');
     await expect(heading).toBeVisible({ timeout: 30_000 });
@@ -222,3 +214,84 @@ test('the Starter site drafted into an empty repository offers Layout and Tone o
   await heroFields();
   expect(errors).toEqual([]);
 });
+
+// A reload can come before the browser has stored that a save's drafts are gone. They are then dropped as equal to
+// GitHub's files once the page shows. Without their text, only Recent work remains in the preview.
+test('the published starter stays on screen when a reload still finds its drafts', { tag: '@native-static' }, async ({ page, baseURL }) => {
+  test.skip(!process.env.ASE_NATIVE_STARTER_SOURCE, 'Run test:browser:native-static -- --spec native-static-starter-create.');
+  const template = 'components/section-hero/section-hero.html';
+  const hero = page.frameLocator('.native-preview-frame').locator('section-hero > h1[slot="title"]');
+  await draftStarter(page, baseURL!);
+  await expect(hero).toBeVisible({ timeout: 30_000 });
+  await expect.poll(async () => (await storedDrafts(page)).map(draft => draft.path)).toContain(template);
+  const first = await storedDrafts(page);
+  const kept = await draftRecords(page);
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(page.locator('.publish-menu__message')).toContainText('Saved to GitHub', { timeout: 30_000 });
+  await expect.poll(() => storedDrafts(page)).toEqual([]);
+  const saved = async (path: string) => {
+    const response = await page.request.get(`${baseURL}/__demo/file?repo=starter-drafts&path=${encodeURIComponent(path)}`);
+    expect(response.status(), path).toBe(200);
+    return response.text();
+  };
+  for (const path of ['index.html', template]) {
+    expect(await saved(path), path).toBe(first.find(draft => draft.path === path)?.content);
+  }
+  await draftRecords(page, kept);
+
+  // Hold the comparison until the preview has drawn the page from the still-present drafts.
+  await page.addInitScript(() => {
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    const held = new Promise<void>(resolve => { window.addEventListener('compare-drafts', () => resolve(), { once: true }); });
+    crypto.subtle.digest = async (...args) => { Object.assign(window, { comparing: true }); await held; return digest(...args); };
+  });
+  await page.reload();
+  await expect(hero).toBeVisible({ timeout: 30_000 });
+  await page.waitForFunction(() => 'comparing' in window);
+  expect((await storedDrafts(page)).map(draft => draft.path)).toContain(template);
+  await page.evaluate(() => { window.dispatchEvent(new Event('compare-drafts')); });
+  await expect.poll(() => storedDrafts(page)).toEqual([]);
+  // Watch every frame after the drafts go. A late redraw can hide the heading even after it first looked right.
+  const stayedVisible = await hero.evaluate(async () => {
+    const until = performance.now() + 1_500;
+    do {
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      const heading = document.querySelector('section-hero > h1[slot="title"]');
+      if (!heading?.getClientRects().length || heading.textContent?.trim() !== 'A short, clear headline for the page.') return false;
+    } while (performance.now() < until);
+    return true;
+  });
+  expect(stayedVisible, 'the heading stayed on screen through later redraws').toBe(true);
+  await expect(hero).toBeVisible();
+});
+
+/** Chooses Starter site in an empty repository: the whole starter is then drafts. */
+async function draftStarter(page: Page, baseURL: string) {
+  await page.goto(baseURL);
+  const control = (data: unknown) => page.request.post(`${baseURL}/__demo/onboarding`, { data });
+  await control({ reset: true });
+  await control({ repositories: 'none', add: [{ name: 'starter-drafts', kind: 'empty' }] });
+  const repositories = (await (await page.request.get(`${baseURL}/api/repositories?refresh=1`)).json()) as { id: number; name: string }[];
+  const repository = repositories.find(entry => entry.name === 'starter-drafts')!;
+  await page.goto(`${baseURL}/#repo=${repository.id}&branch=main`);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Start your site' })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: /^Starter site/ }).click();
+}
+
+/** The browser's stored draft records as they are, or `records` put back in their place. */
+async function draftRecords(page: Page, records?: [IDBValidKey, unknown][]) {
+  return page.evaluate(async records => {
+    const done = <T>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const db = await done(indexedDB.open('native-site-editor-drafts'));
+    try {
+      const store = db.transaction('drafts', records ? 'readwrite' : 'readonly').objectStore('drafts');
+      if (records) { await Promise.all(records.map(([key, value]) => done(store.put(value, key)))); return records; }
+      const [keys, values] = await Promise.all([done(store.getAllKeys()), done(store.getAll())]);
+      return keys.map((key, index): [IDBValidKey, unknown] => [key, values[index]]);
+    } finally { db.close(); }
+  }, records);
+}

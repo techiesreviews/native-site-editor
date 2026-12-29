@@ -3,6 +3,7 @@
 // Default fixture: images/placeholder.svg and images/studio-desk.svg, no records yet.
 import { test, expect, type Browser, type Page } from "@playwright/test";
 import { openEditor, openMedia, openImagePicker } from "../support/scenarios";
+import { addFiles } from "../support/add-files";
 import { storedDraft } from "./drafts";
 
 const pane = (page: Page) => page.getByRole("region", { name: "Media", exact: true });
@@ -75,7 +76,7 @@ test("in the picker a file just added leads the grid, in view and chosen, so Use
   await page.setViewportSize({ width: 390, height: 844 });
   await openEditor(page, baseURL);
   const picker = await openImagePicker(page, ".hero img");
-  await picker.locator('input[name="media-upload"]').setInputFiles([file("zebra.svg")]);
+  await addFiles(picker, [file("zebra.svg")]);
   const first = picker.locator(".media-library__grid > *").first();
   await expect(first).toContainText("zebra.svg");
   await expect(first).toBeInViewport();
@@ -85,7 +86,7 @@ test("in the picker a file just added leads the grid, in view and chosen, so Use
   await expect(first).toHaveClass(/\bis-new\b/);
   await expect(first).not.toHaveClass(/\bis-new\b/, { timeout: 5_000 });
   // A second addition in the same picker leads the first and is the one chosen.
-  await picker.locator('input[name="media-upload"]').setInputFiles([file("apple.svg", "olive")]);
+  await addFiles(picker, [file("apple.svg", "olive")]);
   await expect(picker.locator(".media-library__grid > *").first()).toContainText("apple.svg");
   await expect(picker.locator(".media-library__grid > *").nth(1)).toContainText("zebra.svg");
   await expect(picker.getByRole("button", { name: "Choose apple.svg", exact: true })).toHaveAttribute("aria-pressed", "true");

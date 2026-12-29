@@ -1364,7 +1364,7 @@ async function leavingStore(t: TestContext) {
   const fake = fakeIndexedDB(), db = indexedDbDrafts("leaving-drafts", fake.factory);
   /** Checked writes (`update`) the store started. */
   const checked = { count: 0 };
-  const store = new DraftStore(storage(), { ...db, update: (keys, decide) => { checked.count++; return db.update(keys, decide); } });
+  const store = new DraftStore(storage(), { ...db, update: (...args) => { checked.count++; return db.update(...args); } });
   await store.load("lex", loadRecovery);
   // The fake runs each request on its own setImmediate turn: settled once it has been idle for two turns in a row
   // (a transaction a failure starts is queued within the turn that failed). Counted in turns, not milliseconds, so a
@@ -1383,10 +1383,70 @@ async function leavingStore(t: TestContext) {
     await next.load("lex", loadRecovery);
     return next;
   };
-  const leave = async () => { void store.flush(true); fake.state.pageGone = true; await settle(); return reload(); };
-  return { fake, store, leave, settle, checked, reload };
+  const close = () => { void store.flush(true); db.cancelChecks?.(); fake.state.pageGone = true; };
+  const leave = async () => { close(); await settle(); return reload(); };
+  return { fake, store, leave, settle, checked, reload, close };
 }
 const aboutDraft: SavedDraft = { ...draft, path: "src/about.astro", content: "about draft" };
+for (const size of [20, 1_000_000]) test(`a ${size}-character paste survives leaving during a draft read`, async t => {
+  const { store, leave, checked } = await leavingStore(t);
+  const content = "p".repeat(size);
+  store.save({ ...draft, content });
+  void store.flush();
+  assert.equal(checked.count, 1);
+  const next = await leave();
+  assert.ok(next.get(draft, draft.path)?.content === content);
+  assert.equal(next.alternatives.size, 0);
+});
+
+test("reverting a paste while its write is pending keeps the earlier edit", async t => {
+  const { store, leave } = await leavingStore(t);
+  store.save({ ...draft, content: "pasted" });
+  void store.flush();
+  store.save(draft);
+  assert.equal((await leave()).get(draft, draft.path)?.content, draft.content);
+});
+
+test("a closing paste cannot replace the draft another tab committed", async t => {
+  const { store, reload, leave } = await leavingStore(t);
+  const other = await reload();
+  other.save({ ...draft, content: "other tab" });
+  await other.flush();
+  store.save({ ...draft, content: "pasted" });
+  void store.flush();
+  const next = await leave();
+  assert.equal(next.get(draft, draft.path)?.content, "other tab");
+  assert.equal(next.alternatives.get(draftKey(draft, draft.path))?.[0].content, "pasted");
+});
+
+test("a full store keeps the saved draft and reports the unsaved paste", async t => {
+  const { store, fake, leave } = await leavingStore(t);
+  store.save(draft);
+  await store.flush();
+  fake.state.failPutsInto = "drafts";
+  fake.state.failure = "QuotaExceededError";
+  store.save({ ...draft, content: "pasted" });
+  await store.flush();
+  assert.match(store.error ?? "", /could not be saved/);
+  assert.equal(store.get(draft, draft.path)?.content, "pasted");
+  assert.equal((await leave()).get(draft, draft.path)?.content, draft.content);
+});
+
+test("a checked draft commits as soon as the last comparison finishes, before the page goes away", async t => {
+  const { fake, settle } = await leavingStore(t);
+  const db = indexedDbDrafts("leaving-drafts", fake.factory);
+  const key = draftKey(draft, draft.path);
+  let checked = false;
+  void db.update([key, discardRecordKey(key)], () => {
+    checked = true;
+    fake.state.pageGone = true;
+    return [[key, draft], changeRecord(key, draft, draft.updatedAt)];
+  });
+  await settle();
+  assert.ok(checked);
+  assert.deepEqual(draftRows(fake).get(key), draft);
+  assert.deepEqual(fake.stores.get("drafts")!.get(discardRecordKey(key)), { savedAt: draft.updatedAt });
+});
 test("the last typing is stored when the page leaves before the database answers", async (t) => {
   const { fake, store, leave } = await leavingStore(t);
   store.save({ ...draft, content: "typed just before leaving" });
@@ -1437,14 +1497,14 @@ test("a leaving page keeps its own words without overwriting another tab's newer
   assert.equal((fake.stores.get("drafts")!.get(discardRecordKey(key)) as { savedAt: number }).savedAt, later);
 });
 test("a failed older write of a file does not hold back the newer one still waiting when the page leaves", async (t) => {
-  const { fake, store, settle, reload } = await leavingStore(t);
+  const { fake, store, settle, reload, close } = await leavingStore(t);
   store.save({ ...draft, content: "older" });
   void store.flush();
   store.save({ ...draft, content: "newer" });
   void store.flush();
   fake.state.failPutAt = 1;
   // The older write fails while the newer one waits for its answer: the page leaves right then.
-  store.onError = () => { void store.flush(true); fake.state.pageGone = true; };
+  store.onError = close;
   await settle();
   assert.equal(fake.state.pageGone, true);
   await reload();
@@ -1605,7 +1665,6 @@ async function recovered(copy: SavedDraft | null, current: SavedDraft | null, at
   await db.write([[reviewKey, current], changeRecord(reviewKey, current, at)]);
   const next = new DraftStore(storage(), db);
   await next.load("lex", loadRecovery);
-  assert.equal(next.otherDraftNotice?.(draft, "elsewhere"), undefined);
   assert.equal(next.alternatives.size, 0);
   assert.equal([...db.map.keys()].some(key => key.startsWith(leavingPrefix)), false);
   return next.get(draft, draft.path);
@@ -1684,11 +1743,50 @@ test("a review waits for its own file to save, even while another file keeps fai
   };
   next.save(aboutDraft);
   next.save({ ...draft, content: "chosen" });
-  await review.settle();
+  assert.equal(await review.settle(), false);
   assert.equal(next.alternatives.size, 1);
   blocked = false;
-  await review.settle();
+  assert.equal(await review.settle(), true);
   assert.ok(next.error);
   assert.equal(db.map.get(reviewKey)?.content, "chosen");
   assert.equal(next.alternatives.size, 0);
 });
+
+test("a sign-out while a copy settles keeps the copy", async () => {
+  const points = await forEachAwait(race => {
+    const db = memoryDrafts(), next = new DraftStore(storage(), db);
+    const done = (async () => {
+      const first = new DraftStore(storage(), db);
+      await first.load("lex", loadRecovery);
+      first.save(draft);
+      await first.flush(true);
+      await db.write([[reviewKey, { ...draft, content: "stored" }]]);
+      await next.load("lex", loadRecovery);
+      next.flush = race.port("flush", next.flush.bind(next));
+      return next.alternatives.get(reviewKey)![0].settle();
+    })();
+    return { db, next, done };
+  }, ({ next }) => { next.release(); }, async ({ db, done }) => {
+    assert.equal(await done, false);
+    assert.equal([...db.map.keys()].filter(name => name.startsWith(leavingPrefix)).length, 1);
+  });
+  assert.ok(points);
+});
+
+for (const damage of ["copy", "stored draft"]) {
+  test(`an unreadable ${damage} leaves both surrounding promotions in memory`, async () => {
+    const db = memoryDrafts(), next = new DraftStore(storage(), db);
+    const broken = { ...draft, path: "broken.md" };
+    // `{}` and null stand for damaged records on purpose.
+    for (const value of [draft, broken, aboutDraft]) {
+      const key = draftKey(value, value.path), parent = { ...value, content: "before" };
+      db.map.set(key, value === broken && damage === "stored draft" ? {} as SavedDraft : parent);
+      const copy = { key, value, savedAt: 10, parents: [parent] };
+      (db.map as Map<string, unknown>).set(leavingPrefix + key, value === broken && damage === "copy" ? null : copy);
+    }
+    await next.load(draft.account, loadRecovery);
+    assert.deepEqual([draft, aboutDraft].map(value => next.get(value, value.path)?.content), [draft.content, aboutDraft.content]);
+    assert.equal(next.notice, "Some drafts could not be recovered.");
+    assert.deepEqual([...db.map.keys()].filter(name => name.startsWith(leavingPrefix)), [leavingPrefix + draftKey(broken, broken.path)]);
+  });
+}

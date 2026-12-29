@@ -9,7 +9,7 @@
 // link card for the preview.
 import "./image-popup.css";
 import { node } from "../ui/dom";
-import { icon } from "../icons";
+import { icon, svgIcon } from "../icons";
 import mobileIcon from "@phosphor-icons/core/regular/device-mobile.svg?raw";
 import desktopIcon from "@phosphor-icons/core/regular/desktop.svg?raw";
 import checkCircleIcon from "@phosphor-icons/core/regular/check-circle.svg?raw";
@@ -68,11 +68,6 @@ export interface ImagePopupEvents {
   cancel(): void;
 }
 
-const svg = (raw: string, size = 16) => {
-  const template = document.createElement("template");
-  template.innerHTML = raw.replace("<svg ", `<svg class="icon" width="${size}" height="${size}" aria-hidden="true" focusable="false" `);
-  return template.content.firstElementChild as SVGSVGElement;
-};
 // The small previews: a phone and a computer screen at the widths the page is measured at, at most 72 px tall.
 const DEVICES: readonly PreviewDevice[] = [{ name: "Phone", viewport: 390, width: 40, height: 72 }, { name: "Computer", viewport: 1280, width: 128, height: 72 }];
 
@@ -114,7 +109,7 @@ export function mountImagePopupView(state: ImagePopupState, host: ImagePopupHost
   const hint = node("p", "image-popup__hint sr-only"); hint.id = "image-popup-hint";
   shapeButton.setAttribute("aria-describedby", hint.id);
   const replace = actionButton("image-popup__link", () => events.replace());
-  replace.append(svg(imageIcon, 14), "Replace"); replace.title = "Choose another picture for this spot";
+  replace.append(svgIcon(imageIcon, 14), "Replace"); replace.title = "Choose another picture for this spot";
   const under = node("div", "image-popup__under"); under.append(hint, replace);
   const pictureCell = node("div"); pictureCell.append(well, under);
   const pictureRow = popupRow("Picture", pictureCell, "image-popup__row--picture");
@@ -131,7 +126,7 @@ export function mountImagePopupView(state: ImagePopupState, host: ImagePopupHost
   zoomLabel.id = "image-popup-zoom-label"; zoom.setAttribute("aria-labelledby", zoomLabel.id);
   const turnButton = (label: string, raw: string, direction: 1 | -1) => {
     const button = actionButton("image-popup__icon", () => events.turn(direction));
-    button.append(svg(raw, 18)); button.setAttribute("aria-label", label); button.title = label;
+    button.append(svgIcon(raw, 18)); button.setAttribute("aria-label", label); button.title = label;
     return button;
   };
   const turnLeft = turnButton("Turn left", turnLeftIcon, -1), turnRight = turnButton("Turn right", turnRightIcon, 1);
@@ -144,7 +139,7 @@ export function mountImagePopupView(state: ImagePopupState, host: ImagePopupHost
   doneButton.textContent = "Done";
   // Open large editor: an icon in the head, so the message and Done share one line.
   const largeButton = actionButton("image-popup__icon", () => events.large());
-  largeButton.append(svg(largeIcon, 18)); largeButton.setAttribute("aria-label", "Open large editor"); largeButton.title = "Open large editor";
+  largeButton.append(svgIcon(largeIcon, 18)); largeButton.setAttribute("aria-label", "Open large editor"); largeButton.title = "Open large editor";
   if (!fixed) frameView.tools.prepend(largeButton);
   if (fixed) foot.append(doneButton);
 
@@ -220,7 +215,7 @@ export function mountImagePopupView(state: ImagePopupState, host: ImagePopupHost
     const line = fixed?.message ?? popupMessage({ newPicture: state.trimmable && makesNewPicture(state.shape, state.cut), recrop: state.recrop });
     message.className = `image-popup__message image-popup__message--${line.tone}`;
     message.title = line.tip;
-    message.replaceChildren(svg(line.tone === "new" ? infoIcon : checkCircleIcon, 14), node("span", "", line.text));
+    message.replaceChildren(svgIcon(line.tone === "new" ? infoIcon : checkCircleIcon, 14), node("span", "", line.text));
     doneButton.disabled = largeButton.disabled = zoom.disabled = state.busy;
     root.setAttribute("aria-busy", String(state.busy));
     layoutPicture();
@@ -341,7 +336,7 @@ export function mountPreviews(devices: readonly PreviewDevice[]) {
   const element = node("div", "image-popup__previews");
   const shown = devices.map(device => {
     const figure = node("figure", `image-popup__device image-popup__device--${device.name.toLowerCase()}`);
-    const caption = node("figcaption"); caption.append(svg(device.name === "Phone" ? mobileIcon : desktopIcon, 12), device.name);
+    const caption = node("figcaption"); caption.append(svgIcon(device.name === "Phone" ? mobileIcon : desktopIcon, 12), device.name);
     const screen = node("div", "image-popup__screen");
     // At most the device's size, in its proportions: a narrower column scales the screen down whole (slice 110).
     screen.style.width = `${device.width}px`; screen.style.aspectRatio = `${device.width} / ${device.height}`;

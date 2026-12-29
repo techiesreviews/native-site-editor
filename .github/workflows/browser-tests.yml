@@ -1,6 +1,7 @@
 # The full browser suite (every project in playwright.config.ts, default
 # fixture) in 8 shards plus the @actual and @native-static fixture groups,
-# nightly, on pushes to dev and on "Run workflow". Each run uploads a blob
+# nightly, on pushes to dev and on "Run workflow". A release note alone can reuse
+# a verified full dev run. Each test group uploads a blob
 # report; the last job merges them into one HTML report, uploaded as the
 # artifact "playwright-report", and lists every failure (known flaky ones
 # labeled from tests/known-failures.json) in the run summary. Pull requests
@@ -33,8 +34,28 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/dev' }}
 
 jobs:
+  decision:
+    name: Check whether browser tests are needed
+    if: github.event_name == 'push' && github.repository == 'techiesreviews/native-site-editor'
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.previous.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - id: previous
+        run: node scripts/browser-push.mjs
+        env:
+          BEFORE: ${{ github.event.before }}
+
   test:
-    if: github.repository == 'techiesreviews/native-site-editor'
+    needs: decision
+    if: ${{ !cancelled() && needs.decision.outputs.skip != 'true' && github.repository == 'techiesreviews/native-site-editor' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -50,7 +71,9 @@ jobs:
       - run: npm ci
       - run: npx playwright install chromium-headless-shell
       - name: Browser tests, shard ${{ matrix.shard }} of 8
-        run: npx playwright test --shard=${{ matrix.shard }}/8 --reporter=list,blob
+        run: node scripts/browser-groups.mjs ${{ matrix.shard }}
+        env:
+          PLAYWRIGHT_BLOB_OUTPUT_NAME: report-${{ matrix.shard }}.zip
       - name: Upload the shard's blob report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
@@ -68,7 +91,8 @@ jobs:
           retention-days: 14
 
   tagged:
-    if: github.repository == 'techiesreviews/native-site-editor'
+    needs: decision
+    if: ${{ !cancelled() && needs.decision.outputs.skip != 'true' && github.repository == 'techiesreviews/native-site-editor' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -104,8 +128,8 @@ jobs:
           retention-days: 14
 
   report:
-    if: ${{ !cancelled() && github.repository == 'techiesreviews/native-site-editor' }}
-    needs: [test, tagged]
+    if: ${{ !cancelled() && needs.decision.outputs.skip != 'true' && github.repository == 'techiesreviews/native-site-editor' }}
+    needs: [decision, test, tagged]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

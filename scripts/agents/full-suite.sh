@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Usage: full-suite.sh [shards=3]; parallel native-save shards, separate logs and JSON.
+# Usage: full-suite.sh [shards=2]; parallel native-save shards, separate logs and JSON.
 set -euo pipefail
-[[ $# -le 1 ]] || { echo "Usage: full-suite.sh [shards=3]" >&2; exit 2; }
-shards=${1:-${ASE_SHARDS:-3}}
+[[ $# -le 1 ]] || { echo "Usage: full-suite.sh [shards=2]" >&2; exit 2; }
+shards=${1:-${ASE_SHARDS:-${ASE_SPEC_SHARDS:-2}}}
 [[ $shards =~ ^[1-9][0-9]*$ ]] || { echo "Invalid shard count: $shards" >&2; exit 2; }
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$root"

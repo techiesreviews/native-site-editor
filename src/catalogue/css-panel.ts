@@ -1,6 +1,7 @@
 // The CSS section's controls (css-file.ts checks the text and writes the change request): the part's own component CSS
 // file in a code field, shown on its live cell as it is typed, Reset, and "Send to agent", which says Copied on itself.
 import { iconMarkup, svgElement } from "../icons";
+import { el } from "./element";
 import { cssChangeRequest, cssProblem } from "./css-file";
 import { copy } from "./tweak-panel";
 
@@ -20,13 +21,6 @@ export interface CssPanel {
 }
 
 let fieldIds = 0;
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = ""): HTMLElementTagNameMap[K] {
-  const element = document.createElement(tag);
-  if (className) element.className = className;
-  if (text) element.textContent = text;
-  return element;
-}
 
 /** The CSS section for the selected part, in place of the Tweak fields. */
 export function cssSection(panel: CssPanel): HTMLElement {

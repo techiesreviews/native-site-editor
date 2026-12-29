@@ -106,6 +106,11 @@ export function svgElement(markup: string) {
   return template.content.firstElementChild as SVGSVGElement;
 }
 
+/** Draw a raw SVG from a screen's own icon set. */
+export function svgIcon(markup: string, size = 16) {
+  return svgElement(sizedSvg(markup, size));
+}
+
 /** An icon as an element, drawn in the text colour. */
 export function icon(name: IconName, size = 16, className?: string) {
   return svgElement(iconMarkup(name, size, className));

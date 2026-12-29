@@ -83,17 +83,11 @@
   font: inherit;
 }
 .pb-add-panel__search[hidden],
-.pb-add-panel__hint[hidden],
 .pb-add-panel__list[hidden],
 .pb-add-panel__message[hidden],
 .pb-add-group[hidden],
 .pb-add-item[hidden] {
   display: none;
-}
-.pb-add-panel__hint {
-  margin: 8px 16px 0;
-  color: var(--muted);
-  font-size: var(--type-small);
 }
 .pb-add-panel__body {
   flex: 1;

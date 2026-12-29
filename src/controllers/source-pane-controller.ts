@@ -225,6 +225,7 @@ export function createSourcePaneController(ports: SourcePanePorts) {
       onRefused: () => savePublish.checkHead(true),
       onDiscardChange: reported(pagesAndFiles.discardFileChange),
       deletedUpstream: savePublish.isDeleted,
+      hasText: path => (repo.entryAt(path)?.size ?? Infinity) <= 1024 * 1024,
       onSettleDeleted: savePublish.settleDeleted,
       cssWorkspace: pageBuilder.nativeCssWorkspace, variants: pageBuilder.nativeVariantFiles,
       ensureHistoryTarget: async (path) => {
