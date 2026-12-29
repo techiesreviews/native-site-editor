@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { request } from "node:http";
 import { build } from "esbuild";
 import type { Env } from "../worker/app";
 import { CountedStorage, UsageCounters } from "./fakes/counted-agent";
@@ -49,6 +50,7 @@ async function browser(socketFactory: (receive: (text: string) => void) => Brows
     api: async <T>() => ({ entries: [] }) as T, read: async () => "", batch: async () => ({}), has: () => false }),
     context: async () => ({ context, texts: new Map<string, string>() }) } satisfies AgentReadPorts;
   let runs = 0, history = 0;
+  const applied = deferred(), cancelled = deferred();
   const entered = deferred(), before = deferred(), after = deferred(), finished = deferred();
   const tools = createAgentEditTools({ workspace, records, ports, run: async command => {
     runs++; entered.resolve();
@@ -61,6 +63,7 @@ async function browser(socketFactory: (receive: (text: string) => void) => Brows
       receipt: { operationId: command.id, authorizationId: command.grantId!, payloadIdentity: command.requestIdentity!,
         outcome: { message: "Applied once." }, issuedAt: command.createdAt, createdAt: Date.now() } });
     if (!result.duplicate) history++;
+    applied.resolve();
     await after.promise;
       return { message: "Applied once." };
     } finally { finished.resolve(); }
@@ -69,7 +72,13 @@ async function browser(socketFactory: (receive: (text: string) => void) => Brows
   const media = createAgentMediaTools({ workspace, records, ports, run: async () => { mediaRuns++; } });
   let socket!: BrowserSocket;
   const recoveryStorage = new Map<string, string>();
-  const transport = createLiveTransport({ workspace, repo: repo.full_name, tabId: scope.tabId, records,
+  const transport = createLiveTransport({ workspace, repo: repo.full_name, tabId: scope.tabId,
+    // Wait for the tab to finish handling the abort, including its storage write.
+    records: { ...records, cancel: async (...args) => {
+      const result = await records.cancel(...args);
+      cancelled.resolve();
+      return result;
+    } },
     recovery: reconnect => createAgentRecovery({ workspace, tabId: scope.tabId, reconnect, now: () => Date.now(), random: () => 0.5,
       storage: { getItem: key => recoveryStorage.get(key) ?? null, setItem: (key, value) => { recoveryStorage.set(key, value); } },
       exclusive: run => run(), channel: { subscribe: () => () => {}, post: () => {} },
@@ -85,12 +94,12 @@ async function browser(socketFactory: (receive: (text: string) => void) => Brows
   });
   await transport.start();
   assert.equal(transport.state().mode, "live");
-  return { fake, records, transport, socket, tools, entered, before, after, finished, counts: () => ({ runs, history }), mediaRuns: () => mediaRuns,
+  return { fake, records, transport, socket, tools, entered, applied, cancelled, before, after, finished, counts: () => ({ runs, history }), mediaRuns: () => mediaRuns,
     status: (id: string, grant: string) => records.status(workspace, id, grant),
     close() { before.resolve(); after.resolve(); transport.stop(); } };
 }
 
-async function runtime() {
+async function runtime({ holdHeaders = false } = {}) {
   const { worker } = await startWorker({ streaming: true });
   try {
     const { cookie } = await signIn(worker), tab = editorTab(worker, cookie);
@@ -103,8 +112,19 @@ async function runtime() {
       ws.addEventListener("message", event => { const text = String(event.data); if (text !== "pong") frames.push(JSON.parse(text)); receive(text); });
       return new BrowserSocket(text => ws.send(text), () => ws.close(1000));
     });
+    const direct = holdHeaders ? await worker.unsafeGetDirectURL() : undefined;
     const liveFetch = workerFetch(worker, { streaming: true });
-    const raw = (body: object, modern = false, signal?: AbortSignal, token = grant.token, tool = "write_file") => liveFetch(`${origin}/mcp`, { method: "POST", signal,
+    const heldFetch = direct ? (_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
+      const client = request(new URL("/mcp", direct), { method: "POST", agent: false, signal: init.signal ?? undefined,
+        headers: Object.fromEntries(new Headers(init.headers)) });
+      // Send the whole request, but hold reads below the HTTP parser.
+      client.once("socket", socket => socket.pause());
+      client.once("response", () => reject(new Error("Received headers before abort")));
+      client.once("error", reject);
+      assert.ok(typeof init.body === "string");
+      client.end(init.body);
+    }) : undefined;
+    const raw = (body: object, modern = false, signal?: AbortSignal, token = grant.token, tool = "write_file") => (heldFetch && signal ? heldFetch : liveFetch)(`${origin}/mcp`, { method: "POST", signal,
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream",
         "MCP-Protocol-Version": modern ? "2026-07-28" : "2025-11-25", ...(modern ? { "Mcp-Method": "tools/call", "Mcp-Name": tool } : {}) }, body: JSON.stringify(body) });
     const call = (id: string, modern: boolean, signal?: AbortSignal, tool = "write_file", args: object = { path: "fresh.txt", content: "new", requestId: id }) => raw({ jsonrpc: "2.0", id, method: "tools/call", params: { name: tool, arguments: args,
@@ -114,27 +134,70 @@ async function runtime() {
   } catch (error) { await worker.dispose(); throw error; }
 }
 
-for (const modern of [true, false]) for (const committed of [false, true]) test(`runtime JSON ${modern ? "modern abort" : "legacy explicit cancel"} ${committed ? "after" : "before"} commit`, async () => {
+for (const modern of [true, false]) for (const committed of [false, true]) test(`runtime JSON ${modern ? "modern abort" : "legacy explicit cancel"} ${committed ? "after" : "before"} commit`, { timeout: 30_000 }, async t => {
   const f = await runtime();
+  t.after(() => f.dispose());
   const stop = new AbortController(), id = `change-${modern}-${committed}`;
-  try {
-    const pending = f.call(id, modern, stop.signal).catch(error => error as Error);
-    await until(() => f.counts().runs > 0);
-    if (committed) { f.before.resolve(); await until(async () => (await f.status(id, f.grant.id)).status === "applied"); }
-    if (modern) stop.abort();
-    else assert.equal((await f.cancel(id)).status, 202);
-    await until(() => f.frames.some(frame => frame.type === "cancel"));
-    await until(async () => (await f.status(id, f.grant.id)).status === (committed ? "applied" : "cancelled"));
-    f.before.resolve(); f.after.resolve(); await f.finished.promise; await pending;
-    assert.deepEqual(f.counts(), { runs: 1, history: committed ? 1 : 0 });
-    assert.equal(draftRows(f.fake).size, committed ? 1 : 0);
-    assert.equal(f.fake.stores.get("receipts")!.size, committed ? 1 : 0);
-    const lookup = await f.call("lookup", false, undefined, "get_command_status", { requestId: id });
-    assert.equal(payload((await rpc(lookup)).result).state, committed ? "applied" : "cancelled");
-    const duplicate = await f.call(`${id}-duplicate`, false, undefined, "write_file", { path: "fresh.txt", content: "new", requestId: id });
-    assert.equal(payload((await rpc(duplicate)).result).state, committed ? "applied" : "cancelled");
-    assert.equal(f.counts().runs, 1, "no replay after cancellation, duplicate or status");
-  } finally { await f.dispose(); }
+  const pending = f.call(id, modern, stop.signal).catch(error => error as Error);
+  await f.entered.promise;
+  if (committed) {
+    f.before.resolve();
+    await f.applied.promise;
+    assert.equal((await f.status(id, f.grant.id)).status, "applied");
+  }
+  if (modern) {
+    // Abort the open response stream while the edit is still held at its gate.
+    const response = await pending;
+    assert.ok(response instanceof Response);
+    const body = response.text();
+    stop.abort();
+    await assert.rejects(body, { name: "AbortError" });
+  } else assert.equal((await f.cancel(id)).status, 202);
+  await f.cancelled.promise;
+  const command = f.frames.find(frame => frame.type === "command");
+  assert.ok(command);
+  assert.equal(f.frames.find(frame => frame.type === "cancel" && frame.id === command.id)?.reason, "cancelled");
+  assert.equal((await f.status(id, f.grant.id)).status, committed ? "applied" : "cancelled");
+  f.before.resolve(); f.after.resolve(); await f.finished.promise; await pending;
+  assert.deepEqual(f.counts(), { runs: 1, history: committed ? 1 : 0 });
+  assert.equal(draftRows(f.fake).size, committed ? 1 : 0);
+  assert.equal(f.fake.stores.get("receipts")!.size, committed ? 1 : 0);
+  await checkReplay(f, id, committed);
+});
+
+async function checkReplay(f: Awaited<ReturnType<typeof runtime>>, id: string, committed: boolean) {
+  const lookup = await f.call("lookup", false, undefined, "get_command_status", { requestId: id });
+  assert.equal(payload((await rpc(lookup)).result).state, committed ? "applied" : "cancelled");
+  const duplicate = await f.call(`${id}-duplicate`, false, undefined, "write_file", { path: "fresh.txt", content: "new", requestId: id });
+  assert.equal(payload((await rpc(duplicate)).result).state, committed ? "applied" : "cancelled");
+  assert.equal(f.counts().runs, 1, "no replay after cancellation, duplicate or status");
+}
+
+for (const committed of [false, true]) test(`modern abort before response headers, ${committed ? "after" : "before"} commit`, { timeout: 30_000 }, async t => {
+  const f = await runtime({ holdHeaders: true });
+  t.after(() => f.dispose());
+  const stop = new AbortController(), id = `early-${committed}`;
+  const pending = f.call(id, true, stop.signal).catch(error => error as Error);
+  await f.entered.promise;
+  if (committed) {
+    f.before.resolve();
+    await f.applied.promise;
+    assert.equal((await f.status(id, f.grant.id)).status, "applied");
+  }
+  stop.abort();
+  const error = await pending;
+  assert.ok(error instanceof Error);
+  assert.equal(error.name, "AbortError", error.message);
+  await f.cancelled.promise;
+  const command = f.frames.find(frame => frame.type === "command");
+  assert.ok(command);
+  assert.equal(f.frames.find(frame => frame.type === "cancel" && frame.id === command.id)?.reason, "cancelled");
+  assert.equal((await f.status(id, f.grant.id)).status, committed ? "applied" : "cancelled");
+  f.before.resolve(); f.after.resolve(); await f.finished.promise;
+  assert.deepEqual(f.counts(), { runs: 1, history: committed ? 1 : 0 });
+  assert.equal(draftRows(f.fake).size, committed ? 1 : 0);
+  assert.equal(f.fake.stores.get("receipts")!.size, committed ? 1 : 0);
+  await checkReplay(f, id, committed);
 });
 
 test("runtime legacy disconnect alone keeps the tab command alive; another grant cannot cancel it", async () => {

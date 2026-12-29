@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
 import { openEditor, openMedia } from "../support/scenarios";
+import { addFiles } from "../support/add-files";
 import { storedDraft } from "./drafts";
 import { publishButton } from "./publish";
 
@@ -322,7 +323,7 @@ test("Replace everywhere with a picture added in the picker: prepared, a new for
   const media = pane(page);
   await media.getByRole("button", { name: "Details for images/old.png", exact: true }).click();
   await media.getByRole("button", { name: "Replace everywhere…", exact: true }).click();
-  await picker(page).locator('input[name="media-upload"]').setInputFiles({ name: "Photo.png", mimeType: "image/png", buffer: png(300, 200, [0, 0, 0], true) });
+  await addFiles(picker(page), { name: "Photo.png", mimeType: "image/png", buffer: png(300, 200, [0, 0, 0], true) });
   const use = picker(page).getByRole("button", { name: "Use image", exact: true });
   await expect(use).toBeEnabled({ timeout: 30_000 });
   await use.click();

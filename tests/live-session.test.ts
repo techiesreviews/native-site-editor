@@ -646,3 +646,28 @@ test("the sharing tab answers every numbered refusal and advances the page past 
   assert.equal(guest.paused(), false);
   assert.ok(guest.refused().includes(changes[0].after));
 });
+
+test("a fresh guest frame writes from its first letter in a separate Undo group", async () => {
+  const writes: [string, string][] = [];
+  const session = await fakeSession({ ...rendering(), guestTextEdit: async (change, group) => {
+    writes.push([change.after, group]);
+    return true;
+  }, refresh() {} });
+  const share = await session.started;
+  anna(session);
+  const sent: GuestMessage[] = [];
+  const guest = guestRecovery(message => sent.push(message));
+  const type = (seq: number, after: string) => guest.type({ t: "edit", edit: { ...edit, after }, seq, session: 8, seen: 1 });
+  type(1, "one");
+  type(2, "two");
+  guest.ready();
+  type(1, "three");
+  type(2, "four");
+  for (const message of sent) await session.deliver("p1", "guest", message);
+  await settle();
+  share.stop();
+  assert.deepEqual(writes.map(([text]) => text), ["one", "two", "three", "four"]);
+  assert.equal(writes[0][1], writes[1][1]);
+  assert.notEqual(writes[1][1], writes[2][1]);
+  assert.equal(writes[2][1], writes[3][1]);
+});

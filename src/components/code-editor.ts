@@ -505,6 +505,8 @@ export const monacoView: PaneViewFactory = (host) => {
       padding: { top: 16 },
       scrollBeyondLastLine: false,
       readOnly: host.readOnly,
+      // Insert clipboard text during the paste event, before a closing tab can lose it.
+      pasteAs: { enabled: false },
       ariaLabel: host.readOnly ? "Symbolic link target" : "File source",
       minimap: { enabled: false },
     };
@@ -554,21 +556,24 @@ export const monacoView: PaneViewFactory = (host) => {
       };
     } else {
       const labels = node("div", "code-editor__diff-labels");
-      labels.append(node("span", "", next.originalLabel), node("span", "", "Your draft"));
+      const language = next.detached ? languageFor(next.detached.path) : model.getLanguageId();
+      const detached = next.detached && monaco.editor.createModel(next.detached.text ?? "", language);
+      labels.append(node("span", "", next.originalLabel),
+        node("span", "", !next.detached ? "Your draft" : next.detached.text === undefined ? "No draft in this tab" : "Your draft · read only"));
       host.body.prepend(labels);
-      const original = monaco.editor.createModel(next.original, model.getLanguageId());
-      const editor = monaco.editor.createDiffEditor(canvas, { ...options, minimap: { enabled: false }, renderSideBySide: true, originalEditable: false });
-      editor.setModel({ original, modified: model });
+      const original = monaco.editor.createModel(next.original, language);
+      const editor = monaco.editor.createDiffEditor(canvas, { ...options, readOnly: !!detached || host.readOnly, minimap: { enabled: false }, renderSideBySide: true, originalEditable: false });
+      editor.setModel({ original, modified: detached ?? model });
       const modified = editor.getModifiedEditor();
       view = modified;
-      const unguard = guardHistoryKeys(modified as monaco.editor.IStandaloneCodeEditor);
+      const unguard = detached ? undefined : guardHistoryKeys(modified as monaco.editor.IStandaloneCodeEditor);
       modified.onDidChangeCursorSelection(reportSoon);
       destroyView = () => {
-        unguard();
+        unguard?.();
         editor.setModel(null);
         editor.dispose();
         shared.diffClosed = Date.now();
-        setTimeout(() => original.dispose(), DIFF_SETTLE_MS);
+        setTimeout(() => { original.dispose(); detached?.dispose(); }, DIFF_SETTLE_MS);
         view = undefined;
       };
     }
@@ -577,21 +582,23 @@ export const monacoView: PaneViewFactory = (host) => {
     if (uris.some((uri) => uri.toString() === model.uri.toString())) host.reportContext();
   });
   const at = (start: number, end: number) => monaco.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end));
+  // Another file's words can be shown for comparing: places in this file mean nothing there.
+  const own = () => view?.getModel() === model ? view : undefined;
   return {
     render,
     select(start, end) {
       const target = at(start, end);
       model.pushStackElement();
-      view?.setSelection(target);
-      view?.revealRangeInCenter(target);
+      own()?.setSelection(target);
+      own()?.revealRangeInCenter(target);
     },
     selectEdited(start, end) {
-      view?.setSelection(at(start, end));
+      own()?.setSelection(at(start, end));
     },
     reveal(start, end) {
       const target = at(start, end);
-      view?.setSelection(monaco.Range.fromPositions(target.getStartPosition(), target.getStartPosition()));
-      view?.revealRangeNearTop(target);
+      own()?.setSelection(monaco.Range.fromPositions(target.getStartPosition(), target.getStartPosition()));
+      own()?.revealRangeNearTop(target);
     },
     focus() {
       view?.focus();
@@ -631,11 +638,11 @@ export const monacoView: PaneViewFactory = (host) => {
           : [],
       );
       if (!target || !reveal) return;
-      view?.setSelection(monaco.Range.fromPositions(target.getEndPosition(), target.getEndPosition()));
-      view?.revealRangeInCenterIfOutsideViewport(target);
+      own()?.setSelection(monaco.Range.fromPositions(target.getEndPosition(), target.getEndPosition()));
+      own()?.revealRangeInCenterIfOutsideViewport(target);
     },
     selection() {
-      const selection = view?.getSelection();
+      const selection = own()?.getSelection();
       return selection
         ? { startLine: selection.startLineNumber, startColumn: selection.startColumn, endLine: selection.endLineNumber, endColumn: selection.endColumn }
         : null;

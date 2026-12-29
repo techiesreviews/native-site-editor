@@ -1,9 +1,9 @@
 import { button, node } from "../ui/dom";
 import { icon } from "../icons";
 import { cancellation } from "./media-busy-lock";
-import { basename, mediaKind } from "./media-library-filter";
+import { basename } from "./media-library-filter";
 import { removalNotice, removedMessage } from "./media-recently-removed";
-import { takeSheet, type LibrarySheet, type LibrarySheetContext } from "./media-library-sheet";
+import { sheetPreview, takeSheet, type LibrarySheet, type LibrarySheetContext } from "./media-library-sheet";
 
 type DeleteContext = Pick<LibrarySheetContext, "alive" | "library" | "loading" | "tell" | "done" | "task" | "refresh" | "adapter" | "cache"> & {
   /** Opens a page that uses the file, so Lex can swap its picture first. */
@@ -42,7 +42,7 @@ export function confirmMediaDelete(sheet: LibrarySheet, grid: HTMLElement, c: De
     const name = node("strong", "", basename(path)); name.title = path;
     const pages = usage[path]?.pages.length ?? 0;
     text.append(name, node("span", "media-library__muted", pages ? `Used on ${pages} ${pages === 1 ? "page" : "pages"}` : "No page uses it"));
-    row.append(preview(path), text);
+    row.append(sheetPreview(c, path), text);
     files.append(row);
   }
   element.append(head, files, node("p", notice.used ? "media-remove__warning" : "", notice.warning));
@@ -84,19 +84,4 @@ export function confirmMediaDelete(sheet: LibrarySheet, grid: HTMLElement, c: De
     }), "button primary"));
   element.append(node("p", "media-library__muted", notice.note), actions);
   title.focus();
-
-  /** The picture, or a clean surface with the file's type. */
-  function preview(path: string) {
-    const frame = node("span", "media-check__preview");
-    const surface = () => {
-      frame.classList.add("is-file");
-      frame.replaceChildren(icon("file", 20), node("span", "media-library__format", path.split(".").pop()?.toUpperCase() ?? "FILE"));
-    };
-    if (mediaKind(path) !== "image") { surface(); return frame; }
-    const image = node("img"); image.alt = ""; image.decoding = "async";
-    image.addEventListener("error", surface, { once: true });
-    frame.append(image);
-    void c.cache.get(path).then(data => { if (c.alive() && frame.isConnected) image.src = data.url; }).catch(surface);
-    return frame;
-  }
 }

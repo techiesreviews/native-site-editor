@@ -354,7 +354,7 @@ export function shardCount({ requested, free = 0, memoryKb = 0, minMemoryKb = 41
   const memoryCap = minMemoryKb === 0 ? Infinity : Math.floor(memoryKb / minMemoryKb);
   const loadCap = Math.floor(maxLoad - load);
   // Convert only after validating decimal text: even enormous overrides cap at files.
-  const count = Math.min(files, requested === undefined ? Math.max(1, Math.min(4, free, memoryCap, loadCap)) : Number(requested));
+  const count = Math.min(files, requested === undefined ? Math.max(1, Math.min(2, free, memoryCap, loadCap)) : Number(requested));
   return { count, free, memoryCap, loadCap };
 }
 

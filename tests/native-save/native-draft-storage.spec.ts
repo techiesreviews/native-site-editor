@@ -126,6 +126,68 @@ test("an edit survives a reload made right after it", async ({ page, baseURL }) 
   expect((await storedDraft(page, indexPath))?.content).toBe(edited);
 });
 
+for (const close of [false, true]) test(close ? "a large paste survives closing the tab during a draft read" :
+  "a paste survives reload during a draft read", async ({ page, baseURL, context }) => {
+  await open(page, baseURL);
+  const textbox = page.locator('#content [role="textbox"]').first();
+  await expect(textbox).toBeAttached({ timeout: 20_000 });
+  const edited = indexSource.replace("A native browser preview", "A paste before closing")
+    + (close ? "<!--" + "p".repeat(200_000) + "-->" : "");
+  await textbox.evaluate(el => (el as HTMLElement).focus());
+  await page.keyboard.press("ControlOrMeta+A");
+  const pasted = await page.evaluate(async text => {
+    const { getMountedSource } = await import("/src/components/source-editor.ts");
+    // Hold the checked transaction open until it commits or the old page goes away.
+    const get = Object.getOwnPropertyDescriptor(IDBObjectStore.prototype, "get")!.value as IDBObjectStore["get"];
+    IDBObjectStore.prototype.get = function (key) {
+      if (this.name === "drafts" && this.transaction.mode === "readwrite") {
+        IDBObjectStore.prototype.get = get;
+        const hold = () => {
+          try { get.call(this, key).onsuccess = hold; }
+          catch (error) {
+            if (!(error instanceof DOMException && error.name === "TransactionInactiveError")) throw error;
+          }
+        };
+        hold();
+        sessionStorage.setItem("checking", "yes");
+      }
+      return get.call(this, key);
+    };
+    // A tab can close before the next task. The paste must reach the source during the event.
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    return getMountedSource("index.html") === text;
+  }, edited);
+  expect(pasted).toBe(true);
+  await page.waitForFunction(() => sessionStorage.getItem("checking") === "yes");
+  let next = page;
+  if (close) {
+    await page.close({ runBeforeUnload: true });
+    await expect.poll(() => page.isClosed()).toBe(true);
+    next = await context.newPage();
+    next.on("pageerror", error => pageErrors.push(error.message));
+    await open(next, baseURL);
+  } else await page.reload();
+  await expect(next.frameLocator(".native-preview-frame").locator(".hero h1")).toHaveText("A paste before closing", { timeout: 30_000 });
+  expect((await storedDraft(next, indexPath))?.content === edited).toBe(true);
+});
+
+test("one Undo takes back the whole paste and it stays undone on reload", async ({ page, baseURL }) => {
+  await open(page, baseURL);
+  const textbox = page.locator('#content [role="textbox"]').first();
+  await textbox.focus();
+  await page.evaluate(text => navigator.clipboard.writeText(text), indexSource.replace("A native browser preview", "A paste to undo"));
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("ControlOrMeta+V");
+  const heading = page.frameLocator(".native-preview-frame").locator(".hero h1");
+  await expect(heading).toHaveText("A paste to undo");
+  await page.keyboard.press("ControlOrMeta+Z");
+  await expect(heading).toHaveText("A native browser preview");
+  await page.reload();
+  await expect(heading).toHaveText("A native browser preview", { timeout: 30_000 });
+});
+
 test("drafts totalling well over 5 MB are kept and survive a reload", async ({ page, baseURL }) => {
   await open(page, baseURL);
   await expect(page.locator("#status")).toContainText("Up to date with main", { timeout: 30_000 });

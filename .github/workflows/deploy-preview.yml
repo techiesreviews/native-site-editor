@@ -9,18 +9,19 @@ on:
     branches: [dev]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: deploy-preview
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  unit:
     if: github.repository == 'techiesreviews/native-site-editor'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      # The mock-ups index labels work Live from the build tickets closed on main (vite-mockups.ts).
-      - run: git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -34,6 +35,18 @@ jobs:
       # Enforces the cold-start byte budget in tests/perf/byte-budget.ts (355 KB).
       - name: Byte budget
         run: npm run test:budget
+
+  smoke:
+    if: github.repository == 'techiesreviews/native-site-editor'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install chromium-headless-shell
       # The @smoke browser slice (about 30 tests) over the fake GitHub server.
       - name: Smoke browser tests
         run: npm run test:browser:smoke -- --reporter=list,html
@@ -47,6 +60,20 @@ jobs:
             .scratch/*/results/
           include-hidden-files: true
           retention-days: 14
+
+  deploy:
+    needs: [unit, smoke]
+    if: github.repository == 'techiesreviews/native-site-editor' && needs.unit.result == 'success' && needs.smoke.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # The mock-ups index labels work Live from the build tickets closed on main (vite-mockups.ts).
+      - run: git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
       - name: Deploy
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then

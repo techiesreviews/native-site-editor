@@ -105,6 +105,31 @@ async function draftIndex(page: Page) {
   await page.keyboard.press("ControlOrMeta+V");
   await expect.poll(async () => (await storedDrafts(page)).map(draft => draft.path)).toEqual(["index.html"]);
 }
+
+test("Files keeps the change letters shaded whichever stylesheet loads first", async ({ page, baseURL }) => {
+  await openEditor(page, baseURL);
+  await page.locator('#content [role="textbox"]').first().press("Space");
+  const explorer = await openFiles(page);
+  const marker = (kind: string) => explorer.locator(`.file-row > .file-status.is-${kind}`);
+  await expect(explorer.locator('.file-row[data-path="index.html"] > .file-status.is-M')).toBeVisible();
+  await expect(marker("M")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+
+  const file = explorer.locator('.file-row[data-path="robots.txt"]');
+  await file.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Duplicate" }).click();
+  await expect(marker("A")).toBeVisible();
+  await file.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await page.getByRole("dialog", { name: "Delete robots.txt?" }).getByRole("button", { name: "Delete" }).click();
+  await expect(marker("D")).toBeVisible();
+
+  // The catalogue can load the tree styles separately from the row actions.
+  await page.addStyleTag({ path: "src/components/files-tree.css" });
+  for (const kind of ["A", "M", "D"]) {
+    await expect(marker(kind)).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  }
+});
+
 const discardDialog = (page: Page) => page.getByRole("dialog", { name: "Discard 1 unsaved change?" });
 
 test("Pages works again after its page actions fail to load and recovery", async ({ page, baseURL }) => {
@@ -224,12 +249,12 @@ test("editor boot leaves optional panels unloaded and the first palette key open
   const requests: string[] = [];
   page.on("request", (request) => requests.push(new URL(request.url()).pathname));
   const feature = (name: string) => requests.some((path) =>
-    path.includes(`/components/${name}.`) || path.includes(`/page-builder/${name}.`) ||
+    (name === "version-view" && path === "/src/version-view.ts") || path.includes(`/components/${name}.`) || path.includes(`/page-builder/${name}.`) ||
     new RegExp(`/assets/${name}-[^/]+\\.(js|css)$`).test(path));
   await page.goto(`${baseURL}/#repo=501&branch=main&file=index.html`);
   await expect(page.locator("#current-page")).toHaveAttribute("data-path", "index.html", { timeout: 30_000 });
   await expect(page.frameLocator(".native-preview-frame").locator(".hero h1")).toBeVisible({ timeout: 30_000 });
-  for (const name of ["command-palette", "commit-history", "media-picker", "start-site", "setup-wizard", "agent-menu", "agent-pins"])
+  for (const name of ["command-palette", "version-view", "commit-history", "media-picker", "start-site", "setup-wizard", "agent-menu", "agent-pins"])
     expect(feature(name), `${name} loads only when used`).toBe(false);
   await page.locator("#explorer-toggle").focus();
   await page.keyboard.press("ControlOrMeta+K");
@@ -239,6 +264,7 @@ test("editor boot leaves optional panels unloaded and the first palette key open
   await page.locator("#history-button").click();
   await expect(page.locator("#changes")).toBeVisible();
   expect(feature("commit-history")).toBe(true);
+  expect(feature("version-view")).toBe(true);
   await page.keyboard.press("Escape");
   await page.locator(".repository-menu__trigger").click();
   await expect(page.getByRole("button", { name: "Connect to MCP", exact: true })).toBeVisible();
