@@ -505,6 +505,8 @@ export const monacoView: PaneViewFactory = (host) => {
       padding: { top: 16 },
       scrollBeyondLastLine: false,
       readOnly: host.readOnly,
+      // Insert clipboard text during the paste event, before a closing tab can lose it.
+      pasteAs: { enabled: false },
       ariaLabel: host.readOnly ? "Symbolic link target" : "File source",
       minimap: { enabled: false },
     };
