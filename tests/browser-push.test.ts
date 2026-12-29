@@ -1,14 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFileSync } from "node:fs";
-import { previousFullRun } from "../scripts/browser-push.mjs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { onlyReleaseNote, previousFullRun } from "../scripts/browser-push.mjs";
 
 const before = "a".repeat(40), after = "b".repeat(40);
 const push = { event: "push", ref: "refs/heads/dev", before, after };
-const run = { id: 123, head_sha: before, head_branch: "dev", event: "push", status: "completed", conclusion: "success" };
-const jobs = [...Array.from({ length: 8 }, (_, i) => "test (" + (i + 1) + ")"), "tagged (actual)", "tagged (native-static)", "report"]
+type Result = { status: string; conclusion: string };
+type Run = Result & { id: number; head_sha: string; head_branch: string; event: string };
+type Job = Result & { name: string };
+type Reader = (path: string) => Promise<{ jobs: Job[] } | { workflow_runs: Run[] }>;
+const run: Run = { id: 123, head_sha: before, head_branch: "dev", event: "push", status: "completed", conclusion: "success" };
+const jobs: Job[] = [...Array.from({ length: 8 }, (_, i) => "test (" + (i + 1) + ")"), "tagged (actual)", "tagged (native-static)", "report"]
   .map(name => ({ name, conclusion: "success", status: "completed" }));
-const read = async (path: string) => path.includes("/jobs") ? { jobs } : { workflow_runs: [run] };
+const read: Reader = async path => path.includes("/jobs") ? { jobs } : { workflow_runs: [run] };
 const docs = () => true;
 
 test("a docs push can name a prior green full dev run for the exact previous commit", async () => {
@@ -54,4 +61,38 @@ test("only an explicit skip suppresses both browser matrices and their report", 
     assert.match(job, /needs: .*decision/);
     assert.match(job, /if: .*needs.decision.outputs.skip != 'true'/);
   }
+});
+
+test("the release note must be the only path changed throughout the push, including side branches", t => {
+  const root = mkdtempSync(join(tmpdir(), "browser-push-"));
+  const home = process.cwd();
+  t.after(() => { process.chdir(home); rmSync(root, { recursive: true, force: true }); });
+  process.chdir(root);
+  const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8" }).trim();
+  git("init", "--quiet", "--initial-branch=dev");
+  git("config", "user.name", "Browser push test");
+  git("config", "user.email", "test.invalid");
+  mkdirSync("docs");
+  const note = "docs/NATIVE-PROJECT.md";
+  function commit(file: string, value: string) {
+    writeFileSync(file, value);
+    git("add", "-A");
+    git("commit", "--quiet", "-m", value);
+    return git("rev-parse", "HEAD");
+  }
+  writeFileSync("code.ts", "original");
+  const base = commit(note, "first");
+  commit(note, "second");
+  const notes = commit(note, "third");
+  assert.equal(onlyReleaseNote(base, notes), true);
+  git("switch", "--quiet", "-c", "side", base);
+  const change = commit("code.ts", "changed");
+  assert.throws(() => onlyReleaseNote(notes, change));
+  assert.equal(onlyReleaseNote(base, commit(note, "mixed")), false);
+  assert.equal(onlyReleaseNote(base, commit("code.ts", "original")), false);
+  git("switch", "--quiet", "dev");
+  git("merge", "--quiet", "-s", "ours", "--no-edit", "side");
+  assert.equal(onlyReleaseNote(base, git("rev-parse", "HEAD")), false);
+  git("mv", note, "docs/renamed.md");
+  assert.equal(onlyReleaseNote(notes, commit("docs/renamed.md", "moved")), false);
 });
