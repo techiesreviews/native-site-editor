@@ -35,7 +35,6 @@
 .media-library__check > .media-library__hint { grid-column: 2; }
 .media-library__page { background: none; color: var(--link); border: none; padding: 4px 0; text-align: left; }
 .media-library__hint { line-height: 1.5; overflow-wrap: anywhere; }
-.media-library__code { margin: 0; padding: 10px; background: var(--surface-input); font-size: var(--type-small); font-family: var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; border-radius: var(--radius); }
 .media-library__results { display: grid; gap: 8px; }
 .media-library__message { padding: 0 24px 10px; color: var(--warning-fg); overflow-wrap: anywhere; }
 .media-library__message:empty { display: none; }

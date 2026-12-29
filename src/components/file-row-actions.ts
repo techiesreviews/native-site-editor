@@ -5,6 +5,8 @@ import { iconButton } from "../ui/icon-button/icon-button";
 import { renameSelection } from "../native-files";
 import { dragHasFiles } from "../uploads";
 import { createRowMenu, type MenuItem } from "./row-menu";
+// Load the Files tree styles with the explorer on its first open.
+import "./files-tree.css";
 import "./file-row-actions.css";
 import { rowActions } from "./row-actions";
 

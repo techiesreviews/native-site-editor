@@ -11,6 +11,7 @@
 import "./image-popup.css";
 import "./media-spot-popup.css";
 import { node } from "../ui/dom";
+import { svgIcon } from "../icons";
 import fileIcon from "@phosphor-icons/core/regular/file-text.svg?raw";
 import imageIcon from "@phosphor-icons/core/regular/image-square.svg?raw";
 import { NATIVE_CONFIG_PATH, nativeSitePrefix } from "../../shared/native-project";
@@ -44,11 +45,6 @@ export interface MediaSpotPopupOptions {
 
 const TITLES: Record<MediaSpotKind, string> = { video: "Video", audio: "Audio", download: "Download", "online-video": "Online video" };
 const basename = (path: string) => path.split("/").pop() ?? path;
-const svg = (raw: string, size = 14) => {
-  const template = document.createElement("template");
-  template.innerHTML = raw.replace("<svg ", `<svg class="icon" width="${size}" height="${size}" aria-hidden="true" focusable="false" `);
-  return template.content.firstElementChild as SVGSVGElement;
-};
 const link = (label: string, action: () => void, name?: string) => {
   const item = actionButton("image-popup__link", action);
   item.textContent = label;
@@ -114,7 +110,7 @@ export async function openMediaSpotPopup(options: MediaSpotPopupOptions) {
   const well = node("div", "image-popup__well media-spot__well");
   if (player) well.append(player);
   if (kind === "online-video") well.append(still);
-  if (kind === "download") well.append(svg(fileIcon, 32), node("span", "media-spot__name", file ? basename(file) : address));
+  if (kind === "download") well.append(svgIcon(fileIcon, 32), node("span", "media-spot__name", file ? basename(file) : address));
   void (async () => {
     if (!file || !player) return;
     try {
@@ -125,7 +121,7 @@ export async function openMediaSpotPopup(options: MediaSpotPopupOptions) {
     } catch { /* A file not in the site plays nothing here; the rest still works. */ }
   })();
   const replaceButton = actionButton("image-popup__link", () => void replace());
-  replaceButton.append(svg(imageIcon), "Replace");
+  replaceButton.append(svgIcon(imageIcon, 14), "Replace");
   replaceButton.title = spot ? "Choose a picture or another video for this spot" : `Choose other media for this place`;
   const under = node("div", "image-popup__under"); under.append(replaceButton);
   const fileCell = node("div"); fileCell.append(well, under);

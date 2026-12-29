@@ -16,6 +16,7 @@ import desktop from "@phosphor-icons/core/regular/desktop.svg?raw";
 import tablet from "@phosphor-icons/core/regular/device-tablet.svg?raw";
 import mobile from "@phosphor-icons/core/regular/device-mobile.svg?raw";
 import { node } from "../ui/dom";
+import { svgIcon } from "../icons";
 import { componentIcon } from "../page-builder/component-icon";
 import {
   CANVAS_DEVICES,
@@ -32,12 +33,6 @@ import "./canvas-bar.css";
 
 const WIDTH_KEY = "native-site-editor:canvas-width";
 const ICONS: Record<CanvasDevice, string> = { desktop, tablet, mobile };
-
-function svg(markup: string) {
-  const template = document.createElement("template");
-  template.innerHTML = markup.replace("<svg ", `<svg class="icon" width="16" height="16" aria-hidden="true" focusable="false" `);
-  return template.content.firstElementChild as SVGSVGElement;
-}
 
 function remembered(key: string) {
   try { return sessionStorage.getItem(key); } catch { return null; }
@@ -75,7 +70,7 @@ export function createCanvasBar(frameHost: HTMLElement, frame: HTMLIFrameElement
     const name = device.width ? `${device.label}, ${device.width} px` : `${device.label}, fills the canvas`;
     control.setAttribute("aria-label", name);
     control.title = name;
-    control.append(svg(ICONS[device.id]));
+    control.append(svgIcon(ICONS[device.id]));
     control.addEventListener("click", () => setWidth(widthFor(device.id), true));
     deviceButtons.set(device.id, control);
     devices.append(control);

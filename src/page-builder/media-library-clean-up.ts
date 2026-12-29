@@ -9,7 +9,7 @@ import {
 } from "./media-clean-up-review";
 import { basename, mediaKind } from "./media-library-filter";
 import { removalNotice } from "./media-recently-removed";
-import { sheetHead, takeSheet, type LibrarySheet, type LibrarySheetContext } from "./media-library-sheet";
+import { sheetHead, sheetPreview, takeSheet, type LibrarySheet, type LibrarySheetContext } from "./media-library-sheet";
 import type { MediaCleanUpEntry } from "./media-picker";
 import "./media-clean-up-review.css";
 
@@ -107,7 +107,7 @@ export function showCleanUp(sheet: LibrarySheet, h: CleanUpHost) {
           const open = button("", () => { selected = new Set(); go({ at: "review", kind: group.kind }); }, "media-cleanup__group");
           open.dataset.focusKey = `group:${group.kind}`;
           const cover = node("span", "media-cleanup__cover"); cover.setAttribute("aria-hidden", "true");
-          for (const item of group.items.slice(0, 3)) cover.append(preview(item.main));
+          for (const item of group.items.slice(0, 3)) cover.append(sheetPreview(h, item.main));
           const meta = node("span", "media-cleanup__meta");
           meta.append(node("strong", "", cleanUpGroupNames[group.kind]), node("span", "", groupLine(group)));
           open.append(cover, meta);
@@ -170,7 +170,7 @@ export function showCleanUp(sheet: LibrarySheet, h: CleanUpHost) {
         const text = node("div", "media-check__text");
         const name = node("strong", "", basename(item.main)); name.title = item.main;
         text.append(name, node("span", "media-library__muted", itemLine(item)));
-        row.append(preview(item.main), text);
+        row.append(sheetPreview(h, item.main), text);
         files.append(row);
       }
       element.append(files, node("p", notice.used ? "media-remove__warning" : "media-library__muted", notice.warning), node("p", "media-library__muted", notice.note));
@@ -205,21 +205,5 @@ export function showCleanUp(sheet: LibrarySheet, h: CleanUpHost) {
       .catch(() => { if (image.isConnected) { card.classList.add("is-file"); image.replaceWith(...surface()); } });
     return [image];
   }
-
-  /** The picture, or a clean surface with the file's type. */
-  function preview(path: string) {
-    const frame = node("span", "media-check__preview");
-    const surface = () => {
-      frame.classList.add("is-file");
-      frame.replaceChildren(icon("file", 20), node("span", "media-library__format", path.split(".").pop()?.toUpperCase() ?? "FILE"));
-    };
-    if (mediaKind(path) !== "image") { surface(); return frame; }
-    const image = node("img"); image.alt = ""; image.decoding = "async";
-    image.addEventListener("error", surface, { once: true });
-    frame.append(image);
-    void h.cache.get(path).then(data => { if (h.alive() && frame.isConnected) image.src = data.url; }).catch(surface);
-    return frame;
-  }
-
   draw();
 }

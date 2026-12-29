@@ -23,10 +23,9 @@ export function guestCopy(recovery: ReturnType<typeof guestRecovery>) {
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let writing = false;
-  function show(copied = false, blocked = false) {
+  function show(blocked = false) {
     const text = recovery.refused();
-    if (text) copied = false;
-    clearTimeout(timer);
+    const copied = timer !== undefined;
     const gone = !text && !copied;
     // The button goes with the box: keep the keyboard's place in the bar or the note around it.
     if (gone && box.contains(document.activeElement) && box.parentElement) {
@@ -42,14 +41,14 @@ export function guestCopy(recovery: ReturnType<typeof guestRecovery>) {
     copy.setAttribute("aria-label", copy.title);
     copy.setAttribute("aria-disabled", String(copied));
     setIcon(copy, copied ? "check" : "copy", 16);
-    if (copied) timer = setTimeout(() => show(), COPIED_MS);
   }
   copy.addEventListener("click", () => {
-    if (writing || !recovery.refused()) return;
+    if (writing || timer !== undefined || !recovery.refused()) return;
     writing = true;
     void recovery.copy(text => navigator.clipboard.writeText(text)).then(done => {
       writing = false;
-      show(done, !done);
+      if (done) timer = setTimeout(() => { timer = undefined; show(); }, COPIED_MS);
+      show(!done);
     });
   });
   return { box, show };

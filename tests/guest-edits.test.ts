@@ -269,3 +269,29 @@ test("a guest's heading, size and bold are each one Undo step of Lex's, and a re
   // The bar offers the page's own sizes.
   assert.deepEqual(edits.context("index.html").sizes, { kind: "class", sizes: [{ value: "text-large", label: "Large" }] });
 });
+
+test("guest changes cannot move to the remaining copy of a section", async () => {
+  const section = '<section><a href="/">Home</a><img src="images/bread.jpg"><h1>Title</h1><p>Daily</p></section>';
+  const seen = `<main>${section}${section}</main>`, now = `<main>${section}</main>`;
+  const path = "index.html", r = reads({ [path]: now });
+  assert.ok("refuse" in guestLinkPlan(path, [0, 0, 0], "/about.html", seen, locate)(r));
+  const { edits, proofs } = fake({}, now);
+  assert.equal(await edits.change({ kind: "picture", path, node: [0, 0, 1], file: "images/cake.png" }, seen), "The picture changed before your change arrived.");
+  assert.equal(proofs.length, 0);
+  const at = (source: string, node: number[]) => elements(source, [node.at(-1)! - 2]);
+  assert.ok("refuse" in guestHeadingPlan(path, [0, 0, 2], "h2", seen, at)(r));
+  assert.ok("refuse" in guestBoldPlan(path, [0, 0, 3], true, seen, whole, at)(r));
+  assert.ok("refuse" in guestSizePlan(path, [0, 0, 3], "l", seen, ["styles.css"], at)(r));
+});
+
+test("Bold on a repeated tag survives typing in another paragraph", () => {
+  const seen = "<main><p>A</p><p>B</p></main>";
+  const now = seen.replace(">B<", ">Bc<");
+  const plan = guestBoldPlan("index.html", [0, 0], true, seen, whole, elements);
+  assert.match(apply(now, plan(reads({ "index.html": now }))), /<strong>A<\/strong>/);
+});
+
+test("a unique picture stays editable when a section is inserted after its parent", () => {
+  const now = page.replace("</main>", "</main><section>New</section>");
+  assert.equal(sameGuestElement(page, now, [0, 1], "img", locate), true);
+});

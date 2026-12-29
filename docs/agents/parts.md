@@ -89,7 +89,7 @@ A part that needs a screen's piece gets it moved into `src/ui/`, or passed in by
 - **Use:** `iconButton(label, glyph, { action, className, title })` from `src/ui/icon-button/icon-button.ts`: `label` names it for assistive technology and is its tooltip unless `title` says otherwise (`false` for none); `iconButtonMarkup(options)` from `src/ui/icon-button/icon-button-options.ts` for markup text. A screen sizes it with width and height in its own CSS (32px by default).
 - **Variants:** pressed: `aria-pressed="true"`; disabled fades, as every bare button does
 - **Code:** `src/ui/icon-button/icon-button.ts`
-- **Styles:** `src/ui/icon-button/icon-button.css`
+- **Styles:** `src/ui/icon-button/icon-button.css`, `src/ui/icon-button/standalone.css`
 - **Options:** `src/ui/icon-button/icon-button-options.ts`
 - **Tests:** `tests/editor-css-layers.test.ts`, `tests/icon-button-text-button-parts.test.ts`, `tests/icon-button.test.ts`
 - **Design board:** Atoms › Icon button
@@ -349,12 +349,13 @@ and styles, and the tests that import or name them. A screen is built from the p
 | Source pane controller | Opening a file in the source pane: a tree entry read from the branch, or a draft's text, mounted in the source editor with its stylesheet beside it (src/controllers/linked-styles-controller.ts). | `src/controllers/source-pane-controller.ts` | `tests/guarded-edit-reads.test.ts`, `tests/host-modules.test.ts`, `tests/source-pane-controller.test.ts`, `tests/workspace-session-guard.test.ts` |
 | Draft views | Drafts that open without GitHub's file: a new draft in the source pane, an uploaded file with its picture and Discard, and a deleted file with Restore. | `src/draft-views.ts` | `tests/draft-views.test.ts`, `tests/workspace-session-guard.test.ts` |
 | Github reads | The #status live region, the notice bar and the editor's GitHub reads (`/api/…` through fetchWithReadRetry) and writes. | `src/github-reads.ts` | `tests/github-reads.test.ts`, `tests/site-loading.test.ts`, `tests/source-pane-controller.test.ts`, `tests/version-view.test.ts` |
-| Guest copy | The same selectable text and copy action sit in the guest bar and the end note. | `src/guest-copy.ts` | none yet |
+| Guest copy | The same selectable text and copy action sit in the guest bar and the end note. | `src/guest-copy.ts` | `tests/guest-copy.test.ts` |
 | Guest edit bar | A synced session guest's edit bar: the editor's own bar over the guest's copy of the page, by the selection on a computer and docked at the foot on a phone. | `src/guest-edit-bar.ts` | `tests/await-race-guard.test.ts` |
 | Guest edits | A synced session guest's edit bar on Lex's tab: what the bar offers (the site's pictures, pages and text sizes), the files its image popup reads, small pictures for its picker, and the guest's picture, upload, crop,… | `src/guest-edits.ts` | `tests/await-race-guard.test.ts`, `tests/guest-edits.test.ts` |
 | Inbox | The Inbox's checks, list, dots and panel, loaded once the site is read or the Inbox opens (src/inbox/inbox-host.ts). | `src/inbox/inbox.ts` `src/inbox/inbox.css` | `tests/editor-css-layers.test.ts` |
 | Inbox agent | Fix with AI's agent: the editor's connected agent, asked through the agent channel it already watches. | `src/inbox/inbox-agent.ts` | `tests/inbox-agent.test.ts` |
 | Inbox setup | Setup in the Inbox: a site the setup wizard or Start your site made lists Name your site and Connect an agent (optional) at the top of the Inbox until each is done (src/setup-checklist.ts). | `src/inbox/inbox-setup.ts` | `tests/inbox-setup.test.ts` |
+| Leaving drafts | Recover the copies a closing tab left and show different words in the source editor’s conflict bar. | `src/leaving-drafts.ts` | none yet |
 | Live guest | A synced session's guest page: someone with Lex's edit link, and no account, types a name and edits the text of the page he shows, and from the edit bar its pictures and links. | `src/live-guest.ts` `src/live-guest.css` | `tests/editor-css-layers.test.ts` |
 | Native insert | Inserting components between page sections. | `src/native-insert.ts` | `tests/blank-component.test.ts`, `tests/native-insert.test.ts` |
 | Native settings | Opens the Site settings dialog and writes what it changes into the site's files. | `src/native-settings.ts` | `tests/lazy-loaders.test.ts`, `tests/media-kinds.test.ts`, `tests/native-settings-writers.test.ts` |

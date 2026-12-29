@@ -112,9 +112,6 @@
   }
 }
 
-/* Change letters as code editors show them: coloured, no pill. */
-.file-row > .file-status { background: transparent; }
-
 /* An empty folder speaks at its children's name column; an empty repository in the middle. */
 .empty-folder {
   display: flex;
