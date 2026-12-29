@@ -1,5 +1,6 @@
 import { button, node } from "../ui/dom";
 import { icon } from "../icons";
+import { mediaKind } from "./media-library-filter";
 import type { UndoAction } from "../announce";
 import type { MediaBytes } from "./media-byte-cache";
 import type { MediaLibrary, MediaPickerHost } from "./media-picker";
@@ -62,4 +63,19 @@ export function sheetHead(element: HTMLElement, text: string, back: () => void, 
   element.append(head);
   if (helper) element.append(node("p", "media-library__muted", helper));
   return { back: backButton, title };
+}
+
+/** The picture, or a clean surface with the file's type. */
+export function sheetPreview(h: Pick<LibrarySheetContext, "cache" | "alive">, path: string) {
+  const frame = node("span", "media-check__preview");
+  const surface = () => {
+    frame.classList.add("is-file");
+    frame.replaceChildren(icon("file", 20), node("span", "media-library__format", path.split(".").pop()?.toUpperCase() ?? "FILE"));
+  };
+  if (mediaKind(path) !== "image") { surface(); return frame; }
+  const image = node("img"); image.alt = ""; image.decoding = "async";
+  image.addEventListener("error", surface, { once: true });
+  frame.append(image);
+  void h.cache.get(path).then(data => { if (h.alive() && frame.isConnected) image.src = data.url; }).catch(surface);
+  return frame;
 }
