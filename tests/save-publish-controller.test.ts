@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createSavePublishController, type SavePublishPorts } from "../src/controllers/save-publish-controller.ts";
 import type { DraftScope, SavedDraft } from "../src/drafts.ts";
 import { forEachAwait } from "./support/await-race.ts";
+import { createSaveAuthors, type NotedAuthor } from "../src/save-authors.ts";
 import { listChanges } from "../src/file-changes.ts";
 import { EMPTY_COMMIT, type PublishResult, type Snapshot } from "../shared/types.ts";
 
@@ -466,6 +467,66 @@ test("a check from an earlier load cannot drop a draft the next load may be show
   await check;
   assert.equal(f.drafts.has("same.html"), true);
   assert.deepEqual(f.log, []);
+});
+
+test("a new draft at a removed path credits only its new author, including after reload", async () => {
+  const f = fixture(), path = "removed.html", removed = draft(path, { deleted: true });
+  const kept = new Map<string, NotedAuthor[]>();
+  const authors = () => createSaveAuthors({
+    read: async key => kept.get(key),
+    write(key, names) { if (names) kept.set(key, names); else kept.delete(key); },
+  });
+  const credits = authors(), files = [{ key: path, baseSha: removed.baseSha }];
+  f.ports.forgetAuthors = (_, key) => credits.forget(key);
+  f.drafts.set(path, removed);
+  credits.note(path, removed.baseSha, { name: "First" });
+  assert.deepEqual((await credits.collect(files, "lex")).authors, [{ name: "First" }]);
+  const check = f.controller.checkDeleted(f.ports.stamp());
+  f.entries.get(path)!.resolve(undefined);
+  await check;
+  assert.equal(f.drafts.has(path), false);
+  f.drafts.set(path, draft(path));
+  credits.note(path, removed.baseSha, { name: "Second" });
+  await credits.collect(files, "lex");
+  assert.deepEqual((await authors().collect(files, "lex")).authors, [{ name: "Second" }]);
+});
+
+test("a newer load decides about matching binary drafts and their credits", async () => {
+  const f = fixture();
+  const path = "logo.png", sha = "a".repeat(40);
+  f.drafts.set(path, draft(path, { opaque: true, sourceSha: sha, original: "", content: "" }));
+  const entry = { path, sha, mode: "100644", type: "blob" as const };
+  const first = f.controller.checkDeleted(f.ports.stamp());
+  f.hooks.get = () => { f.state.generation++; };
+  f.entries.get(path)!.resolve(entry);
+  await first;
+  assert.equal(f.drafts.has(path), true);
+  assert.deepEqual(f.authorsForgotten, []);
+  assert.deepEqual(f.log, []);
+
+  f.hooks.get = undefined;
+  const next = f.controller.checkDeleted(f.ports.stamp());
+  f.entries.get(path)!.resolve(entry);
+  await next;
+  assert.equal(f.drafts.has(path), false);
+  assert.deepEqual(f.authorsForgotten, [path]);
+  assert.deepEqual(f.log, ["forget logo.png", "redraw"]);
+});
+
+test("credits go with a settled deletion and binary even if another load takes over during the next comparison", async () => {
+  const f = fixture(), sha = "a".repeat(40);
+  f.drafts.set("removed.html", draft("removed.html", { deleted: true }));
+  f.drafts.set("logo.png", draft("logo.png", { opaque: true, sourceSha: sha, original: "", content: "" }));
+  f.drafts.set("same.html", draft("same.html", { content: "x" }));
+  const check = f.controller.checkDeleted(f.ports.stamp());
+  f.hooks.get = () => { if (!f.drafts.has("logo.png")) f.state.generation++; };
+  f.entries.get("removed.html")!.resolve(undefined);
+  f.entries.get("logo.png")!.resolve({ path: "logo.png", sha, mode: "100644", type: "blob" });
+  f.entries.get("same.html")!.resolve({ path: "same.html", sha: "c1b0730e0133447badcfd47fd144e254807b06e1", mode: "100644", type: "blob" });
+  await check;
+  assert.deepEqual([...f.drafts.keys()], ["same.html"]);
+  assert.deepEqual(f.authorsForgotten, ["removed.html", "logo.png"]);
+  assert.equal(f.log.includes("redraw"), false);
 });
 
 test("a save refresh adopting during deleted-check lookups drops all stale answers, including the first await", async () => {

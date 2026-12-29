@@ -80,7 +80,7 @@ export function listChanges(drafts: SavedDraft[]): FileChange[] {
  * file is gone already. Returns the edits, which only Discard draft or
  * {@link keepAsNewFile} can settle; saved as they are, they would be refused.
  */
-export function settleDeletedUpstream(store: DraftAccess, scope: DraftScope, drafts: SavedDraft[], missing: ReadonlySet<string>): string[] {
+export function settleDeletedUpstream(store: Pick<DraftAccess, "remove">, scope: DraftScope, drafts: SavedDraft[], missing: ReadonlySet<string>): string[] {
   const gone: string[] = [];
   for (const draft of drafts) {
     if (draft.baseSha === null || !missing.has(draft.path)) continue;
@@ -109,7 +109,7 @@ export async function textBlobSha(text: string): Promise<string> {
  * just before it goes and can return false to keep the draft. Returns the paths dropped.
  */
 export async function pruneUnchanged(
-  store: DraftAccess, scope: DraftScope, drafts: SavedDraft[],
+  store: Pick<DraftAccess, "get" | "remove">, scope: DraftScope, drafts: SavedDraft[],
   entry: (path: string) => { sha: string; mode?: string } | undefined,
   shaOf: (text: string) => Promise<string> = textBlobSha,
   dropping?: (path: string, text: string, sha: string) => boolean,
@@ -127,8 +127,7 @@ export async function pruneUnchanged(
     // Changed while the SHAs were worked out: left for the next check.
     if (!latest || latest.content !== draft.content || latest.sourceSha !== draft.sourceSha || Boolean(latest.deleted) !== Boolean(draft.deleted)) continue;
     if (file && !draft.deleted && !draft.opaque && dropping?.(draft.path, draft.content, file.sha) === false) continue;
-    store.remove(scope, draft.path);
-    dropped.push(draft.path);
+    if (store.remove(scope, draft.path)) dropped.push(draft.path);
   }
   return dropped;
 }
