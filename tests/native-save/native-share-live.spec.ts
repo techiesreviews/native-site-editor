@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { openEditor, openPages } from "../support/scenarios";
+import { addFiles } from "../support/add-files";
 import { clickOnText } from "./click-text";
 import { editorMounted, storedDraft } from "./drafts";
 import { GUEST_RENDERS_KEPT } from "../../src/live-session";
@@ -269,14 +270,14 @@ test("guests swap, upload and crop a picture and change a link from the edit bar
   await annaFrame.locator(".hero-image").click();
   await openChooser(anna.page);
   // A drawing she adds is refused when she uses it (it could carry a script), the reason in the picker, which stays.
-  await picker.locator(".media-library__upload-input").setInputFiles({ name: "guest-drawing.svg", mimeType: "image/svg+xml",
+  await addFiles(picker, { name: "guest-drawing.svg", mimeType: "image/svg+xml",
     buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="teal"/></svg>') });
   await expect(picker.locator(".media-library__chosen-name")).toHaveText("guest-drawing.svg", { timeout: 30_000 });
   await picker.getByRole("button", { name: "Use image", exact: true }).click();
   await expect(picker.locator(".media-library__message")).toHaveText(/Only a photo can be added/, { timeout: 20_000 });
   await expect(picker).toBeVisible();
   expect(await heroTag(lex)).toContain('src="/images/studio-desk.svg"');
-  await picker.locator(".media-library__upload-input").setInputFiles({ name: "guest-quarters.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(anna.page), "base64") });
+  await addFiles(picker, { name: "guest-quarters.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(anna.page), "base64") });
   await expect(picker.locator(".media-library__chosen-name")).toHaveText("guest-quarters.jpg", { timeout: 30_000 });
   const useAdded = picker.getByRole("button", { name: "Use image", exact: true });
   await expect(useAdded).toBeEnabled({ timeout: 60_000 });
@@ -599,7 +600,7 @@ test("a guest's photo Cancelled while it is read is never sent, and the session 
   const annaFrame = await joins(anna, link, "Anna");
   await annaFrame.locator(".hero-image").click();
   const picker = await openChooser(anna.page);
-  await picker.locator(".media-library__upload-input").setInputFiles({ name: "late-quarters.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(anna.page), "base64") });
+  await addFiles(picker, { name: "late-quarters.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(anna.page), "base64") });
   await expect(picker.locator(".media-library__chosen-name")).toHaveText("late-quarters.jpg", { timeout: 30_000 });
   const use = picker.getByRole("button", { name: "Use image", exact: true });
   await expect(use).toBeEnabled({ timeout: 60_000 });

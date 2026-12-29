@@ -574,8 +574,10 @@ test("every real mock-up runs in a browser under the sandboxed policy", async ()
     assert.ok(pages.length > 0);
     for (const { map, file } of [{ map: "", file: "index.html" }, ...pages]) {
       current = map ? `${map}/${file}` : file;
-      const response = await page.goto(new URL(`mockups/${current}`, base).href, { waitUntil: "load" });
+      const response = await page.goto(new URL(`mockups/${current}`, base).href, { waitUntil: map ? "load" : "commit" });
       assert.equal(response?.status(), 200, current);
+      // The index redirects immediately. Let it reach the board before opening the first mock-up.
+      if (!map) await page.waitForFunction(() => document.title === "Board stand-in");
     }
     assert.deepEqual(violations, []);
     assert.deepEqual(errors, []);

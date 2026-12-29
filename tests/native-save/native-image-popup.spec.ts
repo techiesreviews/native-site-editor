@@ -7,6 +7,7 @@
 // Ordinary-picture popup tests use a separate SVG; placeholder Replace chooses any media immediately.
 import { expect, test, type Page } from "@playwright/test";
 import { openEditor, pickPicture } from "../support/scenarios";
+import { addFiles } from "../support/add-files";
 import { storedDraft, storedDrafts } from "./drafts";
 
 const frame = (page: Page) => page.frameLocator(".native-preview-frame");
@@ -268,7 +269,7 @@ test("a phone's shape menu is whole on screen, uncovered, and Free can be presse
   await openPopup(page);
   // A photo, so Free is offered (an SVG cannot be trimmed).
   await popup(page).getByRole("button", { name: "Replace", exact: true }).click();
-  await picker(page).locator('input[name="media-upload"]').setInputFiles({ name: "Phone.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
+  await addFiles(picker(page), { name: "Phone.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
   await expect(picker(page).getByRole("button", { name: "Choose Phone.jpg", exact: true })).toHaveAttribute("aria-pressed", "true");
   await picker(page).getByRole("button", { name: "Use image", exact: true }).click();
   await expect(popup(page)).toHaveCount(0);
@@ -401,7 +402,7 @@ test("on a phone the large editor's Shape ends a row of labelled tools and opens
   await open(page, baseURL);
   await openPopup(page);
   await popup(page).getByRole("button", { name: "Replace", exact: true }).click();
-  await picker(page).locator('input[name="media-upload"]').setInputFiles({ name: "Wide.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
+  await addFiles(picker(page), { name: "Wide.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
   await expect(picker(page).getByRole("button", { name: "Choose Wide.jpg", exact: true })).toHaveAttribute("aria-pressed", "true");
   await picker(page).getByRole("button", { name: "Use image", exact: true }).click();
   await expect(popup(page)).toHaveCount(0);
@@ -464,7 +465,7 @@ const seeThrough = (page: Page) => page.evaluate(() => {
 });
 async function replaceWith(page: Page, name: string, mimeType: string, base64: string) {
   await popup(page).getByRole("button", { name: "Replace", exact: true }).click();
-  await picker(page).locator('input[name="media-upload"]').setInputFiles({ name, mimeType, buffer: Buffer.from(base64, "base64") });
+  await addFiles(picker(page), { name, mimeType, buffer: Buffer.from(base64, "base64") });
   await expect(picker(page).getByRole("button", { name: `Choose ${name}`, exact: true })).toHaveAttribute("aria-pressed", "true");
   await picker(page).getByRole("button", { name: "Use image", exact: true }).click();
   await expect(picker(page)).toHaveCount(0);
@@ -550,7 +551,7 @@ test("Free trim saves a -crop copy for this spot only; re-opening shows the trim
   await expect(popup(page).getByRole("button", { name: "Turn left", exact: true })).toBeHidden();
   // Put a photo in the spot first.
   await popup(page).getByRole("button", { name: "Replace", exact: true }).click();
-  await picker(page).locator('input[name="media-upload"]').setInputFiles({ name: "Quarters.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
+  await addFiles(picker(page), { name: "Quarters.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
   await expect(picker(page).getByRole("button", { name: "Choose Quarters.jpg", exact: true })).toHaveAttribute("aria-pressed", "true");
   await picker(page).getByRole("button", { name: "Use image", exact: true }).click();
   await expect(picker(page)).toHaveCount(0);
@@ -612,7 +613,7 @@ test("Free trim saves a -crop copy for this spot only; re-opening shows the trim
   await expect(imageButton(page)).toHaveAttribute("title", /· Trimmed$/);
   await imageButton(page).click();
   await popup(page).getByRole("button", { name: "Replace", exact: true }).click();
-  await picker(page).locator('input[name="media-upload"]').setInputFiles({ name: "Second.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
+  await addFiles(picker(page), { name: "Second.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
   await expect(picker(page).getByRole("button", { name: "Choose Second.jpg", exact: true })).toHaveAttribute("aria-pressed", "true");
   await picker(page).getByRole("button", { name: "Use image", exact: true }).click();
   await expect(popup(page)).toHaveCount(0);
@@ -641,7 +642,7 @@ test("Undo of a re-trim keeps the unsaved picture available to trim again", asyn
   await open(page, baseURL);
   await openPopup(page);
   await popup(page).getByRole("button", { name: "Replace", exact: true }).click();
-  await picker(page).locator('input[name="media-upload"]').setInputFiles({ name: "Quarters.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
+  await addFiles(picker(page), { name: "Quarters.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
   await expect(picker(page).getByRole("button", { name: "Choose Quarters.jpg", exact: true })).toHaveAttribute("aria-pressed", "true");
   await picker(page).getByRole("button", { name: "Use image", exact: true }).click();
   await expect(picker(page)).toHaveCount(0);
@@ -678,7 +679,7 @@ test("Zoom and Turn save a trimmed copy; back at 100 % and unturned only the spo
   await open(page, baseURL);
   await openPopup(page);
   await popup(page).getByRole("button", { name: "Replace", exact: true }).click();
-  await picker(page).locator('input[name="media-upload"]').setInputFiles({ name: "Turned.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
+  await addFiles(picker(page), { name: "Turned.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
   await expect(picker(page).getByRole("button", { name: "Choose Turned.jpg", exact: true })).toHaveAttribute("aria-pressed", "true");
   await picker(page).getByRole("button", { name: "Use image", exact: true }).click();
   await expect(popup(page)).toHaveCount(0);
@@ -757,7 +758,7 @@ async function openStepsPicture(page: Page, baseURL: string | undefined) {
   }));
   await openPopup(page);
   await popup(page).getByRole("button", { name: "Replace", exact: true }).click();
-  await picker(page).locator('input[name="media-upload"]').setInputFiles({ name: "Steps.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
+  await addFiles(picker(page), { name: "Steps.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
   await expect(picker(page).getByRole("button", { name: "Choose Steps.jpg", exact: true })).toHaveAttribute("aria-pressed", "true");
   await picker(page).getByRole("button", { name: "Use image", exact: true }).click();
   await expect(popup(page)).toHaveCount(0);
@@ -1013,7 +1014,7 @@ test("a see-through picture's previews keep the checkerboard on every zoom step,
     return canvas.toDataURL("image/png").split(",")[1];
   });
   await popup(page).getByRole("button", { name: "Replace", exact: true }).click();
-  await picker(page).locator('input[name="media-upload"]').setInputFiles({ name: "Clear.png", mimeType: "image/png", buffer: Buffer.from(clear, "base64") });
+  await addFiles(picker(page), { name: "Clear.png", mimeType: "image/png", buffer: Buffer.from(clear, "base64") });
   await expect(picker(page).getByRole("button", { name: "Choose Clear.png", exact: true })).toHaveAttribute("aria-pressed", "true");
   await picker(page).getByRole("button", { name: "Use image", exact: true }).click();
   await expect(popup(page)).toHaveCount(0);
@@ -1168,7 +1169,7 @@ test("the large editor carries the popup's state; Cancel returns to the popup un
   // An SVG cannot be trimmed: no large editor.
   await expect(popup(page).getByRole("button", { name: "Open large editor", exact: true })).toBeHidden();
   await popup(page).getByRole("button", { name: "Replace", exact: true }).click();
-  await picker(page).locator('input[name="media-upload"]').setInputFiles({ name: "Level.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
+  await addFiles(picker(page), { name: "Level.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
   await expect(picker(page).getByRole("button", { name: "Choose Level.jpg", exact: true })).toHaveAttribute("aria-pressed", "true");
   await picker(page).getByRole("button", { name: "Use image", exact: true }).click();
   await expect(picker(page)).toHaveCount(0);
@@ -1447,7 +1448,7 @@ test("a Free trim on a component's picture shows the trimmed copy whole, not cro
   await image.click();
   await imageButton(page).click();
   await popup(page).getByRole("button", { name: "Replace", exact: true }).click();
-  await picker(page).locator('input[name="media-upload"]').setInputFiles({ name: "Quarters.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
+  await addFiles(picker(page), { name: "Quarters.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
   await expect(picker(page).getByRole("button", { name: "Choose Quarters.jpg", exact: true })).toHaveAttribute("aria-pressed", "true");
   await picker(page).getByRole("button", { name: "Use image", exact: true }).click();
   await expect(picker(page)).toHaveCount(0);
@@ -1484,7 +1485,7 @@ test("zoom on a component's own shape saves a copy the component still crops; a 
   await imageButton(page).click();
   // A photo first (SVGs cannot be trimmed); Replace places it at once and closes the popup.
   await popup(page).getByRole("button", { name: "Replace", exact: true }).click();
-  await picker(page).locator('input[name="media-upload"]').setInputFiles({ name: "Quarters.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
+  await addFiles(picker(page), { name: "Quarters.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await quarters(page), "base64") });
   await expect(picker(page).getByRole("button", { name: "Choose Quarters.jpg", exact: true })).toHaveAttribute("aria-pressed", "true");
   await picker(page).getByRole("button", { name: "Use image", exact: true }).click();
   await expect(picker(page)).toHaveCount(0);
