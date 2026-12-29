@@ -1746,6 +1746,7 @@ Type: implicit. Tests: tests/agent-menu-host.test.ts, tests/agent-menu-resume.te
 | From | Event | To | Guard | Code |
 | --- | --- | --- | --- | --- |
 | off | Connect to MCP | connecting | not changing | `src/components/agent-menu.ts:735` |
+| connecting | the connection code could not load | failed | same activation, even with an existing connection | `src/components/agent-menu.ts:174` |
 | connecting | the connection code loaded | waiting | same activation | `src/components/agent-menu.ts:175` |
 | waiting | an agent calls | connected | - | `src/components/agent-menu.ts:180` |
 | connected | Disconnect MCP | off | one change at a time | `src/components/agent-menu.ts:830` |

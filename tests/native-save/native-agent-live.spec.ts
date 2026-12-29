@@ -33,6 +33,25 @@ const visible = (page: Page, state: string) => page.evaluate(state => {
   document.dispatchEvent(new Event("visibilitychange"));
 }, state);
 
+for (const connected of [false, true]) {
+  test(`Connect can retry a failed transport import ${connected ? "with" : "without"} an existing connection`, async ({ page, baseURL }) => {
+    await open(page, baseURL);
+    // Keep this page open, as when a draft prevents automatic reload.
+    await page.evaluate(() => sessionStorage.setItem("native-site-editor:chunk-reload", "1"));
+    if (connected) await page.route("**/api/agent/connections", route => route.fulfill({ json: {
+      grants: [{ id: "live-grant", repoId: 501, repo: "native-demo-user/native-demo", branch: "main", via: "oauth", createdAt: Date.now() }],
+    } }));
+    await page.route(/\/src\/agent-transport\.ts(?:\?|$)/, route => route.abort(), { times: 1 });
+    await connect(page);
+    const menu = page.locator(".agent-menu");
+    await expect(menu).toHaveAttribute("data-state", "failed");
+    const retry = menu.getByRole("button", { name: "Connect to MCP" });
+    await expect(retry).toBeEnabled();
+    await retry.click();
+    await expect(menu).toHaveAttribute("data-state", connected ? "connected" : "waiting");
+  });
+}
+
 test("live commands correlate results; visible and hidden idle sends no HTTP; another tab takes over by itself when the owner closes", async ({ page, context, baseURL }) => {
   const requests: string[] = [], results: any[] = [], handshakes: any[] = [];
   let socket: WebSocketRoute | undefined;

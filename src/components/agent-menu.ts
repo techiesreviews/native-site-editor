@@ -8,6 +8,7 @@ import { answerRequest, createRequestTools } from "../agent-watch";
 import { workspaceKey, type AgentWorkspace, type JsonValue } from "../../shared/agent-command";
 import { AgentRecordsError, agentStorageStatus, indexedDbAgentRecords, isUnfinishedRequest, type AgentRecords } from "../agent-records";
 import type { createLiveTransport } from "../agent-transport";
+import { handleChunkLoadFailure } from "../chunk-recovery";
 import type { AgentReadPorts } from "../agent-tools-read";
 import type { SharedContext } from "../agent-site";
 import type { PinRequest } from "./agent-pins";
@@ -170,8 +171,16 @@ export function createAgentMenu(options: {
   async function activateSocket() {
     if (!remote || disposed || ownerPaused || workspaceChanged || transportMode !== "pending" || !pinned) return;
     const at = activation, repo = pinned;
-    const { createLiveTransport } = await import("../agent-transport");
-    if (!live(at) || transportMode !== "pending") return;
+    const loaded = await import("../agent-transport").catch(error => {
+      if (!live(at) || transportMode !== "pending") return;
+      // Stop only this attempt. Even a site with an existing grant needs a working Connect button.
+      turnOff();
+      failedOn = repo;
+      paint();
+      void handleChunkLoadFailure(error);
+    });
+    if (!loaded || !live(at) || transportMode !== "pending") return;
+    const { createLiveTransport } = loaded;
     transportMode = "socket";
     const run = async (command: AgentCommand) => {
       if (!admit(command)) throw new Error(AGENT_STOPPED);
