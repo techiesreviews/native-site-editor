@@ -1,6 +1,7 @@
 // The Tweak section's controls (tweak.ts reads the values and writes the CSS): one field per value, a colour picker
 // or a slider beside its text where one fits, Reset, and "Send to agent", which says Copied on itself.
 import { iconMarkup, svgElement } from "../icons";
+import { el } from "./element";
 import { KIND_NAMES, changeRequest, changedSides, hexOf, safe, type Edits, type Side, type TweakField, type TweakKind } from "./tweak";
 
 export interface TweakPanel {
@@ -21,12 +22,6 @@ const RANGES: Partial<Record<TweakKind, { min: number; max: number }>> = { spaci
 const LENGTH = /^(-?\d*\.?\d+)(px|rem|em)$/;
 let fieldIds = 0;
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = ""): HTMLElementTagNameMap[K] {
-  const element = document.createElement(tag);
-  if (className) element.className = className;
-  if (text) element.textContent = text;
-  return element;
-}
 const label = (field: TweakField) => field.token ?? `${field.selector} { ${field.property} }`;
 const valid = (field: TweakField, value: string) =>
   safe(value) && CSS.supports(field.token && field.kind === "colour" ? "color" : field.property, value);
