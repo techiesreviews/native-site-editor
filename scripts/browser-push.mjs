@@ -11,8 +11,8 @@ export function onlyReleaseNote(before, after) {
   git("merge-base", "--is-ancestor", before, after);
   const names = git("diff", "--no-renames", "--name-only", "-z", before, after);
   if (names !== note + "\0") return false;
-  // Also catch a code change reverted by a later commit of this push.
-  return !git("rev-list", "-1", before + ".." + after, "--", ".", ":(exclude)" + note);
+  // Include reverted code and side branches even if a merge kept the old code.
+  return !git("rev-list", "--full-history", "-1", before + ".." + after, "--", ".", ":(exclude)" + note);
 }
 
 // This public repository needs no token or extra Actions permissions.
