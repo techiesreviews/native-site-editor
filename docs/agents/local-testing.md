@@ -77,3 +77,18 @@ that `/mockups/` opens on; `build:ui` has none. A mock-up whose feature is relea
 on its board card: when a ticket closes the last open link to a mock-up, run
 `node scripts/mockup-pictures.mjs` and commit the picture (`npm test` fails until it is there). CI deploys `dev` by itself only once Lex adds the
 Cloudflare secret: [github-settings.md](github-settings.md).
+
+## Refresh the eight browser groups
+
+The default groups use seconds per file from GitHub run 52378152281.
+New files start at the median. The two tagged groups run separately.
+
+To refresh, put the eight default blob reports (`report-1.zip` through
+`report-8.zip`) from one complete run in `.scratch/blobs`. Leave out the
+tagged reports. Run these commands from the repository root and commit
+`scripts/browser-seconds.json`.
+
+```sh
+npx playwright merge-reports --reporter=json .scratch/blobs > .scratch/groups.json
+node scripts/browser-groups.mjs --refresh .scratch/groups.json
+```
