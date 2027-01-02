@@ -107,6 +107,14 @@ interface GitBlob {
   content: string;
 }
 
+function decodeBlob(content: string): Uint8Array {
+  const binary = atob(content.replace(/\s/g, ""));
+  // Copy directly to avoid a callback for every byte of a large file.
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
 /**
  * GitHub's answer when it is limiting this account's requests: the hourly
  * budget spent (`x-ratelimit-remaining: 0`), or a secondary (burst) limit,
@@ -592,10 +600,7 @@ export class GitHub {
       throw new HttpError(413, "Text files open up to 1 MB.");
     if (data.encoding !== "base64")
       throw new HttpError(415, "This file cannot be displayed as text.");
-    const bytes = Uint8Array.from(
-      atob(data.content.replace(/\s/g, "")),
-      (char) => char.charCodeAt(0),
-    );
+    const bytes = decodeBlob(data.content);
     if (bytes.includes(0))
       throw new HttpError(415, "Binary file. Text preview is unavailable.");
     try {
@@ -622,7 +627,7 @@ export class GitHub {
     }
     if (data.encoding !== "base64")
       throw new HttpError(415, "This file cannot be read.");
-    const body = Uint8Array.from(atob(data.content.replace(/\s/g, "")), (char) => char.charCodeAt(0));
+    const body = decodeBlob(data.content);
     return { body, size: body.length };
   }
 
