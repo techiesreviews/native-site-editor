@@ -21,6 +21,15 @@ interface RepositoryCacheChunks { chunks: number }
 const PREVIEW_OFF_KEY = "preview-off";
 const repositoryChunkPrefix = "repositoryCache:";
 const repositoryCacheMaxBytes = 262144;
+function serializeRepositoryCache(value: RepositoryCache) {
+  const encoder = new TextEncoder();
+  const full = JSON.stringify(value);
+  if (encoder.encode(full).byteLength <= repositoryCacheMaxBytes) return full;
+  // Without conditional request pages, the next refresh fetches every page again.
+  const listing = JSON.stringify({ ...value, pages: {} });
+  return encoder.encode(listing).byteLength <= repositoryCacheMaxBytes ? listing : null;
+}
+
 async function clearRepositoryCache(storage: DurableObjectStorage | DurableObjectTransaction) {
   const keys = [...(await storage.list({ prefix: repositoryChunkPrefix })).keys(), "repositoryCache"];
   for (let start = 0; start < keys.length; start += 128) await storage.delete(keys.slice(start, start + 128));
@@ -328,8 +337,8 @@ export class SessionStore extends DurableObject {
           return new Response(null, { status: 204 });
         await storage.transaction(async (transaction) => {
           await clearRepositoryCache(transaction);
-          const serialized = value && JSON.stringify(value);
-          if (serialized && new TextEncoder().encode(serialized).byteLength <= repositoryCacheMaxBytes) {
+          const serialized = value && serializeRepositoryCache(value);
+          if (serialized) {
             const chunks = Math.ceil(serialized.length / 16000);
             for (let start = 0; start < chunks; start += 128) {
               const entries: Record<string, string> = {};
