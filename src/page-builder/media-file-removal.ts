@@ -5,7 +5,7 @@ import type { MovableFile } from "../file-changes";
 import { gitBlobSha, removedCopies, uploadBytes, uploadKey, type UploadBytes } from "../uploads";
 import { isRenamableMedia } from "./media-names";
 import { isAgentMediaPath } from "../agent-media";
-import { familyMembers, mediaFamilyOf } from "./media-families";
+import { removalFamilies } from "./media-families";
 import * as records from "../../shared/media-records";
 
 type RemovalPlan = { deletes?: string[]; edits?: Map<string, string>; creates?: { path: string; content: string }[]; keep?: () => Promise<void> } | { refuse: string };
@@ -39,14 +39,13 @@ export async function filesRemovalPlan(ports: FileOperationsPorts, r: Reads, fou
     }
     // A family's members (a kept original of any format, a still, subtitles) go with its media main, as Files deletes them too.
     const paths = ports.nativeFiles();
-    if (agent) {
-      const problem = agentKeptRemovalProblem(found.map(file => file.path), paths, removed.pruneRemoved(before, date, path => current.get(path)));
+    const media = found.filter(file => isRenamableMedia(file.path));
+    const families = agent || media.length ? removalFamilies(paths) : undefined;
+    if (agent && families) {
+      const problem = agentKeptRemovalProblem(found.map(file => file.path), families, removed.pruneRemoved(before, date, path => current.get(path)));
       if (problem) return { refuse: problem };
     }
-    const members = new Set(found.filter(file => isRenamableMedia(file.path)).flatMap(file => {
-      const family = mediaFamilyOf(file.path, paths);
-      return family ? familyMembers(family).slice(1) : [];
-    }));
+    const members = new Set(families ? media.flatMap(file => families.members(file.path).slice(1)) : []);
     const files: records.RemovedPath[] = [], copies: { key: string; blob: Blob }[] = [];
     for (const file of found) {
       if (!isRenamableMedia(file.path) && !members.has(file.path) && !(agent && isAgentMediaPath(file.path))) continue;
@@ -67,7 +66,7 @@ export async function filesRemovalPlan(ports: FileOperationsPorts, r: Reads, fou
       copies.push({ key, blob });
     }
     const discarded = found.filter(file => draft(file.path)?.baseSha === null && draft(file.path)?.upload).map(file => file.path);
-    const next = records.removeMediaRecords(removed.recordFileRemovals(before, files, paths, date, path => current.get(path)), discarded);
+    const next = records.removeMediaRecords(removed.recordFileRemovals(before, files, families ?? paths, date, path => current.get(path)), discarded);
     const serialized = records.serializeMediaRecords(next);
     if (serialized === records.serializeMediaRecords(before)) return {};
     const held = draft(path);

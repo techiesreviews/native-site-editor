@@ -20,7 +20,7 @@ import type { DraftScope } from "../drafts";
 import type { DraftAccess } from "../file-changes";
 import { setMediaDescription, MEDIA_RECORDS_PATH, serializeMediaRecords, type MediaRecords, type OnlineVideoRecord, type MediaTrim } from "../../shared/media-records";
 import { applyMediaMetadata, mediaMetadataView, type MediaMetadata } from "./media-metadata";
-import { alwaysKeptFiles, mediaFamilies, mediaFamilyOf, familyMembers } from "./media-families";
+import { alwaysKeptFiles, mediaFamilies, mediaFamilyOf, familyMembers, removalFamilies } from "./media-families";
 import { mediaEscape } from "./media-markup";
 import { writePlayerFiles } from "./player-markup";
 import { planMediaRename, tidyMediaName, MediaNameTakenError } from "./media-rename";
@@ -165,22 +165,21 @@ const familyPaths = (path: string, paths: string[]) => {
   return family ? familyMembers(family) : [path];
 };
 const committedSha = (ctx: MediaWorkspaceContext, path: string) => {
-  if (!ctx.paths.includes(path)) return undefined;
   const draft = ctx.drafts.get(ctx.scope, path);
   return draft ? draft.opaque && !draft.upload ? draft.sourceSha : undefined : ctx.assetVersion(path);
 };
 /** Files about to be removed, onto Recently removed: their history SHA, or a browser copy kept 30 days. */
-export const removedRecords = async (ctx: MediaWorkspaceContext, records: MediaRecords, paths: string[]) => {
+export const removedRecords = async (ctx: MediaWorkspaceContext, records: MediaRecords, paths: string[], families = removalFamilies(ctx.paths)) => {
   const date = today(ctx);
   // `prepare` already gave files that are back their records; only expiry is left.
   let next = pruneRemoved(records, date);
   const remaining = new Set(paths);
-  for (const path of [...paths].sort((a, b) => familyPaths(b, ctx.paths).length - familyPaths(a, ctx.paths).length)) {
+  for (const path of [...paths].sort((a, b) => families.size(b) - families.size(a))) {
     if (!remaining.has(path)) continue;
-    const members = familyPaths(path, ctx.paths).filter(member => remaining.has(member));
+    const members = families.members(path).filter(member => remaining.has(member));
     const family = [];
     for (const member of members) {
-      const sha = ctx.history ? committedSha(ctx, member) : undefined;
+      const sha = ctx.history && families.present.has(member) ? committedSha(ctx, member) : undefined;
       if (sha) family.push({ path: member, sha });
       else {
         if (!ctx.removedCopies) throw new Error("Recently removed browser storage is unavailable.");
@@ -1087,7 +1086,8 @@ export function createMediaWorkspace(context: () => Promise<MediaWorkspaceContex
       const rules = agent ? await import("./agent-media-removal") : undefined;
       ctx.assertLive();
       if (agent && paths.some(path => !ctx.items.some(item => item.path === path))) throw new Error(OUTSIDE_MEDIA_REFUSED);
-      const unique = rules ? rules.agentRemovalPaths(paths, ctx.paths) : [...new Set(paths.flatMap(path => familyPaths(path, ctx.paths)))];
+      const families = removalFamilies(ctx.paths);
+      const unique = rules ? rules.agentRemovalPaths(paths, families) : [...new Set(paths.flatMap(families.members))];
       const versions = familyVersions(ctx, unique);
       const { batch, text, metadata } = await prepare(ctx, agent ? `Agent removed ${unique.length} files` : "Delete images", true);
       for (const [member, version] of versions) batch.expectedAssets.set(member, version);
@@ -1111,7 +1111,7 @@ export function createMediaWorkspace(context: () => Promise<MediaWorkspaceContex
         if (kept) throw new Error(`${kept.split("/").pop()} is marked Always keep now, so Clean up leaves it.`);
       }
       batch.deletes.push(...unique);
-      recordsEdit(batch, metadata, await removedRecords(ctx, metadata, unique));
+      recordsEdit(batch, metadata, await removedRecords(ctx, metadata, unique, families));
       await commit(ctx, batch);
       await sweepRemoved(ctx);
     },

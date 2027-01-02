@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseMediaRecords, serializeMediaRecords } from "../shared/media-records";
-import { recordRemoval, planRestore, recentlyRemoved, pruneRemoved, removedToday, sweepRemovedCopies } from "../src/page-builder/recently-removed";
+import { MEDIA_RECORDS_PATH, parseMediaRecords, serializeMediaRecords } from "../shared/media-records";
+import { recordFileRemovals, recordRemoval, planRestore, recentlyRemoved, pruneRemoved, removedToday, sweepRemovedCopies } from "../src/page-builder/recently-removed";
 import { memoryUploadBytes, uploadKey, gitBlobSha } from "../src/uploads";
-import { createMediaWorkspace, applyMediaWorkspaceBatch, type MediaWorkspaceContext } from "../src/page-builder/media-workspace";
+import { createMediaWorkspace, removedRecords, applyMediaWorkspaceBatch, type MediaWorkspaceContext } from "../src/page-builder/media-workspace";
 import { mediaDraftTransaction, type MediaDraftHost } from "../src/page-builder/media-draft-transaction";
 import { listChanges, publishFiles } from "../src/file-changes";
 import type { SavedDraft } from "../src/drafts";
@@ -88,7 +88,7 @@ test("family records are validated and unknown keys survive", () => {
   assert.throws(() => parseMediaRecords(source), /family\[0\].record.alwaysKeep/);
 });
 
-function engine(history = true) {
+function engine(history = true, onPaths?: () => void) {
   const scope = { account: "a", repoId: 1, repo: "a/r", branch: "main" };
   const drafts = new Map<string, SavedDraft>(), branch = new Map([["a.png", "blob-main"], ["a-480.png", "blob-copy"], ["media/originals/a.heic", "blob-original"], ["a-crop.png", "blob-crop"]]);
   const bytes = memoryUploadBytes(), removedCopies = memoryUploadBytes();
@@ -105,7 +105,7 @@ function engine(history = true) {
     history: (undo, redo) => { steps.push({ undo, redo }); return true; }, refresh: () => {}, announce: () => {},
   } satisfies MediaDraftHost;
   const context = { key: "a/r", scope, drafts: store, history, removedCopies, now: () => Date.parse(date),
-    get paths() { return paths(); }, get items() { return paths().filter(path => path !== ".editor/media.json").map(path => ({ path })); },
+    get paths() { onPaths?.(); return paths(); }, get items() { return paths().filter(path => path !== ".editor/media.json").map(path => ({ path })); },
     pages: [], components: {}, assertLive: () => {}, read: async (path: string) => {
       const draft = drafts.get(path);
       return draft?.opaque ? draft.upload ? (await bytes.get(uploadKey(scope, draft.sourceSha!)))?.text() : "<svg></svg>" : source(path);
@@ -229,4 +229,119 @@ test("Recently removed's pictures come from history by blob SHA or from the brow
   const kept = (await local.workspace.load()).removed![0];
   assert.equal(await (await local.workspace.removedBlob({ path: kept.path, id: kept.browserKey! })).text(), "a.png");
   await assert.rejects(local.workspace.removedBlob({ path: "a.png", id: "removed:2026-10-14:gone" }), /no picture/);
+});
+
+test("Media reads the same number of path snapshots for one or many selections", async () => {
+  async function remove(selected: string[]) {
+    let reads = 0;
+    const f = engine(true, () => reads++);
+    await f.workspace.load();
+    reads = 0;
+    await f.workspace.remove(selected);
+    return { reads, deleted: [...f.drafts.values()].filter(draft => draft.deleted).map(draft => draft.path) };
+  }
+  const single = await remove(["a-480.png"]);
+  assert.deepEqual(single.deleted, ["a-480.png"]);
+  const batch = await remove(["a-480.png", "a-crop.png", "a.png", "a.png"]);
+  assert.deepEqual(batch.deleted, ["a-480.png", "a-crop.png", "a.png", "media/originals/a.heic"]);
+  assert.equal(batch.reads, single.reads);
+});
+
+test("Files scans the library once per batch and restores only selected members with identities", () => {
+  const { records, family } = fixture();
+  const paths = family.map(file => file.path).concat("b.png", "c.png", "note.txt");
+  let scans = 0;
+  const snapshot = new Proxy(paths, { get(target, key, receiver) {
+    if (key === Symbol.iterator) scans++;
+    return Reflect.get(target, key, receiver);
+  } });
+  const files = [family[1], { path: "c.png", sha: "c" }, family[0], { path: family[2].path },
+    { path: "note.txt", browserKey: "key" }, { path: "b.png", sha: "b" }];
+  recordFileRemovals(records, files.slice(0, 1), snapshot, date, () => undefined);
+  const single = scans;
+  scans = 0;
+  const next = recordFileRemovals(records, files, snapshot, date, () => undefined);
+  assert.deepEqual(next.removed?.map(entry => entry.path), ["media/a.webp", "c.png", "note.txt", "b.png"]);
+  assert.deepEqual(planRestore(next, { path: family[0].path, id: "main" }, [], date).members, family.slice(0, 2));
+  assert.equal(scans, single);
+});
+
+test("agent removal expands a copy once, protects online stills and restores the whole family", async () => {
+  async function remove(selected: string[]) {
+    let reads = 0;
+    const f = engine(true, () => reads++);
+    f.branch.set("still.webp", "still");
+    f.drafts.set(MEDIA_RECORDS_PATH, { ...f.scope, version: 1, path: MEDIA_RECORDS_PATH, baseSha: null,
+      original: "", updatedAt: 1, content: serializeMediaRecords({ ...parseMediaRecords(undefined),
+        onlineVideos: [{ service: "vimeo", id: "123456", still: "still.webp", stillCopied: true }] }) });
+    await f.workspace.load();
+    const expected = new Map(f.context.paths.map(path => [path, f.context.assetVersion(path)]));
+    await assert.rejects(f.workspace.remove(["still.webp"], false, true, expected), /Online video/);
+    assert.equal(f.steps.length, 0);
+    reads = 0;
+    await f.workspace.remove(selected, false, true, expected);
+    const count = reads;
+    const entries = (await f.workspace.load()).removed!;
+    const main = entries.find(entry => entry.path === "a.png")!;
+    assert.deepEqual(main.family?.map(member => member.path), ["a-480.png", "media/originals/a.heic"]);
+    assert.equal(entries.length, selected.includes("a-crop.png") ? 2 : 1);
+    await f.workspace.restore([{ path: main.path, id: main.sha! }]);
+    for (const path of ["a.png", "a-480.png", "media/originals/a.heic", "still.webp"]) assert.ok(f.context.paths.includes(path));
+    assert.equal(f.context.paths.includes("a-crop.png"), !selected.includes("a-crop.png"));
+    return count;
+  }
+  assert.equal(await remove(["a-480.png"]), await remove(["a-480.png", "a.png", "a-crop.png"]));
+});
+
+test("a stale asset version outside the snapshot needs a browser copy to restore", async () => {
+  const f = engine();
+  f.context.assetVersion = () => "stale";
+  const records = await removedRecords(f.context, parseMediaRecords(undefined), ["gone.png"]);
+  const entry = records.removed![0];
+  assert.equal(entry.sha, undefined);
+  assert.ok(entry.browserKey);
+  assert.equal(await (await f.removedCopies.get(entry.browserKey))?.text(), "gone.png");
+  assert.deepEqual(planRestore(records, { path: entry.path, id: entry.browserKey }, f.context.paths, date).members,
+    [{ path: "gone.png", browserKey: entry.browserKey }]);
+});
+
+test("Media and Files match direct family lookups for every partial selection and restore", async () => {
+  const { mediaFamilyOf, familyMembers, mediaFamilies, removalFamilies } = await import("../src/page-builder/media-families");
+  const { agentRemovalPaths } = await import("../src/page-builder/agent-media-removal");
+  const paths = ["photo-480.webp", "clip.vtt", "photo.webp", "media/originals/photo.tif", "clip.mp4", "clip.jpg", "loose.txt"];
+  const f = engine();
+  f.branch.clear();
+  const records = parseMediaRecords(undefined);
+  for (const path of paths) {
+    f.branch.set(path, "sha-" + path);
+    records.files[path] = { decorative: true };
+  }
+  const groups = mediaFamilies(paths).map(familyMembers);
+  const indexed = removalFamilies(paths);
+  for (let mask = 1; mask < 2 ** paths.length; mask++) {
+    const selected = paths.filter((_, i) => mask & (1 << i));
+    const direct = (path: string) => {
+      const family = mediaFamilyOf(path, paths);
+      return family ? familyMembers(family) : [path];
+    };
+    assert.deepEqual(selected.flatMap(indexed.members), selected.flatMap(direct));
+    const expanded = selected.flatMap(path => groups.find(group => group.includes(path)) ?? [path]);
+    assert.deepEqual(agentRemovalPaths(selected, indexed), [...new Set(expanded)]);
+    const remaining = new Set(selected);
+    let expected = records;
+    for (const group of selected.map(direct).sort((a, b) => b.length - a.length)) {
+      if (!remaining.has(group[0])) continue;
+      const family = group.filter(path => remaining.delete(path)).map(path => ({ path, sha: f.branch.get(path) }));
+      expected = recordRemoval(expected, { main: group[0], family, date });
+    }
+    const files = selected.map(path => ({ path, sha: f.branch.get(path) }));
+    const actual = recordFileRemovals(records, files, paths, date, () => undefined);
+    assert.deepEqual(actual, expected);
+    assert.deepEqual(await removedRecords(f.context, records, selected), expected);
+    let restored = actual;
+    for (const entry of actual.removed!) {
+      restored = planRestore(restored, { path: entry.path, id: entry.sha! }, paths.filter(path => !selected.includes(path)), date).records;
+    }
+    assert.deepEqual(restored.files, records.files);
+  }
 });
